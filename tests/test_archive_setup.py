@@ -210,6 +210,38 @@ def test_cancelled_uac_does_not_move_files_or_launch_admin_gui(sandbox, monkeypa
     assert list(sandbox.pf.iterdir()) == [] and (sandbox.source / "StretchBIT.exe").exists()
 
 
+def test_prepared_archive_gui_rejects_elevated_user_before_profile_initialization(sandbox, monkeypatch):
+    target = archive_setup.provision(sandbox.source)
+    monkeypatch.setattr(archive_setup.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(deployment, "package_root", lambda: target)
+    monkeypatch.setattr("trustseal.is_admin", lambda: True)
+    messages = []
+    monkeypatch.setattr(archive_setup, "_message", lambda text, *args: messages.append(text))
+    assert archive_setup.ensure(["app"]) == 1
+    assert "обычным запуском" in messages[0]
+
+
+def test_prepared_archive_relaunches_from_original_parent_without_runas(sandbox, monkeypatch):
+    target = archive_setup.provision(sandbox.source)
+    monkeypatch.setattr(archive_setup.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(archive_setup, "make_shortcut", lambda *args: None)
+    monkeypatch.setattr(archive_setup, "_start_provisioner", lambda *args: pytest.fail("Уже настроено"))
+    calls = []
+    monkeypatch.setattr(archive_setup.subprocess, "Popen", lambda args, **kw: calls.append((args, kw)))
+    assert archive_setup.ensure(["app"]) == 0
+    assert calls[0][0][:2] == [str(target / "StretchBIT.exe"), "--archive-resume"]
+    assert calls[0][1] == {"close_fds": True}  # Токен/профиль администратора сюда не передаются.
+
+
+def test_archive_server_requires_system_even_with_matching_image(monkeypatch):
+    from service import winapi
+    monkeypatch.setattr(winapi, "process_image", lambda pid: archive_runtime.sys.executable)
+    monkeypatch.setattr(winapi, "process_sid", lambda pid: "S-1-5-21-111-222-333-1001")
+    assert not archive_runtime.server_check(123)
+    monkeypatch.setattr(winapi, "process_sid", lambda pid: "S-1-5-18")
+    assert archive_runtime.server_check(123)
+
+
 def test_archive_metadata_is_not_created_in_installer_source(tmp_path, monkeypatch):
     root = tmp_path / "project"
     (root / "docs").mkdir(parents=True)

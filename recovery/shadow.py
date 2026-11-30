@@ -52,13 +52,21 @@ def parse(text: str) -> list[Shadow]:
                   reverse=True)
 
 
-def shadows() -> list[Shadow]:
+def native_shadows(*, strict=False) -> list[Shadow]:
     """Снимки, свежие первыми. Без прав администратора или при ошибке — пусто."""
     try:
         result = syscmd.powershell(SCRIPT, timeout=60)
-    except (OSError, Exception):  # noqa: BLE001 — нет PowerShell, тайм-аут: снимков «нет»
+    except Exception as error:  # noqa: BLE001 — legacy GUI сохраняет прежнее мягкое поведение
+        if strict:
+            raise OSError("Windows не предоставила список VSS: " + type(error).__name__) from None
         return []
+    if strict and result.returncode != 0:
+        raise OSError(f"Windows не предоставила список VSS (код {result.returncode})")
     return parse(result.stdout) if result.returncode == 0 else []
+
+
+def shadows() -> list[Shadow]:
+    return native_shadows()
 
 
 def shadow_path(shadow: Shadow, path) -> Path:
@@ -100,6 +108,12 @@ def original_name(path: Path) -> Path:
 
 def restore(paths, known: list[Shadow] | None = None) -> tuple[list[str], list[str]]:
     """Вернуть файлы из снимков. Возвращает (восстановленные, для которых версии нет)."""
+    from service import toolclient, toolviews
+    if toolclient.available("vss.restore"):
+        result = toolviews.restore_vss(paths)
+        if result["errors"] and not result["done"]:
+            raise OSError("; ".join(result["errors"]))
+        return result["done"], result["missing"]
     known = shadows() if known is None else known
     done, missing, records = [], [], []
     for raw in paths:

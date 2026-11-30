@@ -28,7 +28,8 @@ REMEDIATION = {
 
 
 def _run(args: list[str]) -> str:
-    result = subprocess.run(args, capture_output=True, text=True, encoding="oem",
+    import syscmd
+    result = subprocess.run(syscmd.resolve(args), capture_output=True, text=True, encoding="oem",
                             errors="replace", timeout=30, creationflags=NO_WINDOW)
     output = (result.stdout or "") + (result.stderr or "")
     if result.returncode != 0:

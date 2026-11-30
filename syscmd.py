@@ -6,9 +6,23 @@ System32. Там же общий запуск PowerShell для модулей, 
 """
 import os
 import subprocess
+import sys
 
 CREATE_NO_WINDOW = 0x08000000
-SYSTEM32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+def _system_directory() -> str:
+    if sys.platform != "win32":
+        return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetSystemDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = kernel.GetSystemDirectoryW(buffer, len(buffer))
+    if not 0 < size < len(buffer):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return buffer.value
+
+
+SYSTEM32 = _system_directory()
 POWERSHELL = os.path.join(SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe")
 PS_ARGS = [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command"]
 

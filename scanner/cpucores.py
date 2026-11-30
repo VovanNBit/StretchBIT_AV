@@ -25,7 +25,6 @@ BUSY_LEAVE = 40.0   # % ниже этого: обратно на все ядра
 BUSY_SAMPLES = 2    # столько замеров подряд (по 2 с) нагрузка должна быть выше BUSY_ENTER
 
 MODE_ALL, MODE_EFFICIENT = "all", "efficient"
-MODE_TEXT = {MODE_ALL: "все ядра", MODE_EFFICIENT: "энергоэффективные ядра"}
 
 _classes: dict[int, int] | None = None
 _lock = threading.Lock()

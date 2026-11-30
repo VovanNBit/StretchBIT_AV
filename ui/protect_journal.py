@@ -6,7 +6,7 @@
 удалить, разобрать или убрать из списка. Файлы в карантине (в том числе положенные туда из
 автозапуска и сканера) — здесь же: восстановить
 (хэш уходит в белый список; отмена в «Действиях» убирает его оттуда) или удалить навсегда.
-Белого списка как вкладки больше нет: он пополняется только отсюда.
+Файл на месте можно добавить в белый список напрямую, без помещения в карантин.
 """
 import os
 
@@ -39,9 +39,9 @@ class ProtectJournalPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         hint = QLabel(
-            "Всё, что нашла защита и проверки дисков. Найденное само в карантин не "
-            "помещается: выберите строки (несколько — с Ctrl или Shift) и решите, что с ними "
-            "делать. Восстановленный из карантина файл попадает в белый список; отменить это "
+            "Всё, что нашла защита и проверки дисков. Сильные угрозы защита изолирует "
+            "автоматически. Для файла на месте можно выбрать «В белый список» без карантина "
+            "(несколько строк — с Ctrl или Shift). Восстановленный файл также попадает в белый список; отменить это "
             "можно во вкладке «Действия». Двойной щелчок — описание.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -54,6 +54,7 @@ class ProtectJournalPage(QWidget):
 
         row = QHBoxLayout()
         for text, handler in (("В карантин", self.quarantine_selected),
+                              ("В белый список", self.whitelist_selected),
                               ("Удалить", self.delete_selected),
                               ("Восстановить из карантина", self.restore_selected),
                               ("Убрать из списка", self.dismiss_selected),
@@ -62,7 +63,7 @@ class ProtectJournalPage(QWidget):
             button.clicked.connect(lambda checked=False, h=handler: h())
             row.addWidget(button)
         self.history_cb = QCheckBox("Показывать завершённые")
-        self.history_cb.setToolTip("Удалённые, восстановленные и убранные из списка")
+        self.history_cb.setToolTip("Удалённые, восстановленные, добавленные в белый список и убранные")
         self.history_cb.toggled.connect(lambda _: self.refresh())
         row.addWidget(self.history_cb)
         row.addStretch()
@@ -112,6 +113,8 @@ class ProtectJournalPage(QWidget):
         menu.addSeparator()
         n = lambda items: f" ({len(items)})" if len(items) > 1 else ""  # noqa: E731
         menu.addAction("В карантин" + n(found), self.quarantine_selected).setEnabled(bool(found))
+        menu.addAction("В белый список" + n(found),
+                       self.whitelist_selected).setEnabled(bool(found))
         menu.addAction("Удалить" + n(found + quarantined),
                        self.delete_selected).setEnabled(bool(found or quarantined))
         menu.addAction("Восстановить из карантина" + n(quarantined),
@@ -157,6 +160,7 @@ class ProtectJournalPage(QWidget):
 
         if r["status"] == threatlog.FOUND and threatlog.exists(path):
             actions.append(("В карантин", then_close(self._quarantine)))
+            actions.append(("В белый список", then_close(self._whitelist)))
         if r["status"] == threatlog.QUARANTINED:
             actions.append(("Восстановить", then_close(self._restore)))
         if r["status"] in threatlog.OPEN:
@@ -182,6 +186,36 @@ class ProtectJournalPage(QWidget):
                    if r["status"] == threatlog.FOUND and threatlog.exists(r["path"])]
         if records:
             self._quarantine(records)
+
+    def whitelist_selected(self) -> None:
+        records = [r for r in self._selected()
+                   if r["status"] == threatlog.FOUND and threatlog.exists(r["path"])]
+        if not records:
+            QMessageBox.information(self, "Белый список", "Выберите найденные файлы на месте")
+            return
+        self._whitelist(records)
+
+    def _whitelist(self, records: list[dict]) -> None:
+        answer = QMessageBox.question(
+            self, "Белый список",
+            f"Доверять текущему содержимому выбранных файлов ({len(records)}) без карантина?\n\n"
+            "Их SHA-256 будет добавлен в белый список: файловый сканер перестанет считать "
+            "это содержимое угрозой. Если файл вредоносный, это ослабит защиту. "
+            "Изменённое содержимое не исключается. Отмена — во вкладке «Действия».",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        from analyzer import fileops
+        ok, failed = 0, []
+        for r in records:
+            try:
+                fileops.whitelist_file(r["path"])
+                threatlog.set_status(r["id"], threatlog.WHITELISTED)
+                ok += 1
+            except (OSError, ValueError) as e:
+                failed.append(f"{os.path.basename(r['path'])}: {e}")
+        self._done("Белый список", ok, failed)
 
     def _quarantine(self, records: list[dict]) -> None:
         from analyzer import fileops

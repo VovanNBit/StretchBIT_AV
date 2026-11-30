@@ -33,9 +33,13 @@ class NeedAdminRemote(PermissionError):
     """Нужны права администратора у клиента (config.set)."""
 
 
+class ToolBusyRemote(ServiceError):
+    """Брокер занят; задание ещё не создано."""
+
+
 ERRORS = {"FileExistsError": FileExistsError, "FileNotFoundError": FileNotFoundError,
           "ValueError": ValueError, "PermissionError": PermissionError,
-          "NeedAdmin": NeedAdminRemote, "Refused": Refused}
+          "NeedAdmin": NeedAdminRemote, "Refused": Refused, "ToolBusy": ToolBusyRemote}
 
 
 def service_server_check():
@@ -50,13 +54,14 @@ def service_server_check():
 
 def dev_server_check():
     """Разработка: сервер — этот же интерпретатор (ядро в консоли или в этом процессе)."""
-    me = os.path.normcase(os.path.abspath(sys.executable))
+    from service.devidentity import images
+    expected = images()
 
     def check(pid: int) -> bool:
         if pid == os.getpid():
             return True
         image = winapi.process_image(pid)
-        return bool(image) and os.path.normcase(image) == me
+        return bool(image) and os.path.normcase(os.path.abspath(image)) in expected
     return check
 
 
@@ -98,6 +103,8 @@ class ServiceClient:
         if self.name.startswith(r"\\.\pipe\sbit-archive-") and winapi.handle_owner_sid(h) != "S-1-5-18":
             winapi.close(h)
             raise ServiceUnavailable("Архивный launcher не принадлежит SYSTEM")
+        import ownproc
+        ownproc.remember(pid)  # Только после проверки сервера; его память содержит наши YARA-базы.
         self._h = h
 
     def close(self) -> None:
@@ -206,11 +213,16 @@ class EventPump:
                     self.on_link(False)
                 self._stop.wait(2.0)
                 continue
+            was_up = up is True
             if up is not True:
                 up = True
                 self.on_link(True)
             replay = self.seq < 0  # первые события — прежние, для журнала на странице
             if got["boot"] != self.boot:  # служба перезапущена: номера заново
+                if self.boot and was_up:
+                    # Быстрый рестарт может не дать transport-down. Новый boot всё равно
+                    # требует сверки monitor/VPN и повторной подписки датчиков.
+                    self.on_link(True)
                 self.boot = got["boot"]
             self.seq = got["seq"]
             for event in got["events"]:
@@ -220,6 +232,23 @@ class EventPump:
                 except Exception:  # noqa: BLE001 — ошибка обработчика не останавливает опрос
                     from diag.log import swallowed
                     swallowed("служба: обработчик события")
+
+
+def _ready_client(client, wait=10.0):
+    """SCM RUNNING ещё не означает готовый pipe. Повторы ограничены общим сроком."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            client.call("hello", timeout=min(3.0, max(0.05, deadline - time.monotonic())),
+                        protocol=protocol.PROTOCOL)
+            return client
+        except ServiceError as error:
+            client.close()
+            if time.monotonic() >= deadline:
+                from diag.log import get
+                get("service").warning("Ядро защиты недоступно: %s", error)
+                return None
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
 def connect(verify_server=None) -> ServiceClient | None:
@@ -233,24 +262,20 @@ def connect(verify_server=None) -> ServiceClient | None:
                 return None
             import archive_runtime
             client = ServiceClient(deployment.pipe_name(), verify_server or archive_runtime.server_check)
-            try:
-                client.call("hello", timeout=3.0, protocol=protocol.PROTOCOL)
-                return client
-            except ServiceError:
-                client.close()
-                return None
+            return _ready_client(client)
     if not protocol.dev_mode():
         if not getattr(sys, "frozen", False):
             return None  # из исходников — только с ядром в консоли (STRETCHBIT_SERVICE_DEV=1)
         from service import scm
         info = scm.query(protocol.service_name())
-        if not info or info["state"] != scm.RUNNING:
+        if not info or info["state"] not in (scm.RUNNING, scm.START_PENDING):
             return None
+        if info["state"] == scm.START_PENDING:
+            try:
+                scm.wait_running(protocol.service_name(), wait=15.0)
+            except OSError as error:
+                from diag.log import get
+                get("service").warning("Ядро защиты не запустилось: %s", error)
+                return None
     client = ServiceClient(verify_server=verify_server)
-    try:
-        client.call("hello", timeout=3.0, protocol=protocol.PROTOCOL)
-    except ServiceError as e:
-        from diag.log import get
-        get("service").warning("Служба защиты не ответила: %s", e)
-        return None
-    return client
+    return _ready_client(client)

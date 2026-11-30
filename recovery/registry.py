@@ -1,5 +1,7 @@
 import re
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 try:
     import winreg
@@ -9,13 +11,27 @@ except ImportError:  # не Windows
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HKU_PREFIX = "HKU\\"
 REG_DWORD = 4
-TARGET_SID = None  # только в проверенном процессе системного инструмента
+_user_sid = ContextVar("recovery_user_sid", default=None)
+
+
+@contextmanager
+def user_scope(sid: str):
+    """Только явные обращения этого модуля к HKCU, не глобальный HKCU/COM процесса."""
+    if not isinstance(sid, str) or not re.fullmatch(r"S-\d+(?:-\d+){2,}", sid, re.ASCII):
+        raise ValueError("Неверный SID")
+    token = _user_sid.set(sid)
+    try:
+        yield
+    finally:
+        _user_sid.reset(token)
 
 
 def resolve(hive: str, path: str):
     """(куст, путь) -> (корневой раздел реестра, полный путь).
     Куст: HKCU, HKLM или HKU\\<SID> (раздел другого пользователя)."""
     if hive == "HKCU":
+        if _user_sid.get() is not None:
+            return winreg.HKEY_USERS, _user_sid.get() + "\\" + path
         return winreg.HKEY_CURRENT_USER, path
     if hive == "HKLM":
         return winreg.HKEY_LOCAL_MACHINE, path
@@ -81,8 +97,8 @@ def list_subkeys(hive: str, path: str) -> list:
 
 def current_sid():
     """SID текущего пользователя или None."""
-    if TARGET_SID is not None:
-        return TARGET_SID
+    if _user_sid.get() is not None:
+        return _user_sid.get()
     try:
         result = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
                                 capture_output=True, timeout=10, creationflags=NO_WINDOW)
@@ -95,6 +111,8 @@ def current_sid():
 def hives_to_scan() -> list:
     """HKLM, HKCU и загруженные разделы других пользователей (нужны права администратора)."""
     hives = ["HKLM", "HKCU"]
+    if _user_sid.get() is not None:
+        return hives  # Другие пользователи не становятся объектом запроса клиента.
     sid = current_sid()
     if sid is None or winreg is None:
         return hives

@@ -6,7 +6,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from recovery import activity
-from ui import settings as cfg
+from ui import access, settings as cfg
 import appinfo
 
 
@@ -25,6 +25,7 @@ class UsbMixin:
             self.usb_window.quarantine_changed.connect(self.refresh_dashboard)
             self.apply_on_top(cfg.get("general/on_top"))
         self.usb_window.show()
+        access.opened(self.usb_window, "btnUsb")
         self.usb_window.raise_()
         self.usb_window.activateWindow()
         if root:
@@ -63,6 +64,8 @@ class UsbMixin:
         self._usb_wake.set()
 
     def _on_usb_drives(self, found):
+        if getattr(self, "_service_handoff", False) or self._quitting:
+            return
         drives = dict(found)
         new = set(drives) - self._usb_known
         self._usb_known = set(drives)
@@ -71,8 +74,10 @@ class UsbMixin:
         if self.monitor is None:  # защита флешек — часть защиты файлов
             return
         for root in sorted(new):
-            threading.Thread(target=self._usb_job, args=(root, drives[root]),
-                             daemon=True).start()
+            jobs = [job for job in getattr(self, "_usb_jobs", []) if job.is_alive()]
+            job = threading.Thread(target=self._usb_job, args=(root, drives[root]), daemon=True)
+            self._usb_jobs = [*jobs, job]
+            job.start()
 
     def _usb_job(self, root: str, label: str):
         """Проверка флешки; вирус-ярлык лечится сразу (с откатом через журнал)."""

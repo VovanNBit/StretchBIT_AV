@@ -4,6 +4,14 @@ import sys
 
 def dispatch(argv: list[str]) -> int | None:
     """Код завершения для служебного режима; None — продолжить пользовательский GUI."""
+    if "--undo" in argv:
+        return 5  # Устаревший повышенный локальный журнал закрыт до инициализации GUI/профиля.
+    if "--password-approve" in argv:
+        from service.passwordclient import approve_main
+        return approve_main(argv)
+    if "--broker-approve" in argv:
+        from service.toolclient import approve_main
+        return approve_main(argv)
     if "--archive-host" in argv:
         from archive_runtime import main
         return main(argv)

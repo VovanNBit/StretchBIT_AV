@@ -1027,6 +1027,8 @@ class VpnWindow(QDialog):
         super().keyPressEvent(event)
 
     def toggle(self) -> None:
+        if getattr(self.parent(), "_service_handoff", False):
+            return
         self._win_dns = None
         if self.backend is not None and self.backend.state == backends.DISCONNECTING:
             return  # ядра ещё завершаются: их порты заняты (10808 — «уже занят»)
@@ -1638,6 +1640,21 @@ class VpnWindow(QDialog):
         self.active = next((p for p in self.profiles if p.name == status.get("profile")),
                            self.profiles[0] if self.profiles else None)
         self.bridge.log.emit(f"Подключение ведёт служба защиты: {status.get('profile', '')}")
+
+    def adopt_service_status(self, status):
+        """Hot reconnect: только показать состояние, не трогать работающий локальный VPN."""
+        if not status or backends.REMOTE is None:
+            return
+        if self.backend is not None and not getattr(self.backend, "remote", False) and (
+                self.backend.state != backends.DISCONNECTED or self.backend.blocked):
+            return
+        backend = self.backend
+        if backend is None or not getattr(backend, "remote", False):
+            backend = backends.REMOTE.backend("vless", self.bridge.log.emit, "tun")
+        backend.adopt_status(status)
+        self.backend = backend
+        self.active = next((p for p in self.profiles if p.name == status.get("profile")), None)
+        self._tick()
 
     def closeEvent(self, event):
         # окно скрывается, подключение остаётся (как у обычных VPN-клиентов)

@@ -442,7 +442,7 @@ def assess(e: Entry, ctx: Context) -> None:
         level = raise_level(level, "check")
         flags.append("файл не найден")
 
-    if SUSPICIOUS_CMD.search(e.command):
+    if SUSPICIOUS_CMD.search(e.command) or getattr(e, "broker_suspicious_command", False):
         level = raise_level(level, "suspicious")
         flags.append("подозрительная команда")
     if any(marker in exe.lower() for marker in USER_DIRS):

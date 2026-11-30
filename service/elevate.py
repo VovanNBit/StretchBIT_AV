@@ -1,13 +1,11 @@
-r"""Инструменты, меняющие систему, — отдельным процессом с правами
-через окно UAC, а не операциями канала службы.
+r"""Совместимый запуск отдельного инструмента по явному запросу UAC.
 
-Без явно выданного администратором разрешения launcher эти окна требуют UAC.
-При разрешении установки launcher.Coordinator запускает только известные инструменты
-через службу SYSTEM. Это осознанное делегирование широких системных возможностей,
-а не безусловное добавление произвольных привилегированных операций в канал.
+Основной маршрут привилегированных действий — ограниченный backend-брокер;
+обычные окна открываются в исходном GUI. Здесь сохраняется отдельный admin-процесс,
+но интерактивные SYSTEM-окна и старый повышенный откат локального журнала запрещены.
 
     StretchBIT.exe --tool <recovery|autoruns|drivers|processes> [--tab N] — окно инструмента
-    StretchBIT.exe --undo <id записи журнала>                     — отмена с правами
+    StretchBIT.exe --undo <id записи журнала>                     — отказ (код 5)
 
 При вводе credentials другой учётной записи процесс инструмента принадлежит ей.
 Главное окно остаётся у исходного пользователя: его AppData/DPAPI не подменяются.
@@ -129,6 +127,8 @@ def _connect_service() -> None:
 
 def run_tool(argv: list[str], *, system: bool = False) -> int:
     """--tool: одно окно инструмента; программа завершается, когда его закрыли."""
+    if system:
+        return 5
     name = argv[argv.index("--tool") + 1] if argv.index("--tool") + 1 < len(argv) else ""
     if name not in TOOLS:
         return 2
@@ -183,8 +183,7 @@ def run_tool(argv: list[str], *, system: bool = False) -> int:
         from processmanager.window import ProcessWindow
         window = ProcessWindow()
         window.set_memory_allowed("--allow-memory" in argv)
-    suffix = " — системные права (SYSTEM)" if system else " — с правами администратора"
-    window.setWindowTitle(window.windowTitle() + suffix)
+    window.setWindowTitle(window.windowTitle() + " — с правами администратора")
     window.show()
     return app.exec()
 
@@ -198,35 +197,7 @@ def needs_admin(error: BaseException) -> bool:
 
 
 def run_undo(argv: list[str]) -> int:
-    """--undo id [id...]: отменить записи журнала действий с правами и показать итог."""
-    ids = [a for a in argv[argv.index("--undo") + 1:] if not a.startswith("--")]
-    from PySide6.QtWidgets import QApplication, QMessageBox
-
-    from ui import settings as cfg
-    from ui import theme
-    app = QApplication.instance() or QApplication(sys.argv)
-    theme.apply_theme(app, cfg.get("general/theme"))
-    _connect_service()
-    import recovery.journal_page  # noqa: F401 — регистрирует откаты всех разделов
-    from recovery import journal
-    messages, errors = [], []
-    for record_id in ids:
-        try:
-            try:
-                messages.append(journal.undo(record_id))
-            except journal.UnsignedRecord as unsigned:
-                if QMessageBox.question(None, "Запись без подписи",
-                                        "Запись журнала не подписана. Отменить её?\n\n" +
-                                        str(unsigned)) != QMessageBox.StandardButton.Yes:
-                    continue
-                messages.append(journal.undo(record_id, unsigned_ok=True))
-        except (ValueError, OSError) as e:
-            errors.append(str(e))
-    if errors:
-        QMessageBox.warning(None, "Отмена действия", f"Отменено: {len(messages)}. Не удалось: "
-                            f"{len(errors)}\n\n" + "\n".join(errors[:10]))
-        return 1
-    QMessageBox.information(None, "Отмена действия",
-                            messages[0] if len(messages) == 1 else
-                            f"Отменено действий: {len(messages)}")
-    return 0
+    """Старый --undo отклоняется; откат выполняет scoped backend-маршрут."""
+    # Старый helper загружал профиль UAC-администратора и исполнял локальный журнал.
+    # Теперь только исходный GUI + подписанный scoped legacy-пакет backend.
+    return 5

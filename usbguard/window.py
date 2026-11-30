@@ -27,6 +27,14 @@ def check_drive(root: str, label: str = "", cancel: threading.Event | None = Non
     """Полная проверка: структура флешки и программы на ней — сканером (scanner.pool)."""
     from analyzer.folderview import rules_and_bases
     from scanner import pool as scan_pool
+    from service import toolclient, toolviews
+    if toolclient.available("usb.scan"):
+        try:
+            report = toolviews.usb_scan(root, label, cancel)
+            sort_findings(report)
+            return report
+        except (OSError, ValueError) as error:
+            return DriveReport(root, label, error=str(error))
     report = scan_drive(root, label)
     if report.programs:
         try:
@@ -63,6 +71,7 @@ def summary(report: DriveReport) -> str:
 
 class _Bridge(QObject):
     done = Signal(object)
+    action = Signal(object)
 
 
 class UsbWindow(QMainWindow):
@@ -77,6 +86,7 @@ class UsbWindow(QMainWindow):
         self._busy = False
         self.bridge = _Bridge()
         self.bridge.done.connect(self._on_done)
+        self.bridge.action.connect(self._on_action)
 
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -245,22 +255,50 @@ class UsbWindow(QMainWindow):
 
     # ---------- исправление ----------
     def _fix(self, findings: list, question: str) -> None:
+        if self._busy:
+            return
         findings = [f for f in findings if f.fix]
         if not findings:
             QMessageBox.information(self, "USB", "Исправлять нечего")
             return
         if QMessageBox.question(self, "USB", question) != QMessageBox.StandardButton.Yes:
             return
-        done, errors = repair.apply(findings)
-        activity.record("usb", f"{self.report.root[:2]}: исправлено {done}",
-                        fixed=[f"{f.path}: {f.title}" for f in findings], errors=errors)
+        self._busy = True
+        self._update_buttons()
+        root = self.report.root if self.report else ""
+        def work():
+            try:
+                done, errors = repair.apply(findings)
+            except (OSError, ValueError) as error:
+                done, errors = 0, [str(error)]
+            self.bridge.action.emit({"kind": "fix", "done": done, "errors": errors, "root": root,
+                                     "fixed": [f"{f.path}: {f.title}" for f in findings]})
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_action(self, result):
+        self._busy = False
+        self._update_buttons()
+        if result["kind"] == "vaccine":
+            if result["errors"]:
+                QMessageBox.warning(self, "USB", "\n".join(result["errors"]))
+            else:
+                self.journal_changed.emit()
+                QMessageBox.information(self, "USB", "Защитная папка создана" if result["done"] else
+                                        "autorun.inf уже существует")
+            return
+        done, errors = result["done"], result["errors"]
+        activity.record("usb", f"{result['root'][:2]}: исправлено {done}", fixed=result["fixed"], errors=errors)
         self.journal_changed.emit()
         self.quarantine_changed.emit()
         text = f"Исправлено: {done}. Всё можно отменить в «Журнале действий»."
         if errors:
             text += "\n\nНе удалось:\n" + "\n".join(errors[:10])
         QMessageBox.information(self, "USB", text)
-        self.check()
+        # Прежние находки после ремонта устарели; новую проверку запускают кнопкой.
+        self.report = None
+        self.tree.clear()
+        self.status.setText(text + "\nПри необходимости нажмите «Проверить» заново.")
+        self._update_buttons()
 
     def cure(self) -> None:
         if self.report is None:
@@ -275,18 +313,17 @@ class UsbWindow(QMainWindow):
 
     def vaccinate(self) -> None:
         data = self.drives.currentData()
-        if not data:
+        if not data or self._busy:
             return
-        try:
-            created = repair.vaccinate(data[0])
-        except OSError as e:
-            QMessageBox.warning(self, "USB", f"Не удалось: {e}")
-            return
-        if created:
-            activity.record("usb", f"{data[0][:2]}: защитная папка autorun.inf")
-            self.journal_changed.emit()
-        QMessageBox.information(self, "USB", "Защитная папка создана" if created else
-                                "autorun.inf на флешке уже есть: сначала проверьте флешку")
+        self._busy = True
+        self._update_buttons()
+        def work():
+            try:
+                created, errors = repair.vaccinate(data[0]), []
+            except (OSError, ValueError) as error:
+                created, errors = False, [str(error)]
+            self.bridge.action.emit({"kind": "vaccine", "done": created, "errors": errors})
+        threading.Thread(target=work, daemon=True).start()
 
     def _open_drive(self) -> None:
         data = self.drives.currentData()

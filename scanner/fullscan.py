@@ -261,8 +261,13 @@ def walk(root: str, stats: Stats, cancel: threading.Event, recursive: bool = Tru
         stats.current = folder
         try:
             entries = list(os.scandir(folder))
-        except OSError:
+        except OSError as error:
             stats.errors += 1
+            if isinstance(error, PermissionError) or getattr(error, "errno", None) == 13 or \
+                    getattr(error, "winerror", None) == 5:
+                if not hasattr(stats, "_denied_dirs"):
+                    stats._denied_dirs = []
+                stats._denied_dirs.append((root, folder, recursive, limit))
             continue
         if state != "game" and is_game_dir(folder, {e.name.lower() for e in entries}):
             state = "game"
@@ -357,10 +362,53 @@ def run(roots: list[str], on_progress, on_found, cancel: threading.Event,
 
     if not cancel.is_set():
         stats.stages.append(STAGE_FILES)
-    for item in plan:
-        check(queued(walk(item.path, stats, cancel, item.recursive, item.limit)))
-        if cancel.is_set():
-            break
+    from service import toolclient, toolviews
+    from service import scopedfs as fs, winapi
+    scopes, handles = {}, {}
+    try:
+        for item in plan:
+            if item.path not in handles and toolclient.available("files.walk"):
+                try:
+                    # Оригинальный ATTR handle GUI живёт до конца длительного обхода.
+                    # Backend-lease создаётся лишь перед fallback, иначе его TTL истечёт
+                    # ещё во время обычной многочасовой проверки диска.
+                    handles[item.path] = fs.open_directory(item.path)
+                except (OSError, ValueError):
+                    pass  # Основной обход по-прежнему выполняется с правами GUI.
+            check(queued(walk(item.path, stats, cancel, item.recursive, item.limit)))
+            if cancel.is_set():
+                break
+        denied = getattr(stats, "_denied_dirs", [])
+        if denied and not cancel.is_set():
+            targets = []
+            for root, folder, recursive, limit in denied:
+                if root not in scopes and root in handles:
+                    try:
+                        scopes[root] = toolviews.directory_scope(handle=handles[root])
+                    except (OSError, ValueError):
+                        pass
+                if root in scopes:
+                    parts = list(Path(folder).relative_to(Path(root)).parts)
+                    targets.append({"ref": scopes[root], "parts": parts, "recursive": recursive, "limit": limit})
+            if targets:
+                try:
+                    data = toolviews.scan_denied_directories(targets, cancel=cancel, say=say)
+                    stats.files += data["files"]
+                    stats.checked += data["checked"]
+                    stats.skipped += data["skipped"]
+                    stats.errors += data["error_count"] - data["resolved"]
+                    for row in data["findings"]:
+                        found(row["path"], row["level"], row["reason"], STAGE_FILES)
+                    if data["incomplete"] or data["error_count"]:
+                        stats.stage_errors.append("Недоступные каталоги: проверка частичная; " +
+                                                  "; ".join(data["errors"][:3]))
+                except (OSError, ValueError) as error:
+                    stats.stage_errors.append(f"Недоступные каталоги: {error}")
+    finally:
+        for ref in scopes.values():
+            toolviews.release_scope(ref)
+        for handle in handles.values():
+            winapi.close(handle)
     stats.finished = time.time()
     on_progress(stats)
     return stats

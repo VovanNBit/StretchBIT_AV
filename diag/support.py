@@ -115,8 +115,8 @@ def records(folder: Path, kind: str) -> list[dict]:
 
 def crash_frames(folders) -> list[dict]:
     """Из faulthandler берём только строку и хэш своего исходного модуля, не путь/код."""
-    import hashlib
-    root = Path(__file__).resolve().parent.parent
+    from diag import sourceindex
+    index = sourceindex.load()
     frames = []
     for folder in folders:
         try:
@@ -126,16 +126,9 @@ def crash_frames(folders) -> list[dict]:
                 text = stream.read(65536).decode("utf-8", "replace")
         except OSError:
             continue
-        for name, line in re.findall(r'File "([^"\r\n]+)", line (\d+)', text)[-64:]:
-            item = {"line": min(int(line[:9]), 2**31 - 1), "sha256": ""}
-            if not name.startswith(("\\\\", "//")):
-                try:
-                    path = Path(name).resolve()
-                    if path.is_relative_to(root) and path.suffix == ".py" and path.stat().st_size <= 2**20:
-                        item["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-                except OSError:
-                    pass
-            frames.append(item)
+        for _row, frame in sourceindex.frames(text, index):
+            if frame:
+                frames.append({"line": frame["line"], "sha256": frame["sha256"]})
     return frames[-64:]
 
 

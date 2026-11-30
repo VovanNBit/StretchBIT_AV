@@ -318,7 +318,7 @@ class BlockPanel(QWidget):
         layout.addWidget(self.table, 1)
 
         # все правила брандмауэра: встроенные Windows и других программ
-        from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit
+        from PySide6.QtWidgets import QComboBox
         system_row = QHBoxLayout()
         self.chk_system = QCheckBox("Показать правила Windows и других программ")
         self.chk_system.toggled.connect(self._toggle_system)

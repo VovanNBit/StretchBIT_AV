@@ -26,7 +26,6 @@ LEGACY_EXPLORER_KEY = r"Software\Classes\*\shell\StudyAV"  # пункт меню
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
-    "startup/privileged_launcher": True,
     "startup/autostart": False,     # автозапуск всей программы (задание входа: по умолчанию
                                     # только возврат сети после VPN — --recover-network)
     "advanced/warned": False,       # предупреждение при первом открытии доп. настроек уже было
@@ -336,11 +335,6 @@ def _autostart_parts() -> tuple[str, str]:
     pythonw = Path(sys.executable).with_name("pythonw.exe")  # без окна консоли
     interpreter = pythonw if pythonw.exists() else Path(sys.executable)
     return str(interpreter), f'"{PROJECT_DIR / "gui.py"}" {args}'
-
-
-def _autostart_command() -> str:
-    exe, args = _autostart_parts()
-    return f'"{exe}" {args}'
 
 
 def _xml_escape(text: str) -> str:

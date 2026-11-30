@@ -1,12 +1,6 @@
-"""Запреты в дополнительных настройках (раздел «Запреты», открывается только паролем).
-
-У каждого инструмента своя галочка «Запретить ...» (TOOL_LOCKS). По умолчанию запрещены
-точка восстановления, SFC/DISM, память, USB-накопители и уязвимые драйверы, остальные разрешены. Запрещённый
-инструмент на странице «Инструменты» неактивен с подсказкой LOCKED_TIP, другие пути к нему
-(страницы меню, кнопки главной, пункты трея, вкладки окон) скрыты, а открыть его по
-ссылке из другого окна нельзя (MainWindow.tool_blocked). Отдельные галочки запрещают выключать защиту и мониторинг сети.
-"""
+"""Запреты настроек и точечная разблокировка через пароль ядра, без изменения настроек."""
 from ui import settings as cfg
+from PySide6.QtCore import QEvent, QObject
 
 TOOL_LOCKS = {  # кнопка «Инструментов» → настройка запрета (порядок — как на странице)
     "btnAutoruns": "lock/autoruns",
@@ -25,14 +19,60 @@ TOOL_LOCKS = {  # кнопка «Инструментов» → настройк
     "btnUndoJournal": "lock/journal",
 }
 LOCKED_TIP = ('Инструмент запрещён в дополнительных настройках\n'
-              '(Снять запрет можно только с паролем администратора)')
+              '(Открыть на 5 минут можно по паролю администратора)')
 OFF_LOCKED_TIP = ('Выключение запрещено в дополнительных настройках\n'
-                  '(Снять запрет можно только с паролем администратора)')
+                   '(Снять запрет можно только с паролем администратора)')
+_requested_scopes: set[str] = set()  # Только оптимизация запросов, не удостоверение доступа.
 
 
 def allowed(button_id: str) -> bool:
     key = TOOL_LOCKS.get(button_id)
-    return key is None or not cfg.get(key)
+    return key is None or not cfg.get(key) or temporary(button_id)
+
+
+def temporary(scope: str) -> bool:
+    if scope not in _requested_scopes:
+        return False
+    from service.passwordclient import call
+    try:
+        valid = call("valid", scope=scope) is True
+        if not valid:
+            _requested_scopes.discard(scope)
+        return valid
+    except (OSError, ValueError, AttributeError):
+        _requested_scopes.discard(scope)
+        return False
+
+
+def request(scope: str, parent=None) -> bool:
+    from ui.passworddialogs import authorize
+    valid = authorize(parent, scope)
+    if valid:
+        _requested_scopes.add(scope)
+    return valid
+
+
+class _WindowLifetime(QObject):
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Hide and not watched.isMinimized():
+            watched.setProperty("accessScopes", [])
+        return False
+
+
+def opened(window, scope):
+    """Окно, открытое по разрешению, сохраняет его до закрытия/скрытия окна."""
+    if isinstance(window, QObject):
+        if not hasattr(window, "_access_lifetime"):
+            window._access_lifetime = _WindowLifetime(window)
+            window.installEventFilter(window._access_lifetime)
+        scopes = set(window.property("accessScopes") or [])
+        scopes.add(scope)
+        window.setProperty("accessScopes", sorted(scopes))
+
+
+def retained(window, scope):
+    return isinstance(window, QObject) and window.isVisible() and scope in (
+        window.property("accessScopes") or [])
 
 
 def protection_locked() -> bool:

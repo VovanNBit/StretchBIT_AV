@@ -56,6 +56,17 @@ def factory(name):
     return make
 
 
+def test_guards_refresh_reuses_machine_policy_without_weakening(svc, monkeypatch):
+    import copy
+    before = copy.deepcopy(svc.config)
+    calls = []
+    monkeypatch.setattr(svc.guards, "apply", lambda on, wanted: calls.append((on, dict(wanted))))
+    svc.op_guards_refresh(user(), {})
+    assert svc.config == before and calls == [(svc._monitor is not None, before["guards"])]
+    with pytest.raises(ValueError):
+        svc.op_guards_refresh(user(), {"on": False})
+
+
 @pytest.fixture
 def svc(tmp_path, monkeypatch):
     import quarantine
@@ -219,9 +230,9 @@ def test_firewall_ops_validate(svc, monkeypatch):
 def test_service_journal_merged_and_undone_through_service(svc, tmp_path, monkeypatch):
     from recovery import journal
     done = []
-    journal.UNDO_HANDLERS["svc_test"] = lambda d: done.append(d) or "откат службы"
+    journal.UNDO_HANDLERS["tool.svc_test"] = lambda d: done.append(d) or "откат службы"
     try:
-        sid = journal.log_action("служба: тест", "svc_test", {"v": 1})   # журнал службы
+        sid = journal.log_action("служба: тест", "tool.svc_test", {"v": 1, "tool_owner": user().sid})
 
         service_file, service_dir = journal.JOURNAL_FILE, journal.JOURNAL_DIR
 
@@ -254,11 +265,11 @@ def test_service_journal_merged_and_undone_through_service(svc, tmp_path, monkey
         assert {r["title"] for r in records} == {"служба: тест", "окно: тест"}
         assert [r for r in records if r["id"] == sid][0]["where"] == "service"
         # отмена записи службы уходит службе (она пишет в свой журнал)
-        assert journal.undo(sid) == "откат службы" and done == [{"v": 1}]
+        assert journal.undo(sid) == "откат службы" and done == [{"v": 1, "tool_owner": user().sid}]
         assert [r for r in journal.read_all() if r["id"] == sid][0]["undone"]
     finally:
         journal.set_remote(None)
-        journal.UNDO_HANDLERS.pop("svc_test", None)
+        journal.UNDO_HANDLERS.pop("tool.svc_test", None)
 
 
 def test_net_sensors_and_remote_dispatch(svc):

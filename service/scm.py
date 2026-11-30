@@ -27,7 +27,6 @@ SERVICE_CONTROL_INTERROGATE = 4
 SERVICE_CONTROL_SHUTDOWN = 5
 SERVICE_CONTROL_PRESHUTDOWN = 0xF
 SERVICE_ACCEPT_STOP = 1
-SERVICE_ACCEPT_SHUTDOWN = 4
 SERVICE_ACCEPT_PRESHUTDOWN = 0x100
 SERVICE_CONFIG_PRESHUTDOWN_INFO = 7
 # выключение Windows: на SHUTDOWN службам дают ~5 с на всех, на PRESHUTDOWN — сколько попросят;
@@ -199,15 +198,19 @@ def install(name: str, display: str, description: str, binpath: str) -> str:
                 raise _err("изменение службы")
         try:
             desc = SERVICE_DESCRIPTIONW(description)
-            a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, ctypes.byref(desc))
+            if not a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, ctypes.byref(desc)):
+                raise _err("описание службы")
             actions = (SC_ACTION * len(RESTART_DELAYS))(
                 *[SC_ACTION(SC_ACTION_RESTART, d) for d in RESTART_DELAYS])
             failure = SERVICE_FAILURE_ACTIONSW(86400, None, None, len(RESTART_DELAYS), actions)
-            a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, ctypes.byref(failure))
+            if not a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, ctypes.byref(failure)):
+                raise _err("перезапуск службы при сбое")
             flag = SERVICE_FAILURE_ACTIONS_FLAG(True)  # и при выходе с ошибкой, а не только падении
-            a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, ctypes.byref(flag))
+            if not a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, ctypes.byref(flag)):
+                raise _err("перезапуск службы после ошибки")
             pre = SERVICE_PRESHUTDOWN_INFO(PRESHUTDOWN_TIMEOUT_MS)
-            a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_PRESHUTDOWN_INFO, ctypes.byref(pre))
+            if not a.ChangeServiceConfig2W(svc, SERVICE_CONFIG_PRESHUTDOWN_INFO, ctypes.byref(pre)):
+                raise _err("время завершения службы")
         finally:
             a.CloseServiceHandle(svc)
     return what
@@ -234,11 +237,30 @@ def set_start_type(name: str, start_type: int) -> bool:
     return True
 
 
+def wait_running(name: str, wait: float = 30.0) -> None:
+    """Ограниченное ожидание SCM, без изменения конфигурации или повторного запуска."""
+    import time
+    deadline = time.monotonic() + wait
+    while True:
+        info = query(name)
+        if not info:
+            raise OSError("Не удалось проверить состояние службы")
+        if info["state"] == RUNNING:
+            return
+        if info["state"] != START_PENDING:
+            raise OSError(f"Служба не запущена: состояние {info['state']}, "
+                          f"код Windows {info['exit_code']}")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Служба не перешла в RUNNING за отведённое время")
+        time.sleep(0.2)
+
+
 def start(name: str) -> None:
     a = api()
     with _manager() as scm, _Handle(a.OpenServiceW(scm, name, SERVICE_START), "служба") as svc:
         if not a.StartServiceW(svc, 0, None) and ctypes.get_last_error() != 1056:  # уже работает
             raise _err("запуск службы")
+    wait_running(name)
 
 
 def stop(name: str, wait: float = 30.0) -> bool:
@@ -265,7 +287,7 @@ def stop(name: str, wait: float = 30.0) -> bool:
         if not info or info["state"] == STOPPED:
             return True
         time.sleep(0.3)
-    return True
+    raise TimeoutError("Служба не остановилась за отведённое время")
 
 
 def remove(name: str) -> bool:

@@ -128,7 +128,11 @@ def abnormal_exit(pid: int) -> bool:
         data = json.loads(SESSION.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return int(data.get("pid", 0)) == pid
+    try:
+        return (data.get("role", "gui") == "gui" and data.get("phase") != "clean" and
+                int(data.get("pid", 0)) == pid)
+    except (TypeError, ValueError):
+        return False
 
 
 def may_restart(now: float | None = None) -> bool:

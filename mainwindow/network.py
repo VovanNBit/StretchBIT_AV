@@ -26,6 +26,9 @@ from mainwindow.common import NETFEEDS_DIR, RULES_DIR, SIGNATURES
 class NetworkMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
 
+    NET_COLUMNS = [("Время", 70), ("Уровень", 100), ("Процесс", 130), ("PID", 60),
+                   ("Адрес", 160), ("Правило", 80), ("Подробности", 420)]
+
     def _build_network_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
@@ -157,21 +160,23 @@ class NetworkMixin:
 
     def toggle_network(self, force: bool = False):
         """force: выключить и при запрете (возврат состояния после замера ресурсов)."""
+        if getattr(self, "_service_handoff", False):
+            return
         if self.net_monitor is None and self.passive_other:
             self.offer_activate()  # mainwindow/protection.py
             return
         if self.net_monitor is not None:
-            if access.network_locked() and not force:
-                self._off_blocked("мониторинг сети")
+            if access.network_locked() and not force and not access.request("network", self):
                 return
             self.net_btn.setEnabled(False)
             self.net_monitor.stop()
             self._net_stopped()
             return
-        self.net_monitor = NetworkMonitor(
+        monitor = NetworkMonitor(
             sig_dir=SIGNATURES.parent, rules_dir=RULES_DIR, netfeeds_dir=NETFEEDS_DIR,
-            on_event=lambda kind, payload: self.net_bridge.event.emit(kind, payload),
+            on_event=lambda kind, payload: self.net_bridge.event.emit(kind, (monitor, payload)),
         )
+        self.net_monitor = monitor
         self.net_monitor.start()
         self.net_btn.setText("Выключить мониторинг сети")
         self.net_status.setText("Запускаю...")
@@ -189,6 +194,10 @@ class NetworkMixin:
         self.refresh_dashboard()
 
     def on_net_event(self, kind: str, payload):
+        if isinstance(payload, tuple) and len(payload) == 2:
+            source, payload = payload
+            if source is not self.net_monitor or getattr(self, "_service_handoff", False):
+                return
         if kind == "status":
             self.net_status.setText(payload)
         elif kind == "error":

@@ -8,7 +8,8 @@ Local State браузера, проверка дисков открывает C
 
 * is_program(pid) — образ процесса тот же StretchBIT.exe, что у нас: окно, служба, рабочие
   процессы «--scan-worker», сторож. Только в собранной программе: из исходников образ —
-  python.exe, и своим оказался бы любой скрипт.
+  python.exe, и своим оказался бы любой скрипт. В dev дополнительно учитываются
+  конкретные IPC peers/свои workers с перепроверкой времени создания, не все python.exe.
 * in_program_dir(exe) — файл из папки установки (ядра VPN, rizin, upx...), если папку меняют
   только администраторы (winacl): в открытую папку свой файл подложит кто угодно.
 
@@ -18,6 +19,40 @@ Local State браузера, проверка дисков открывает C
 """
 import os
 import sys
+import threading
+
+_known = {}  # Только PID/время создания аутентифицированных IPC peers или своих workers.
+_known_lock = threading.Lock()
+
+
+def remember(pid: int) -> None:
+    """Не имя python.exe и не командная строка: конкретный процесс с точным birth time."""
+    import psutil
+    try:
+        created = psutil.Process(pid).create_time()
+    except (psutil.Error, OSError, ValueError):
+        return
+    with _known_lock:
+        if len(_known) >= 256:
+            _known.pop(next(iter(_known)))
+        _known[pid] = created
+
+
+def known(pid: int) -> bool:
+    with _known_lock:
+        created = _known.get(pid)
+    if created is None:
+        return False
+    import psutil
+    try:
+        same = psutil.Process(pid).create_time() == created
+    except (psutil.Error, OSError, ValueError):
+        same = False
+    if not same:
+        with _known_lock:
+            if _known.get(pid) == created:
+                _known.pop(pid, None)
+    return same
 
 _dir_safe: bool | None = None  # папка программы закрыта от записи (проверяется один раз)
 
@@ -42,6 +77,8 @@ def image(pid: int) -> str:
 def is_program(pid: int, exe: str | None = None) -> bool:
     """Этот процесс или другой процесс той же программы. exe — путь образа, если известен."""
     if pid == os.getpid():
+        return True
+    if known(pid):
         return True
     own = program_exe()
     if not own:

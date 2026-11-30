@@ -9,7 +9,7 @@ from scanner.yara_engine import match_details, rules_version
 from scanner.signature import (INVALID, REVOKED, UNSIGNED, VALID, check_revocation, trusted_fast,
                                inspect_signature)
 
-ENGINE_VERSION = "10"  # слабые признаки не разрешают автоматическое удаление
+ENGINE_VERSION = "11"  # изменяемый во время проверки файл не сохраняется в кэш
 # файлы до этого размера читаются один раз: хэши, YARA и эвристика берут байты из памяти
 ONE_READ_LIMIT = 32 * 1024 * 1024  # меняется вместе с логикой проверки: старые вердикты в кэше не годятся
 
@@ -104,6 +104,11 @@ def check_file(p: Path, signatures, rules=None,
             found = archive.resolve(archive.pack(found, p, data, rules), signatures,
                                     hash_verdict)
         reason = overrides.filter_reason(digest, found)
+    after = p.stat()
+    identity = lambda value: (value.st_dev, value.st_ino, value.st_size,
+                              value.st_mtime_ns, value.st_ctime_ns)
+    if identity(st) != identity(after):
+        raise OSError("Файл изменился во время проверки; нужна повторная проверка")
     if version:
         verdict_cache.put(p, st, version, digest, reason)
     return finding(reason, digest, p)
@@ -121,7 +126,13 @@ def hash_verdict(size: int, digest: str, md5: str, signatures) -> str | None:
 
 def read_small(p: Path, size: int) -> bytes | None:
     """Содержимое файла до ONE_READ_LIMIT (для одного чтения на все слои), иначе None."""
-    return p.read_bytes() if size <= ONE_READ_LIMIT else None
+    if size > ONE_READ_LIMIT:
+        return None
+    with p.open("rb") as stream:
+        data = stream.read(ONE_READ_LIMIT + 1)
+    if len(data) != size:
+        raise OSError("Размер файла изменился во время чтения")
+    return data
 
 
 LAUNCHER_SCHEMES = ("steam", "com.epicgames.launcher", "uplay", "origin", "origin2", "battlenet",

@@ -37,7 +37,7 @@ class ProtectionMixin:
 
     def apply_decoys(self):
         """Ловушки работают вместе с защитой файлов (настройка protect/decoys)."""
-        if self.passive_other:  # папка ловушек общая у версий — её ведёт основная
+        if getattr(self, "_service_handoff", False) or self.passive_other:
             return
         from toolbox import decoys
         self.decoy_watcher.stop()
@@ -68,8 +68,6 @@ class ProtectionMixin:
         self.decoys_label.setToolTip(tip)
         self.decoys_btn.setToolTip(tip)
         self.decoys_btn.setEnabled(bool(manifest))
-        if hasattr(self, "protection_page"):
-            self.protection_page.refit()
 
     def _open_decoys(self):
         from toolbox import decoys
@@ -104,6 +102,10 @@ class ProtectionMixin:
         from recovery import shadow
 
         def job():
+            from service import toolclient
+            if toolclient.available("vss.restore"):
+                self.shadow_found.emit(files, list(files), {"broker": True})
+                return
             known = shadow.shadows()
             have = [f for f in files
                     if shadow.previous_version(shadow.original_name(Path(f)), known)]
@@ -113,7 +115,6 @@ class ProtectionMixin:
 
     def _on_shadow_found(self, files, have, known):
         from recovery import shadow
-        from toolbox.windows import info_dialog
         if not have:
             why = ("в Windows нет теневых копий (выключена «Защита системы» или они удалены)"
                    if not known else "в теневых копиях нет прежних версий этих файлов")
@@ -122,14 +123,31 @@ class ProtectionMixin:
             return
         answer = QMessageBox.question(
             self, appinfo.APP_NAME,
-            f"Прежние версии есть в теневой копии Windows для файлов: {len(have)} из "
-            f"{len(files)}.\n\nВернуть их? Нынешние (испорченные) файлы останутся рядом с "
-            f"окончанием «{shadow.DAMAGED_SUFFIX}», действие можно отменить в журнале.",
+            (f"Проверить VSS и восстановить выбранные документы ({len(have)}) через ядро? "
+             "Один запрос администратора на весь набор.\n\n"
+             if isinstance(known, dict) and known.get("broker") else
+             f"Прежние версии есть для файлов: {len(have)} из {len(files)}.\n\nВернуть их? ") +
+            f"Нынешние файлы сохранятся рядом с меткой «{shadow.DAMAGED_SUFFIX}» "
+            "либо под исходным зашифрованным именем; откат — в журнале.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        done, missing = shadow.restore(have, known)
+        def restore():
+            try:
+                done, missing = shadow.restore(have, known)
+                self.shadow_restored.emit({"done": done, "missing": missing, "error": ""})
+            except (OSError, ValueError) as error:
+                self.shadow_restored.emit({"error": str(error)})
+        self._shadow_thread = threading.Thread(target=restore, name="shadow-restore", daemon=True)
+        self._shadow_thread.start()
+
+    def _on_shadow_restored(self, result):
+        from toolbox.windows import info_dialog
+        if result["error"]:
+            QMessageBox.warning(self, "Восстановление VSS", result["error"])
+            return
+        done, missing = result["done"], result["missing"]
         activity.record("decoy", f"Возвращено из теневой копии: {len(done)}", missing=missing)
         info_dialog(self, "Файлы возвращены",
                     f"Возвращено файлов: {len(done)}.\n\n" + "\n".join(done[:30]) +
@@ -193,6 +211,8 @@ class ProtectionMixin:
         """Работают вместе с защитой файлов, каждый — если включён в настройках. Со службой
         они работают в ней (service/guards.py): окно передаёт настройки и показывает
         состояние."""
+        if getattr(self, "_service_handoff", False):
+            return
         if getattr(self, "service", None) is not None:
             self._apply_service_guards()
             return
@@ -215,7 +235,8 @@ class ProtectionMixin:
             self.stealer_guard = StealerGuard(
                 lambda info: self.stealer_event.emit(info),
                 lambda text: self.guard_status.emit("stealer", text))
-            threading.Thread(target=self.stealer_guard.start, daemon=True).start()
+            self._stealer_start_thread = threading.Thread(target=self.stealer_guard.start, daemon=True)
+            self._stealer_start_thread.start()
         elif not want_stealer and self.stealer_guard is not None:
             guard, self.stealer_guard = self.stealer_guard, None
             threading.Thread(target=guard.stop, daemon=True).start()
@@ -224,7 +245,6 @@ class ProtectionMixin:
         self._apply_amsi(on)
         self._apply_pslog(on)
         self._apply_memwatch(on)
-        page.refit()
 
     # ---------- AMSI: скрипты перед выполнением ----------
     def _apply_amsi(self, on: bool) -> None:
@@ -309,7 +329,6 @@ class ProtectionMixin:
                     QMessageBox.warning(self, "AMSI", f"Не удалось снять регистрацию:\n{e}")
             self.recovery_journal_changed()
         self._apply_amsi(self.monitor is not None)
-        self.protection_page.refit()
 
     def _on_amsi_event(self, info):
         name = info["name"] or info["app"].split("_")[0] or "скрипт"
@@ -378,7 +397,6 @@ class ProtectionMixin:
     def _on_memwatch_event(self, kind: str, info):
         if kind == "status":
             self.protection_page.memwatch_label.setText(str(info))
-            self.protection_page.refit()
             return
         if kind != "found" or not isinstance(info, dict):
             return
@@ -431,7 +449,6 @@ class ProtectionMixin:
         self.recovery_journal_changed()
         self._apply_pslog(False)
         self._apply_pslog(self.monitor is not None)
-        self.protection_page.refit()
 
     def _on_pslog_event(self, info):
         name = os.path.basename(info["path"]) if info["path"] else "блок скрипта"
@@ -458,7 +475,6 @@ class ProtectionMixin:
         label = (self.protection_page.launch_label if which == "launch"
                  else self.protection_page.stealer_label)
         label.setText(text.split(": ", 1)[-1][:1].upper() + text.split(": ", 1)[-1][1:])
-        self.protection_page.refit()
 
     def _protect_line(self, text: str, path: str, color: str):
         item = QListWidgetItem(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}")
@@ -715,8 +731,15 @@ class ProtectionMixin:
         подменены (service.remote.install в gui.py — до создания окна)."""
         from service.client import EventPump, ServiceClient
         self.service = client
-        self.service_event.connect(self._on_service_event)
-        self.service_status_ready.connect(self._on_service_status_ready)
+        label = getattr(self, "_backend_label", None)
+        if label is not None:
+            label.setText("Ядро: подключено")
+        if not getattr(self, "_service_signals_connected", False):
+            self.service_event.connect(self._on_service_event)
+            self.service_status_ready.connect(self._on_service_status_ready)
+            self._service_signals_connected = True
+        if self._service_pump is not None:
+            self._service_pump.stop()
         from service import remote
 
         def on_event(ev):
@@ -773,11 +796,16 @@ class ProtectionMixin:
         service = self.service
 
         def job():
-            from service.client import ServiceClient, ServiceError
+            from service.client import ServiceClient
             client = ServiceClient(service.name, service.verify_server)
             try:
                 result = client.call("status", timeout=20.0)
-            except ServiceError as e:
+                result["_guards"] = client.call("guards.state")
+                result["_vpn"] = client.call("vpn.status")
+                from service import remote
+                if remote.REMOTE is not None:
+                    remote.REMOTE.resume_sensors(client)
+            except (OSError, ValueError, TypeError) as e:
                 result = str(e)
             finally:
                 client.close()
@@ -787,14 +815,19 @@ class ProtectionMixin:
     def _on_service_status_ready(self, status) -> None:
         self._status_busy = False
         if isinstance(status, dict):
-            self._apply_service_status(status)
+            self._apply_service_status(status, configure_guards=False)
+            self._show_service_guards(status.get("_guards", {}))
+            vpn = self.tool_windows.get("vpn")
+            if vpn is not None:
+                vpn.adopt_service_status(status.get("_vpn", {}))
         else:
             self._protect_line(f"[Служба] нет связи со службой защиты: {status}", "",
                                "darkorange")
         if getattr(self, "_status_again", False):
             self._sync_service_state_async()
 
-    def _apply_service_status(self, status: dict, adopt_folders: bool = False) -> bool:
+    def _apply_service_status(self, status: dict, adopt_folders: bool = False,
+                              *, configure_guards=True) -> bool:
         from service.client import RemoteMonitor
         if adopt_folders and status["folders"]:
             self.watch_list.clear()
@@ -808,13 +841,14 @@ class ProtectionMixin:
                 self.monitor = RemoteMonitor(self.service, run=status["run"])
                 self._set_protection_ui(True)
                 self.apply_decoys()
-                self.apply_guards()
+                if configure_guards:
+                    self.apply_guards()
             elif remote:
                 self.monitor.run = status["run"]
             self.protect_status.setText(_protection_status(status["text"]))
             self.refresh_dashboard()
         elif remote:
-            self._protection_stopped()
+            self._protection_stopped(configure_guards=configure_guards)
         return status["running"]
 
     def _on_service_db_update(self, ok: bool) -> None:
@@ -840,6 +874,9 @@ class ProtectionMixin:
     def _on_service_event(self, ev: dict) -> None:
         kind, text = ev.get("kind", ""), ev.get("text", "")
         if kind == "link":
+            label = getattr(self, "_backend_label", None)
+            if label is not None:
+                label.setText("Ядро: нет связи" if text == "down" else "Ядро: подключено")
             if text == "down":
                 self._protect_line("[Служба] нет связи со службой защиты", "", "darkorange")
                 if self._service_db_progress is not None:  # шкала не висит до переподключения
@@ -928,7 +965,6 @@ class ProtectionMixin:
             elif not text:
                 text = "Работает в службе защиты." if name in running else "Не запущена."
             label.setText(text)
-        self.protection_page.refit()
         for alarm in state.get("alarms") or []:  # тревоги, пока окна не было
             self._on_stealer_event(alarm)
 
@@ -962,7 +998,6 @@ class ProtectionMixin:
             if label is not None and isinstance(info, str):
                 text = info.split(": ", 1)[-1]
                 label.setText(text[:1].upper() + text[1:])
-                self.protection_page.refit()
             return
         if guard == "launch":
             self._on_launch_event(kind, info)
@@ -981,12 +1016,13 @@ class ProtectionMixin:
 
     def toggle_protection(self, force: bool = False):
         """force: выключить и при запрете (возврат состояния после замера ресурсов)."""
+        if getattr(self, "_service_handoff", False):
+            return
         if self.monitor is None and self.passive_other:
             self.offer_activate()
             return
         if self.monitor is not None:
-            if access.protection_locked() and not force:
-                self._off_blocked("защиту файлов")
+            if access.protection_locked() and not force and not access.request("protection", self):
                 return
             self.protect_btn.setEnabled(False)
             try:
@@ -1041,10 +1077,11 @@ class ProtectionMixin:
         self.refresh_dashboard()
         self._apply_off_locks()
 
-    def _protection_stopped(self):
+    def _protection_stopped(self, *, configure_guards=True):
         self.monitor = None
         self.decoy_watcher.stop()
-        self.apply_guards()
+        if configure_guards:
+            self.apply_guards()
         self._refresh_decoys_info()
         self._set_protection_ui(False)
 

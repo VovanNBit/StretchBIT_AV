@@ -24,6 +24,8 @@ def _prepare():
     from diag import log as diag_log
     diag_log.LOG_FILE = diag_log.LOG_DIR / "service.log"
     diag_log.setup(worker=True)
+    from diag import crash
+    crash.install(log_path=diag_log.LOG_DIR / "service-crash.log", role="service")
     log = diag_log.get("service")
     import wincerts
     wincerts.install()  # базы качает служба: на «чистой» Windows нет части корней
@@ -50,6 +52,12 @@ def _install() -> int:
     what = scm.install(name, protocol.display_name(), protocol.DESCRIPTION,
                        scm.command_line())
     scm.start(name)
+    from service.client import connect
+    client = connect()
+    if client is None:
+        print(f"Служба {name} создана, но защищённый канал ядра не готов")
+        return 1
+    client.close()
     print(f"Служба {name} {what} и запущена")
     return 0
 

@@ -172,6 +172,8 @@ class DatabasesMixin:
                 QSystemTrayIcon.MessageIcon.Information, 12000)
 
     def auto_update_check(self):
+        if getattr(self, "_service_handoff", False):
+            return
         if getattr(self, "service", None) is not None:
             return  # базы обновляет служба (service/core.py): окно без прав — не может
         if self._updating or not updater.needs_update(cfg.get("db/last_update")):
@@ -185,8 +187,9 @@ class DatabasesMixin:
         self.update_databases(silent=True)
 
     def update_databases(self, silent: bool = True):
-        """Обновление баз. Вручную его не запускают: только автообновление (silent),
-        без сообщения об успехе. silent=False оставлен для отладки из консоли."""
+        """Обновляет базы в фоне; silent подавляет сообщения об успешном автообновлении."""
+        if getattr(self, "_service_handoff", False):
+            return
         if self._updating:
             return
         self._updating = True

@@ -1,27 +1,14 @@
-"""Пароль режима администратора (разделы настроек под паролем, отчёт о работе в «О программе»,
-в тестовой версии — ещё вкладка «Отладка»).
-
-Пароль вводится в окне по кнопке «Режим администратора» на странице «Настройки» (клавиатура
-не отслеживается); свой пароль задаётся там же, в разделе «Пароль администратора». Пароль по умолчанию (он же в релизной
-версии) зашит хэшем и показывается подсказкой в окне ввода; его можно убрать, если задан
-свой пароль, тогда подсказки нет. Свой пароль хранится только в PASSWORDS_FILE (папка
-debug_mode исключена из Git и в релиз не попадает).
-"""
+"""Доступ настроек через ядро; прежний PasswordGate — только чтение/миграция legacy."""
 import hashlib
 import secrets
 from pathlib import Path
 
 import userdata
 
-from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QLabel, QLineEdit, QMessageBox, QVBoxLayout,
-)
+from service.passwordpolicy import DEFAULT_HASH, DEFAULT_HINT as DEFAULT_HINT, DEFAULT_SALT
 
 PASSWORDS_FILE = userdata.ADMIN_DIR / "passwords.txt"  # папка конфигурации пользователя
 MAX_LEN = 64
-DEFAULT_SALT = "sbit-release"
-DEFAULT_HASH = "9b501b22a1e2447f0f22bd30931c1598623a2334e6c2d4cc661ba8e0a2a42383"
-DEFAULT_HINT = "1qaz2wsx3edc"  # подсказка в окне ввода, пока пароль по умолчанию не убран
 PBKDF2_PREFIX = "pbkdf2:"
 PBKDF2_ROUNDS = 200_000
 DEFAULT_OFF = "default:off"     # строка в PASSWORDS_FILE: пароль по умолчанию убран
@@ -31,7 +18,7 @@ HEADER = ("# Хэши допустимых паролей (не сами пар�
 
 
 class PasswordGate:
-    """Проверка пароля. Хранятся только соль и SHA-256 паролей."""
+    """Совместимость прежнего формата; не авторизация системных операций."""
 
     def __init__(self, path: Path = PASSWORDS_FILE, default: tuple[str, str] | None = None):
         self.path = path
@@ -123,32 +110,70 @@ class PasswordGate:
         self._save(self._salt, self._hashes, not enabled)
 
 
-def load_gate() -> PasswordGate:
-    return PasswordGate()
+class RemoteGate:
+    """Фасад UI: никакого доверенного хэша или разрешения в пользовательском файле."""
 
+    def __init__(self):
+        from ui.passworddialogs import install_bridge
+        install_bridge()
 
-def ask_password(parent, gate: PasswordGate) -> bool:
-    """Окно ввода пароля. True — пароль верный."""
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("Режим администратора")
-    box = QVBoxLayout(dialog)
-    box.addWidget(QLabel("Введите пароль администратора программы:"))
-    edit = QLineEdit()
-    edit.setEchoMode(QLineEdit.EchoMode.Password)
-    edit.setMinimumWidth(320)
-    if gate.has_default():
-        edit.setPlaceholderText(f"Подсказка: {DEFAULT_HINT}")
-    box.addWidget(edit)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
-                               | QDialogButtonBox.StandardButton.Cancel)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    box.addWidget(buttons)
-    while dialog.exec() == QDialog.DialogCode.Accepted:
-        if gate.check(edit.text()):
+    def status(self):
+        from service.passwordclient import call
+        return call("status")
+
+    def legacy(self):
+        state = self.status()
+        gate = PasswordGate()
+        return gate if not state["initialized"] and gate.has_own_password() else None
+
+    def has_default(self):
+        legacy = self.legacy()
+        return legacy.has_default() if legacy is not None else not self.status()["custom"]
+
+    def has_own_password(self):
+        return self.status()["custom"] or self.legacy() is not None
+
+    def check(self, typed, scope="settings"):
+        from service.passwordclient import call
+        legacy = self.legacy()
+        if legacy is not None and scope == "settings":
+            if not legacy.check(typed):
+                raise PermissionError("Неверный текущий пароль")
+            # Только прежние GUI-настройки, НИКАКИХ полномочий ядра.
             return True
-        from recovery import activity
-        activity.record("access", "Неверный пароль дополнительных настроек")
-        QMessageBox.warning(dialog, "Пароль", "Неверный пароль")
-        edit.clear()
-    return False
+        return bool(call("unlock", password=typed, scope=scope)["authorized"])
+
+    def verify(self, typed):
+        from service.passwordclient import call
+        legacy = self.legacy()
+        if legacy is not None:
+            if not legacy.check(typed):
+                raise PermissionError("Неверный текущий пароль")
+            return True
+        return call("verify", password=typed) is True
+
+    def change(self, current, new):
+        from service.passwordclient import approve_registration, call
+        legacy = self.legacy()
+        if legacy is not None:
+            if not legacy.check(current):
+                raise PermissionError("Неверный текущий пароль")
+            if new is None:
+                raise ValueError("Сначала зарегистрируйте свой пароль в ядре через смену пароля")
+            if legacy.check(new):
+                raise ValueError("При переносе задайте новый пароль, отличный от прежнего")
+            # Неподтверждённый файл не становится системным паролем: далее обязателен UAC.
+            current = DEFAULT_HINT
+        result = call("change", current=current, new=new)
+        if "ticket" in result:
+            approve_registration(result["ticket"])
+        return result.get("code", "")
+
+
+def load_gate():
+    return RemoteGate()
+
+
+def ask_password(parent, gate, scope="settings") -> bool:
+    from ui.passworddialogs import authorize
+    return authorize(parent, scope, gate=gate, reuse=False)

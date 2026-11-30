@@ -76,10 +76,15 @@ class _Worker:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=flags)
         ready = read_frame(self.proc.stdout)
-        if not ready or ready[0] != "ready":
+        if not ready or len(ready) != 2 or ready[0] != "ready" or \
+                type(ready[1]) is not int or ready[1] <= 0:
             self.close()
             raise OSError("рабочий процесс проверки не запустился")
-        self.pid = self.proc.pid
+        # venv python.exe на Windows — redirector; настоящий worker сообщает свой PID
+        # по унаследованному приватному stdout ДО приёма файлов на разбор.
+        self.pid = ready[1]
+        import ownproc
+        ownproc.remember(self.pid)
 
     def call(self, request):
         self.busy_since = time.monotonic()
@@ -339,6 +344,21 @@ class _Job:
     media: str = ""  # формат обычного медиафайла (scanner/media.py): без YARA и эвристики
 
 
+def privileged_retry(path, error, whitelist=None):
+    """Только отказ доступа: собственный сканер backend, не повышение рабочих процессов GUI."""
+    if not isinstance(error, PermissionError) and getattr(error, "errno", None) != 13 and \
+            getattr(error, "winerror", None) != 5:
+        return None, error
+    from service import toolclient, toolviews
+    if not toolclient.available("files.scan"):
+        return None, error
+    try:
+        result = toolviews.scan_denied_file(path)
+        return (None if result is not None and whitelist and result.sha256 in whitelist else result), None
+    except (OSError, ValueError) as denied:
+        return None, OSError(f"{error}; системная проверка недоступна: {denied}")
+
+
 def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
                 heuristics: bool = True, cancel: threading.Event | None = None,
                 pool: ScanPool | None = None):
@@ -360,7 +380,8 @@ def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
         try:
             st = p.stat()
         except OSError as e:
-            yield str(path), None, e
+            reason, error = privileged_retry(path, e, whitelist)
+            yield str(path), reason, error
             continue
         if version:
             cached = verdict_cache.get(p, st, version)
@@ -409,7 +430,8 @@ def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
                 continue
             left -= 1
             if job.error is not None:
-                yield job.path, None, job.error
+                reason, error = privileged_retry(job.path, job.error, whitelist)
+                yield job.path, reason, error
                 continue
             if "full" in job.parts:
                 (digest, md5), analyzed = job.parts["full"]
@@ -462,7 +484,8 @@ def check_stream(paths, signatures, rules, whitelist: set[str] | None = None,
                 try:
                     st = p.stat()
                 except OSError as e:
-                    yield str(path), None, e
+                    reason, error = privileged_retry(path, e, whitelist)
+                    yield str(path), reason, error
                     continue
                 if version:
                     cached = verdict_cache.get(p, st, version)
@@ -510,7 +533,8 @@ def check_stream(paths, signatures, rules, whitelist: set[str] | None = None,
                 continue
             del inflight[id(job)]
             if job.error is not None:
-                yield job.path, None, job.error
+                reason, error = privileged_retry(job.path, job.error, whitelist)
+                yield job.path, reason, error
                 continue
             if "full" in job.parts:
                 (digest, md5), analyzed = job.parts["full"]

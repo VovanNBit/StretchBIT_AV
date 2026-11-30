@@ -40,14 +40,25 @@ OPS = {
     "whitelist.add": WEAKEN,
     "whitelist.remove": CONTROL,
     "config.set": ADMIN,
+    "access.status": READ,
+    "access.valid": READ,
+    "access.unlock": CONTROL,
+    "access.verify": CONTROL,
+    "access.change": CONTROL,
+    "access.recover": CONTROL,
+    "access.propose": CONTROL,
+    "access.approval_info": ADMIN,
+    "access.approve": ADMIN,
+    "access.result": CONTROL,
     # защиты с правами (service/guards.py); выключение — WEAKEN внутри операции
     "guards.state": READ,
+    "guards.refresh": CONTROL,
     "guards.set": CONTROL,
     "stealer.decide": CONTROL,      # allow — WEAKEN
     "amsi.register": CONTROL,       # снять — WEAKEN
     "pslog.policy": CONTROL,        # выключить — WEAKEN
     "net.sensors": CONTROL,         # выключить — WEAKEN
-    "story.get": READ,
+    "story.get": ADMIN,
     # брандмауэр
     "firewall.block_ip": CONTROL,
     "firewall.block_program": CONTROL,
@@ -66,6 +77,16 @@ OPS = {
     "launcher.status": READ,
     "launcher.open": CONTROL,
     "launcher.policy": ADMIN,
+    "tool.start": CONTROL,
+    "tool.poll": CONTROL,
+    "tool.cancel": CONTROL,
+    "tool.release": CONTROL,
+    "tool.propose": CONTROL,
+    "tool.approval_info": ADMIN,
+    "tool.approve": ADMIN,
+    "tool.approval_reject": ADMIN,
+    "tool.approval_result": CONTROL,
+    "tool.approval_abandon": CONTROL,
 }
 
 # исключения, которые проходят через канал как есть (остальные — ServiceError)
@@ -82,6 +103,12 @@ def display_name() -> str:
 
 
 def pipe_name() -> str:
+    if dev_mode():
+        import hashlib
+        from pathlib import Path
+        root = os.path.normcase(str(Path(__file__).resolve().parent.parent))
+        key = hashlib.sha256(root.encode("utf-8")).hexdigest()[:16]
+        return r"\\.\pipe\sbit-dev-" + key + ("-test" if edition.is_test() else "")
     return r"\\.\pipe\sbit-service" + ("-test" if edition.is_test() else "")
 
 

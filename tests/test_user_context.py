@@ -57,8 +57,11 @@ def test_installer_user_commands_run_as_original_user_and_silent_has_no_consent(
         assert "runasoriginaluser" in line
         if "--accept-installed-legal" in line:
             assert "skipifsilent" in line and "waituntilterminated" in line
-    service = next(line for line in script.splitlines() if 'Parameters: "--service-install"' in line)
+    service = next(line for line in script.splitlines() if "AfterInstall: InstallServiceChecked" in line)
     assert "runasoriginaluser" not in service
+    install = script.split("procedure InstallServiceChecked();", 1)[1].split("end;", 1)[0]
+    assert "'--service-install'" in install and "ewWaitUntilTerminated" in install
+    assert "if Code <> 0 then" in install and "RaiseException" in install
     assert "LicenseFile={#LegalFile}" in script
 
 

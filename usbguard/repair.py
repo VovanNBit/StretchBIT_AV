@@ -85,6 +85,9 @@ def _undo_moves(d: dict) -> str:
 
 def vaccinate(root: str) -> bool:
     """Папка autorun.inf (скрытая, системная) не даёт вирусу создать такой файл."""
+    from service import toolclient, toolviews
+    if toolclient.available("usb.vaccine_plan"):
+        return toolviews.usb_vaccinate(root)
     path = os.path.join(root, "autorun.inf")
     if os.path.exists(path):
         return False
@@ -105,6 +108,9 @@ def _undo_vaccinate(d: dict) -> str:
 def apply(findings: list[Finding], reason: str = "Флешка: вирус-ярлык") -> tuple[int, list[str]]:
     """Выполняет fix каждой находки. Сначала карантин: так скрипты не попадут в корень."""
     from analyzer import fileops
+    from service import toolclient, toolviews
+    if toolclient.available("usb.request_plan"):
+        return toolviews.usb_repair(findings)
     done, errors = 0, []
     order = {"quarantine": 0, "restore_folder": 1, "unhide": 2}
     for f in sorted(findings, key=lambda f: order.get(f.fix, 3)):

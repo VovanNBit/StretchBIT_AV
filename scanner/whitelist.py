@@ -2,12 +2,10 @@ import json
 import os
 import time
 from datetime import datetime
-from pathlib import Path
 
 import trustseal
 import userdata
 
-BASE_DIR = Path(__file__).resolve().parent.parent  # корень проекта
 WHITELIST_FILE = userdata.WHITELIST_FILE  # папка конфигурации пользователя
 
 

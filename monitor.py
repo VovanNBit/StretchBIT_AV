@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from watchdog.events import FileSystemEventHandler
@@ -18,6 +19,10 @@ use_content_flags()  # без событий от чтения: иначе пр�
 # временные файлы браузеров и загрузчиков: проверяем уже после переименования
 TEMP_SUFFIXES = {".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload"}
 MAX_TRIES = 6  # сколько раз повторять, если файл занят другой программой
+QUARANTINE_RETRY_SECONDS = 15.0  # время на решение пользователя после неудачной изоляции
+READ_RETRY_SECONDS = 1.0
+LARGE_FILE_SIZE = 8 * 1024 * 1024
+SCAN_SLOTS = {"small": 2, "large": 1}  # без копий YARA и неограниченного executor backlog
 SCAN_EXISTING = True  # при включении проверить файлы, которые уже лежат в папках пользователя
 
 # в системных папках файлы меняются постоянно (журналы, кэши, базы): там проверяем только
@@ -159,7 +164,7 @@ class RealtimeMonitor:
     """
 
     def __init__(self, folders, sig_dir: Path, rules_dir: Path,
-                 exclude: list[Path], on_event, settle: float = 1.5,
+                 exclude: list[Path], on_event, settle: float = 0.4,
                  system: list[tuple[Path, bool, bool]] | None = None, system_provider=None):
         self.folders = [Path(f) for f in folders]
         self.system = system_folders() if system is None else system
@@ -170,8 +175,10 @@ class RealtimeMonitor:
         self.settle = settle
 
         self._pending: dict[Path, tuple[float, int]] = {}  # путь -> (время события, попытки)
+        self._retry_after: dict[Path, tuple[float, int]] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._reload = threading.Event()
         self._folder_request = None
         self._system_request = None
@@ -180,32 +187,40 @@ class RealtimeMonitor:
         self._thread: threading.Thread | None = None
         self._signatures = None
         self._rules = None
+        self._clean = {}
+        self._ransom_lock = threading.Lock()
 
     # ---------- управление ----------
     def start(self):
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("предыдущий монитор ещё не остановлен")
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def stop(self):
         self._stop.set()
+        self._wake.set()
         if self._thread:
             self._thread.join(timeout=15)
 
     def reload_bases(self):
         """Базы обновились: перечитать их в потоке монитора."""
         self._reload.set()
+        self._wake.set()
 
     def update_folders(self, folders):
         """Передать новый список в поток монитора, не выключая остальные защиты."""
         with self._lock:
             self._folder_request = [Path(f) for f in folders]
+        self._wake.set()
 
     def update_system_folders(self, folders):
         """Служба обнаружила новые профили пользователей: применить без остановки защиты."""
         proposed = list(folders)
         with self._lock:
             self._system_request = proposed if proposed != self.system else None
+        self._wake.set()
 
     def _refresh_system_folders(self, now: float) -> None:
         if self._system_provider is None or now < self._next_system_refresh:
@@ -273,21 +288,80 @@ class RealtimeMonitor:
             return
         with self._lock:
             # каждое новое событие по файлу сдвигает время проверки вперёд
+            retry = self._retry_after.get(path)
+            if retry is not None:
+                tries = max(tries, retry[1])
             self._pending[path] = (time.monotonic(), tries)
+        self._wake.set()
 
     def _take_ready(self) -> list[tuple[Path, int]]:
         now = time.monotonic()
         with self._lock:
             ready = [(p, tries) for p, (ts, tries) in self._pending.items()
-                     if now - ts >= self.settle]
+                     if now >= ts + self.settle
+                     and now >= self._retry_after.get(p, (0, 0))[0]]
             for p, _ in ready:
                 del self._pending[p]
         return ready
 
+    def _quarantine_failed(self, path: Path, tries: int) -> None:
+        self._defer(path, tries, QUARANTINE_RETRY_SECONDS)
+
+    def _defer(self, path: Path, tries: int, delay: float) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._retry_after = {p: value for p, value in self._retry_after.items()
+                                 if value[0] > now}
+            self._retry_after[path] = (now + delay, tries + 1)
+            if tries + 1 < MAX_TRIES:
+                self._pending[path] = (now, tries + 1)
+        self._wake.set()
+
+    def _wait_timeout(self, blocked=()) -> float:
+        """До ближайшего deadline, не опрос каждые 0.5 с; завершение worker будит отдельно."""
+        now = time.monotonic()
+        with self._lock:
+            deadlines = [max(ts + self.settle, self._retry_after.get(p, (0, 0))[0])
+                         for p, (ts, _) in self._pending.items() if p not in blocked]
+        maintenance = self._next_system_refresh if self._system_provider is not None else now + 60
+        return max(0.0, min([maintenance, now + 60, *deadlines]) - now)
+
+    def _dispatch_ready(self, executors, active):
+        """Не более SCAN_SLOTS задач; один путь не проверяется одновременно дважды."""
+        for path, (future, _) in list(active.items()):
+            if future.done():
+                del active[path]
+                try:
+                    future.result()
+                except Exception as e:
+                    self._emit("error", f"Ошибка проверки {path}: {e}")
+        used = {lane: sum(value[1] == lane for value in active.values()) for lane in SCAN_SLOTS}
+        blocked = set(active)
+        for path, tries in self._take_ready():
+            if self._stop.is_set():
+                break
+            try:
+                lane = "large" if path.stat().st_size >= LARGE_FILE_SIZE else "small"
+            except OSError:
+                lane = "small"  # _handle выдаст обычный retry/отсутствие файла
+            if path in active or used[lane] >= SCAN_SLOTS[lane]:
+                with self._lock:
+                    self._pending.setdefault(path, (time.monotonic() - self.settle, tries))
+                blocked.add(path)
+                continue
+            future = executors[lane].submit(self._handle, path, tries)
+            active[path] = (future, lane)
+            used[lane] += 1
+            blocked.add(path)
+            future.add_done_callback(lambda done: self._wake.set())
+        return blocked
+
     # ---------- основной цикл ----------
     def _load_bases(self):
-        self._signatures = load_all_signatures(self.sig_dir)
-        self._rules = shared_rules(self.rules_dir)
+        signatures = load_all_signatures(self.sig_dir)
+        rules = shared_rules(self.rules_dir)
+        with self._lock:
+            self._signatures, self._rules = signatures, rules
 
     def _schedule(self, observer: BaseObserver, handler) -> tuple[int, int]:
         """Ставит папки на наблюдение. (папок пользователя, системных)."""
@@ -312,6 +386,33 @@ class RealtimeMonitor:
             system += 1
         return user, system
 
+    def _existing_files(self):
+        """Начальный обход порциями: новые события обслуживаются между порциями."""
+        for folder in list(self.folders):
+            try:
+                if folder.is_dir():
+                    for path in folder.rglob("*"):
+                        if self._stop.is_set():
+                            return
+                        yield path
+            except OSError as e:
+                self._emit("error", f"Не удалось перечислить файлы {folder}: {e}")
+
+    def _seed_pending(self, existing):
+        for _ in range(64):
+            try:
+                path = next(existing)
+            except StopIteration:
+                return None
+            if self._stop.is_set():
+                return None
+            try:
+                if path.is_file():
+                    self._enqueue(path)
+            except OSError:
+                continue
+        return existing
+
     def _run(self):
         self._emit("status", "Загружаю базы сигнатур и правила...")
         try:
@@ -335,15 +436,16 @@ class RealtimeMonitor:
             self._emit("stopped")
             return
 
-        if SCAN_EXISTING:  # только папки пользователя: системные слишком большие
-            for folder in self.folders:
-                if folder.is_dir():
-                    for existing in folder.rglob("*"):
-                        if existing.is_file():
-                            self._enqueue(existing)
+        existing = self._existing_files() if SCAN_EXISTING else None
         self._emit("status", "Защита включена.")
+        executors = {lane: ThreadPoolExecutor(max_workers=slots, thread_name_prefix=f"sbit-{lane}")
+                     for lane, slots in SCAN_SLOTS.items()}
+        active = {}
         try:
-            while not self._stop.wait(0.5):
+            while not self._stop.is_set():
+                self._wake.clear()  # до чтения состояния: enqueue/done не потеряется перед wait
+                if existing is not None:
+                    existing = self._seed_pending(existing)
                 self._refresh_system_folders(time.monotonic())
                 observer = self._replace_observer(observer, handler)
                 if self._reload.is_set():
@@ -352,13 +454,15 @@ class RealtimeMonitor:
                         self._load_bases()
                     except Exception as e:
                         self._emit("error", f"Не удалось перечитать базы: {e}")
-                for path, tries in self._take_ready():
-                    if self._stop.is_set():
-                        break
-                    self._handle(path, tries)
+                blocked = self._dispatch_ready(executors, active)
+                if existing is not None:
+                    self._wake.set()  # продолжить обход после обслуживания живых событий
+                self._wake.wait(self._wait_timeout(blocked))
         finally:
             observer.stop()
             observer.join(timeout=5)
+            for executor in executors.values():
+                executor.shutdown(wait=True, cancel_futures=True)
             self._emit("stopped", "Защита выключена")
 
     def _watch_ransom(self, path: Path) -> None:
@@ -366,19 +470,31 @@ class RealtimeMonitor:
         пользователя за минуту стали «шумом»."""
         if not any(_inside(path, f) for f in self.folders):
             return
-        if not hasattr(self, "_ransom"):
-            from toolbox.ransomguard import BurstDetector
-            self._ransom = BurstDetector()
         try:
-            found = self._ransom.feed(path)
+            # __new__ используется в старых тестах, полноценный монитор создаёт lock в init.
+            if not hasattr(self, "_ransom_lock"):
+                self._ransom_lock = threading.Lock()
+            with self._ransom_lock:
+                if not hasattr(self, "_ransom"):
+                    from toolbox.ransomguard import BurstDetector
+                    self._ransom = BurstDetector()
+                found = self._ransom.feed(path)
         except Exception:  # noqa: BLE001 — дополнительный признак не должен ронять защиту
             return
         if found:
             self._emit("ransom", "\n".join(found))
 
     def _handle(self, path: Path, tries: int):
-        if not hasattr(self, "_clean"):
-            self._clean = {}  # путь -> (размер, mtime) последней строки «OK»
+        if self._stop.is_set():
+            return
+        with self._lock:
+            signatures, rules = self._signatures, self._rules
+            retry = self._retry_after.get(path)
+            if retry is not None:
+                if time.monotonic() < retry[0]:
+                    return  # в том числе уже извлечённые из очереди события
+                tries = max(tries, retry[1])
+                del self._retry_after[path]
         from toolbox.decoys import is_decoy
         if is_decoy(path):
             return  # ловушки сторожит DecoyWatcher, своё чтение его только тревожит
@@ -389,12 +505,20 @@ class RealtimeMonitor:
                 return
             # белый список читаем при каждой проверке: восстановление файла
             # пользователем должно учитываться сразу
-            reason = check_file(path, self._signatures, self._rules, trusted_hashes())
+            before = path.stat()
+            reason = check_file(path, signatures, rules, trusted_hashes())
+            after = path.stat()
+            identity = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            if identity(before) != identity(after):
+                raise OSError("файл изменился во время проверки")
         except OSError:
             if tries + 1 < MAX_TRIES:
-                self._enqueue(path, tries + 1)  # файл занят, попробуем позже
+                self._defer(path, tries, min(5.0, READ_RETRY_SECONDS * (tries + 1)))
             else:
                 self._emit("error", f"Не удалось прочитать файл: {path}")
+            return
+
+        if self._stop.is_set():
             return
 
         self._watch_ransom(path)
@@ -406,12 +530,13 @@ class RealtimeMonitor:
                 mark = (st.st_size, st.st_mtime_ns)
             except OSError:
                 mark = None
-            if mark is not None and self._clean.get(path) == mark:
-                return
-            self._clean[path] = mark
-            if len(self._clean) > 4000:
-                for old in list(self._clean)[:2000]:
-                    del self._clean[old]
+            with self._lock:
+                if mark is not None and self._clean.get(path) == mark:
+                    return
+                self._clean[path] = mark
+                if len(self._clean) > 4000:
+                    for old in list(self._clean)[:2000]:
+                        del self._clean[old]
             self._emit("scanned", f"OK: {path}")
             return
 
@@ -422,6 +547,8 @@ class RealtimeMonitor:
             killed = 0
             def stop_processes():
                 nonlocal killed
+                if self._stop.is_set():
+                    raise OSError("защита останавливается; изоляция отменена")
                 killed = _kill_processes(path)
             try:
                 from quarantine import quarantine_file
@@ -431,12 +558,19 @@ class RealtimeMonitor:
                 quarantine_file(path, reason=reason, expected_sha256=digest,
                                 before_delete=stop_processes,
                                 verify=lambda fin: confirm_automatic(
-                                    path, fin, self._signatures, self._rules, trusted_hashes()))
+                                     path, fin, signatures, rules, trusted_hashes()))
                 action = "перемещён в карантин" + \
                     (f", процесс завершён ({killed})" if killed else "")
                 self._emit("threat", f"{path}\t{reason}\t{action}")
             except OSError as e:
-                self._emit("threat", f"{path}\t{reason}\tне удалось изолировать: {e}")
+                if self._stop.is_set():
+                    return
+                self._quarantine_failed(path, tries)
+                retry_text = ("повторная проверка не раньше чем через 15 с"
+                              if tries + 1 < MAX_TRIES else
+                              "лимит повторов исчерпан; новые события — не раньше чем через 15 с")
+                self._emit("threat", f"{path}\t{reason}\tне удалось изолировать: {e}; "
+                           f"{retry_text}; можно добавить в белый список")
             return
         action = "обнаружен (правый клик: «В карантин»)"
         self._emit("threat", f"{path}\t{reason}\t{action}")

@@ -144,6 +144,16 @@ class PipeServer:
 
     def _check(self, h) -> Client | None:
         pid = winapi.client_pid(h)
+        process = winapi.k32().OpenProcess(0x1000, False, pid) if pid else None
+        birth = None
+        try:
+            if process:
+                from service.toolprocesses import creation
+                birth = creation(process)
+        except OSError:
+            birth = None
+        finally:
+            winapi.close(process)
         image = winapi.process_image(pid) if pid else ""
         try:
             allowed = bool(pid) and self.allowed(pid, image)
@@ -159,7 +169,7 @@ class PipeServer:
                 self.rejected += 1
                 return None
             self._clients[pid] = self._clients.get(pid, 0) + 1
-        return Client(pid, image, h, session=winapi.session_of(pid))
+        return Client(pid, image, h, session=winapi.session_of(pid), extra={"birth": birth})
 
     # ---------- обслуживание ----------
     def _serve(self, h, client: Client) -> None:

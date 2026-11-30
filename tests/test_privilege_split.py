@@ -1,4 +1,5 @@
 """Машинная установка и личный сеанс: без UAC, настоящего реестра, служб и подключений VPN."""
+import ast
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -166,7 +167,9 @@ def test_opening_tools_does_not_automatically_request_uac():
         section = source[source.index(start):source.index(end)]
         assert "self._open_elevated(" not in section
     gui = (ROOT / "gui.py").read_text(encoding="utf-8")
-    restart = gui[gui.index("def restart_as_admin("):gui.index("# ---------- анализатор файлов")]
+    restart = ast.get_source_segment(gui, next(
+        node for node in ast.walk(ast.parse(gui))
+        if isinstance(node, ast.FunctionDef) and node.name == "restart_as_admin"))
     assert "relaunch_as_admin(" not in restart and "quit_app(" not in restart
 
 

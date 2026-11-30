@@ -1,6 +1,6 @@
 APP_NAME = "StretchBIT"
 SHORT_NAME = "SBIT"
-VERSION = "1.3.0-beta1"
+VERSION = "1.3.0"
 YEAR = 2026
 AUTHOR = "VovanNBit"
 ORGANIZATION = ""                           # TODO: школа или университет

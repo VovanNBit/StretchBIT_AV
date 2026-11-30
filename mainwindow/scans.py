@@ -41,6 +41,8 @@ class ScansMixin:
         QTimer.singleShot(4000, self.check_trust_files)
 
     def check_schedule(self):
+        if getattr(self, "_service_handoff", False):
+            return
         from scanner import schedule
         now = time.time()
         if not cfg.get("schedule/enabled"):
@@ -175,7 +177,9 @@ class ScansMixin:
         page.quick_hint.setVisible(visible)
 
     def toggle_full_scan(self, mode: str = "full", all_drives: bool = False):
-        """mode: full | quick. all_drives — все локальные диски (плановая, с главной)."""
+        """mode: full | quick. all_drives — все доступные диски, включая съёмные."""
+        if getattr(self, "_service_handoff", False):
+            return
         page = self.protection_page
         if self._full_cancel is not None:
             self._full_cancel.set()

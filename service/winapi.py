@@ -14,12 +14,10 @@ FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 PIPE_TYPE_MESSAGE = 4
 PIPE_READMODE_MESSAGE = 2
 PIPE_REJECT_REMOTE_CLIENTS = 8
-PIPE_UNLIMITED_INSTANCES = 255
 ERROR_ACCESS_DENIED = 5
 ERROR_SHARING_VIOLATION = 32
 ERROR_FILE_EXISTS = 80
 ERROR_ALREADY_EXISTS = 183
-ERROR_BROKEN_PIPE = 109
 ERROR_MORE_DATA = 234
 ERROR_PIPE_BUSY = 231
 ERROR_PIPE_CONNECTED = 535
@@ -30,7 +28,7 @@ GENERIC_WRITE = 0x40000000
 DELETE = 0x00010000
 FILE_WRITE_DATA = 0x2
 FILE_WRITE_ATTRIBUTES = 0x100
-FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_SHARE_DELETE = 1, 2, 4
+FILE_SHARE_READ = 1
 CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING = 1, 2, 3
 SECURITY_SQOS_PRESENT = 0x00100000
 SECURITY_IDENTIFICATION = 0x00010000
@@ -503,100 +501,15 @@ def handle_owner_sid(handle) -> str:
 
 
 def launch_system_in_session(session: int, exe: str, args: str, expected_sid: str) -> int:
-    """Только служба: фиксированный инструмент SYSTEM в проверенном пользовательском сеансе."""
-    if current_sid() != "S-1-5-18":
-        raise PermissionError("Привилегированный запуск разрешён только службе SYSTEM")
-    with session_token(session) as interactive:
-        if token_sid(interactive) != expected_sid:
-            raise PermissionError("Пользователь сеанса изменился")
-    a, k = advapi(), k32()
-    H, D = wintypes.HANDLE, wintypes.DWORD
-    a.OpenProcessToken.argtypes = [H, D, ctypes.POINTER(H)]
-    a.DuplicateTokenEx.argtypes = [H, D, ctypes.c_void_p, ctypes.c_int,
-                                   ctypes.c_int, ctypes.POINTER(H)]
-    a.SetTokenInformation.argtypes = [H, ctypes.c_int, ctypes.c_void_p, D]
-    a.CreateProcessAsUserW.argtypes = [
-        H, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL,
-        D, ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(STARTUPINFOW),
-        ctypes.POINTER(PROCESS_INFORMATION)]
-    original, primary = H(), H()
-    if not a.OpenProcessToken(k.GetCurrentProcess(), 0x2 | TOKEN_QUERY, ctypes.byref(original)):
-        raise os_error(text="маркер службы не открыт")
-    try:
-        if not a.DuplicateTokenEx(original, 0x02000000, None, 2, 1, ctypes.byref(primary)):
-            raise os_error(text="маркер launcher не создан")
-    finally:
-        k.CloseHandle(original)
-    env = ctypes.c_void_p()
-    userenv = ctypes.WinDLL("userenv", use_last_error=True)
-    userenv.CreateEnvironmentBlock.argtypes = [ctypes.POINTER(ctypes.c_void_p), H, wintypes.BOOL]
-    userenv.DestroyEnvironmentBlock.argtypes = [ctypes.c_void_p]
-    try:
-        value = D(session)
-        if not a.SetTokenInformation(primary, 12, ctypes.byref(value), ctypes.sizeof(value)):
-            raise os_error(text="сеанс launcher не установлен")
-        # Окружение SYSTEM: не наследовать PATH/PYTHONPATH вызывающего пользователя.
-        if not userenv.CreateEnvironmentBlock(ctypes.byref(env), primary, False):
-            raise os_error(text="окружение launcher не создано")
-        startup = STARTUPINFOW()
-        startup.cb, startup.lpDesktop = ctypes.sizeof(startup), "winsta0\\default"
-        info = PROCESS_INFORMATION()
-        command = ctypes.create_unicode_buffer(f'"{exe}" {args}')
-        if not a.CreateProcessAsUserW(primary, exe, command, None, None, False,
-                                      CREATE_UNICODE_ENVIRONMENT, env, os.path.dirname(exe),
-                                      ctypes.byref(startup), ctypes.byref(info)):
-            raise os_error(text="системный инструмент не запущен")
-        k.CloseHandle(info.hThread)
-        k.CloseHandle(info.hProcess)
-        return info.dwProcessId
-    finally:
-        if env:
-            userenv.DestroyEnvironmentBlock(env)
-        k.CloseHandle(primary)
+    """Устаревший небезопасный API: SYSTEM-окна больше не создаются."""
+    raise PermissionError("Интерактивный запуск SYSTEM запрещён; используйте брокер операций")
 
 
 @contextmanager
 def interactive_user_context(session: int, expected_sid: str):
-    """HKCU и пользовательские пути инструмента — исходного user, токен и PATH — SYSTEM.
-
-    DPAPI пользователя не имитируется: его профили остаются в GUI. Это отдельный
-    доверенный процесс инструмента с машинным хранилищем, не изменение окружения службы.
-    """
-    import winreg
-    import usercontext
-    with session_token(session) as token:
-        if token_sid(token) != expected_sid:
-            raise PermissionError("SID пользователя сеанса не совпал")
-        paths = {"APPDATA": usercontext.known_folder(usercontext.ROAMING, token),
-                 "LOCALAPPDATA": usercontext.known_folder(usercontext.LOCAL, token),
-                 "USERPROFILE": usercontext.known_folder(
-                     "5E6C858F-0E22-4760-9AFE-EA3317B67173", token)}
-    old = {key: os.environ.get(key) for key in paths}
-    a = advapi()
-    a.RegOverridePredefKey.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    a.RegOverridePredefKey.restype = wintypes.LONG
-    hkcu = ctypes.c_void_p(ctypes.c_int32(0x80000001).value)
-    with winreg.OpenKey(winreg.HKEY_USERS, expected_sid, 0,
-                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
-        code = a.RegOverridePredefKey(hkcu, int(key))
-        if code:
-            raise os_error(code, "HKCU исходного пользователя не подключён")
-        try:
-            os.environ.update({key: str(value) for key, value in paths.items()})
-            from recovery import registry
-            original_sid = registry.TARGET_SID
-            registry.TARGET_SID = expected_sid
-            try:
-                yield
-            finally:
-                registry.TARGET_SID = original_sid
-        finally:
-            a.RegOverridePredefKey(hkcu, None)
-            for key, value in old.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
+    """Нельзя подключать HKCU обычного пользователя ко всему SYSTEM-процессу."""
+    raise PermissionError("Подмена пользовательского контекста SYSTEM запрещена")
+    yield  # pragma: no cover — сохранить contextmanager API для отказа старым вызовам
 
 
 def available() -> bool:

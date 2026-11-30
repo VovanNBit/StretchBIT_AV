@@ -19,7 +19,7 @@ from ui.registry import FEATURES, HANDLERS
 
 from processmanager.system import is_admin
 
-from ui.debug_mode import MIN_LEN, PasswordGate
+from ui.debug_mode import MIN_LEN, PasswordGate, RemoteGate
 from ui.theme import THEMES as THEME_LIST, THEME_IDS as THEMES
 
 
@@ -28,8 +28,11 @@ def run_feature(widget, window, feature, handler) -> None:
     from ui import access
     button_id = next((k for k, v in FEATURES.items() if v is feature), "")
     if not access.allowed(button_id):
-        QMessageBox.information(widget, feature.title, access.LOCKED_TIP)
-        return
+        if hasattr(window, "tool_blocked") and button_id in access.TOOL_LOCKS:
+            if window.tool_blocked(button_id):
+                return
+        elif not access.request(button_id, widget):
+            return
     if handler is None:
         QMessageBox.information(
             widget, feature.title, f"Функция в разработке.\n\nПлан:\n{feature.plan}")
@@ -321,13 +324,13 @@ class ToolsPage(_UiPage):
         self._titles[button.objectName()] = (name, title)
 
     def apply_access(self) -> None:
-        """Запрещённые инструменты неактивны, подсказка — где снять запрет."""
+        """Запрещённые инструменты доступны для запроса точечного разрешения."""
         from ui import access
         for button_id in access.TOOL_LOCKS:
             button = self.ui.findChild(QPushButton, button_id)
             if button is not None:
                 allowed = access.allowed(button_id)
-                button.setEnabled(allowed)
+                button.setEnabled(True)
                 button.setToolTip(FEATURES[button_id].plan if allowed else access.LOCKED_TIP)
                 if button_id in self._titles:
                     label, title = self._titles[button_id]
@@ -352,6 +355,9 @@ class SettingsPage(_UiPage):
         self.chk_block_exit = child(ui, QCheckBox, "chkBlockExit")
         self.chk_launcher = child(ui, QCheckBox, "chkPrivilegedLauncher")
         self.lbl_launcher_warning = child(ui, QLabel, "lblLauncherWarning")
+        # Брокер — часть backend, а не личная настройка выдачи системного токена.
+        self.chk_launcher.hide()
+        self.lbl_launcher_warning.hide()
         self.chk_on_top = child(ui, QCheckBox, "chkOnTop")
         self.cmb_theme = child(ui, QComboBox, "cmbTheme")
         self.cmb_theme.clear()  # список тем задаётся в ui/theme.py
@@ -443,7 +449,6 @@ class SettingsPage(_UiPage):
         guard_wheel(ui)  # колесо над полем прокручивает страницу, значение — после щелчка
 
         self.chk_autostart.toggled.connect(self._on_autostart)
-        self.chk_launcher.toggled.connect(self._on_launcher)
         self.chk_block_exit.toggled.connect(lambda v: self._save("general/block_exit", v))
         self.chk_on_top.toggled.connect(lambda v: self._save("general/on_top", v))
         self.chk_decoys.toggled.connect(lambda v: self._save("protect/decoys", v))
@@ -476,13 +481,17 @@ class SettingsPage(_UiPage):
 
     def collect_info(self) -> None:
         """Кнопка «Собрать сведения о программе»: куда сохранить — спросить, собрать в фоне
-        (журналы до десятков МБ, снимок запускает ядра VPN за версиями)."""
+        (локально, с явным выбором состава, без запуска ядер VPN)."""
         from pathlib import Path
 
         from PySide6.QtCore import QStandardPaths
         from PySide6.QtWidgets import QFileDialog
 
-        from diag import bundle, features, support
+        from diag import bundle, features
+        from ui import diagnostic_report
+        options = diagnostic_report.choose(self)
+        if options is None:
+            return
         folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить сведения о программе",
                                               str(Path(folder) / bundle.default_name()),
@@ -495,8 +504,8 @@ class SettingsPage(_UiPage):
 
         def job():
             try:
-                manifest = support.collect(Path(path))
-                features.step("settings.collect_info", f"событий: {manifest['events']}")
+                diagnostic_report.collect(Path(path), options)
+                features.step("settings.collect_info", "локальный архив сохранён")
                 self.info_collected.emit(path, "")
             except Exception as e:  # noqa: BLE001 — показать пользователю
                 self.info_collected.emit(path, str(e))
@@ -514,7 +523,8 @@ class SettingsPage(_UiPage):
             QMessageBox.warning(self, "Сведения о программе", f"Не удалось собрать архив: {error}")
             return
         box = QMessageBox(QMessageBox.Icon.Information, "Сведения о программе",
-                          f"Архив сохранён:\n{path}\n\nПередайте его разработчику.", parent=self)
+                          f"Архив сохранён:\n{path}\n\nПроверьте содержимое перед ручной передачей "
+                          "разработчику. Автоматической отправки нет.", parent=self)
         show = box.addButton("Показать в проводнике", QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Ok)
         box.exec()
@@ -600,8 +610,6 @@ class SettingsPage(_UiPage):
         for widget in self._all:
             widget.blockSignals(True)
         self.chk_autostart.setChecked(cfg.autostart_gui_enabled())
-        self.chk_launcher.setChecked(cfg.get("startup/privileged_launcher"))
-        self.lbl_launcher_warning.setVisible(not self.chk_launcher.isChecked())
         self.chk_block_exit.setChecked(cfg.get("general/block_exit"))
         self.chk_on_top.setChecked(cfg.get("general/on_top"))
         self.chk_decoys.setChecked(cfg.get("protect/decoys"))
@@ -695,10 +703,6 @@ class SettingsPage(_UiPage):
             self.chk_autostart.setChecked(previous)
             self.chk_autostart.blockSignals(False)
 
-    def _on_launcher(self, checked: bool) -> None:
-        self._save("startup/privileged_launcher", checked)
-        self.lbl_launcher_warning.setVisible(not checked)
-
     def _reset(self) -> None:
         answer = QMessageBox.question(self, "Настройки", "Вернуть все настройки по умолчанию?")
         if answer != QMessageBox.StandardButton.Yes:
@@ -780,7 +784,7 @@ class DebugPage(_UiPage):
     UI_NAME = "debug_page"
     password_changed = Signal(bool)  # True: пароль задан
 
-    def __init__(self, window, gate: PasswordGate | None = None):
+    def __init__(self, window, gate: PasswordGate | RemoteGate | None = None):
         super().__init__()
         self.gate = gate
         self.lbl_hashes = child(self.ui, QLabel, "lblHashes")
@@ -790,57 +794,71 @@ class DebugPage(_UiPage):
         self.lbl_password = child(self.ui, QLabel, "lblPasswordState")
         self.btn_set_password = child(self.ui, QPushButton, "btnSetPassword")
         self.btn_remove_password = child(self.ui, QPushButton, "btnRemovePassword")
-        self.btn_default_password = child(self.ui, QPushButton, "btnDefaultPassword")
         self.btn_set_password.clicked.connect(lambda checked=False: self.set_password())
         self.btn_remove_password.clicked.connect(lambda checked=False: self.remove_password())
-        self.btn_default_password.clicked.connect(lambda checked=False: self.toggle_default())
         bind_features(self, self.ui, window)
         self.update_password_state()
         self.group_access = child(self.ui, QGroupBox, "groupAccess")
 
     def update_password_state(self) -> None:
-        own = self.gate is not None and self.gate.has_own_password()
-        default = self.gate is not None and self.gate.has_default()
+        try:
+            own = self.gate is not None and self.gate.has_own_password()
+            default = self.gate is not None and self.gate.has_default()
+        except (OSError, ValueError):
+            self.lbl_password.setText("Пароль недоступен: подключите обновлённое системное ядро.")
+            self.btn_set_password.setEnabled(False)
+            self.btn_remove_password.setEnabled(False)
+            return
         self.btn_set_password.setText("Сменить свой пароль" if own else "Добавить свой пароль")
         self.btn_set_password.setEnabled(self.gate is not None)
-        self.btn_remove_password.setText("Убрать свой пароль")
-        self.btn_remove_password.setEnabled(own and default)
-        self.btn_default_password.setText("Убрать пароль по умолчанию" if default
-                                          else "Вернуть пароль по умолчанию")
-        self.btn_default_password.setEnabled(own or not default)
+        self.btn_remove_password.setText("Сброс пароля")
+        self.btn_remove_password.setEnabled(own)
         text = ("Режим администратора открывается кнопкой «Режим администратора» на "
                 "странице «Настройки» после ввода пароля. ")
         text += ("Пароль по умолчанию действует и показывается подсказкой в окне ввода. "
                  if default else "Пароль по умолчанию убран: подсказки в окне ввода нет. ")
         if own:
-            text += ("Свой пароль задан: он хранится только на этом компьютере и в релизную "
-                     "версию не попадает.")
+            text += ("Свой пароль задан. Проверочные данные зашифрованы DPAPI системного ядра. "
+                     "Смена и сброс всегда требуют текущий пароль.")
         else:
             text += "Чтобы убрать пароль по умолчанию, сначала задайте свой."
         self.lbl_password.setText(text)
 
-    def toggle_default(self) -> None:
-        enable = not self.gate.has_default()
-        if not enable and QMessageBox.question(
-                self, "Пароль", "Убрать пароль по умолчанию? Останется только ваш пароль, "
-                "подсказки в окне ввода не будет.") != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            self.gate.set_default_enabled(enable)
-        except (ValueError, OSError) as e:
-            QMessageBox.warning(self, "Пароль", str(e))
-            return
-        self.update_password_state()
-
     def set_password(self) -> None:
+        from ui.passworddialogs import PasswordDialog, RecoveryCodeDialog
+        try:
+            current_dialog = PasswordDialog(self, title="Подтвердите текущий пароль",
+                                            default=self.gate.has_default(), recovery=False)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Пароль", str(error))
+            return
+        current = ""
+        while current_dialog.exec() == QDialog.DialogCode.Accepted:
+            typed = current_dialog.edit.text()
+            current_dialog.edit.clear()
+            try:
+                verified = self.gate.verify(typed)
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, "Пароль", str(error))
+                typed = ""
+                continue
+            if verified:
+                current = typed
+                typed = ""
+                break
+            typed = ""
+            QMessageBox.warning(self, "Пароль", "Неверный текущий пароль")
+        else:
+            return
         dialog = QDialog(self)
         dialog.setWindowTitle(self.btn_set_password.text())
         form = QFormLayout(dialog)
         first, second = QLineEdit(), QLineEdit()
         for edit in (first, second):
             edit.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow(QLabel(f"Не меньше {MIN_LEN} символов, регистр не учитывается. "
-                           "Хранится только хэш пароля."))
+            edit.setMaxLength(64)
+        form.addRow(QLabel(f"Не меньше {MIN_LEN} символов, регистр учитывается. "
+                            "Хэш шифруется системным ядром."))
         form.addRow("Пароль:", first)
         form.addRow("Ещё раз:", second)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -853,28 +871,36 @@ class DebugPage(_UiPage):
                 QMessageBox.warning(self, "Пароль", "Пароли не совпадают")
                 continue
             try:
-                self.gate.set_password(first.text())
+                code = self.gate.change(current, first.text())
             except (ValueError, OSError) as e:
                 QMessageBox.warning(self, "Пароль", str(e))
                 continue
             self.update_password_state()
             self.password_changed.emit(True)
-            also = " Пароль по умолчанию тоже продолжает действовать." \
-                if self.gate.has_default() else ""
-            QMessageBox.information(self, "Пароль", "Пароль сохранён." + also)
+            current = ""
+            first.clear()
+            second.clear()
+            if code:
+                RecoveryCodeDialog(code, self).exec()
+            QMessageBox.information(self, "Пароль", "Пароль сохранён. Дефолтный пароль отключён.")
             return
+        current = ""
 
     def remove_password(self) -> None:
-        answer = QMessageBox.question(
-            self, "Пароль", "Убрать свой пароль? Останется пароль по умолчанию.")
-        if answer == QMessageBox.StandardButton.Yes:
+        from ui.passworddialogs import PasswordDialog
+        dialog = PasswordDialog(self, title="Сброс пароля")
+        while dialog.exec() == QDialog.DialogCode.Accepted:
             try:
-                self.gate.remove_password()
+                self.gate.change(dialog.edit.text(), None)
             except (OSError, ValueError) as e:
-                QMessageBox.warning(self, "Пароль", f"Не удалось убрать пароль: {e}")
-                return
+                dialog.edit.clear()
+                QMessageBox.warning(self, "Пароль", f"Не удалось сбросить пароль: {e}")
+                continue
+            dialog.edit.clear()
             self.update_password_state()
             self.password_changed.emit(False)
+            QMessageBox.information(self, "Пароль", "Возвращён пароль по умолчанию.")
+            return
 
     def refresh(self, hashes: int, rules: int, rule_files: int, c2: int = 0,
                 updated: float = 0, md5: int = 0) -> None:

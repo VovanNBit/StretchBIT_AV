@@ -14,7 +14,6 @@ from pathlib import Path
 from analyzer.unpack import KIND_TEXT, Node, run_tool, tool
 
 MAX_OUTPUT = 3 * 1024 * 1024
-HIGHLIGHT = {"python": "py", "java": "java", "csharp": "cs", "native": "c"}
 
 
 def _text(raw: bytes) -> str:

@@ -223,7 +223,7 @@ def sign(files: list[Path]) -> None:
     if tool is None:
         raise SystemExit("Нет signtool.exe (Windows SDK) для --sign")
     args = [str(tool), "sign", "/fd", "SHA256", "/td", "SHA256",
-            "/tr", os.environ.get("SBIT_SIGN_TIMESTAMP", "http://timestamp.digicert.com")]
+            "/tr", os.environ.get("SBIT_SIGN_TIMESTAMP", "https://timestamp.digicert.com")]
     if os.environ.get("SBIT_SIGN_PFX"):
         args += ["/f", os.environ["SBIT_SIGN_PFX"]]
         if os.environ.get("SBIT_SIGN_PASSWORD"):
@@ -304,34 +304,6 @@ def make_zip(folder: Path) -> Path:
     return Path(shutil.make_archive(str(out), "zip", folder.parent, folder.name))
 
 
-def find_rar() -> Path | None:
-    found = shutil.which("rar.exe") or shutil.which("rar")
-    if found:
-        return Path(found)
-    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
-        if base and (Path(base) / "WinRAR" / "Rar.exe").is_file():
-            return Path(base) / "WinRAR" / "Rar.exe"
-    return None
-
-
-def make_rar(folder: Path) -> Path:
-    rar = find_rar()
-    if rar is None:
-        raise SystemExit("Для --rar нужен установленный Rar.exe из WinRAR с подходящей лицензией")
-    prepare_archive(folder)
-    out = ROOT / "release" / f"{folder.name}-{appinfo.VERSION}.rar"
-    out.parent.mkdir(exist_ok=True)
-    import uuid
-    temporary = out.with_name(f".{out.stem}-{uuid.uuid4().hex}.rar")
-    try:
-        subprocess.run([str(rar), "a", "-r", "-ma5", "-m5", "-idq", str(temporary), folder.name],
-                       cwd=folder.parent, check=True)
-        temporary.replace(out)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return out
-
-
 def find_iscc() -> Path | None:
     """ISCC.exe Inno Setup 6: PATH, Program Files, установка winget для пользователя."""
     found = shutil.which("ISCC") or shutil.which("iscc")
@@ -381,8 +353,6 @@ def make_installer(folder: Path, edition: str) -> Path:
 def main() -> None:
     if "--installer" in sys.argv and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
-    if "--rar" in sys.argv and find_rar() is None:
-        raise SystemExit("Для --rar нужен Rar.exe из установленного WinRAR; он не входит в программу")
     check_windivert()
     merge_test_baseline()
     merge_test_exclusions()
@@ -401,9 +371,6 @@ def main() -> None:
         if "--zip" in sys.argv:
             made.append(make_zip(folder))
             print("Архив:", made[-1])
-        if "--rar" in sys.argv:
-            made.append(make_rar(folder))
-            print("RAR:", made[-1])
         if "--installer" in sys.argv:
             installer = make_installer(folder, edition)
             sign([installer])

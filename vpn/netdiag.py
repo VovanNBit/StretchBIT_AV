@@ -219,8 +219,14 @@ def diagnose(vpn_connected: bool = False) -> list[Finding]:
                            ", ".join(tunnels) + ". Его фильтры могут блокировать всё мимо "
                            "его туннеля; выключение брандмауэра их не снимает — закройте "
                            "этот клиент полностью"))
-    if _is_admin():
-        filters = wfp_block_filters()
+    from service import toolclient
+    broker = toolclient.available("network.wfp")
+    if _is_admin() or broker:
+        try:
+            filters = toolclient.run("network.wfp") if broker else wfp_block_filters()
+        except (OSError, ValueError) as error:
+            filters = []
+            out.append(Finding(WARN, "Фильтры WFP не проверены", str(error)))
         if filters:
             names = "; ".join(f"{name} ×{n}" for name, n in filters[:6])
             out.append(Finding(BAD if denied else WARN,

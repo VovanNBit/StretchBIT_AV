@@ -94,6 +94,17 @@ class DriversWindow(QDialog):
 
         def job():
             try:
+                from service import toolclient, toolviews
+                if toolclient.available("drivers.list"):
+                    found = toolviews.driver_list()
+                    excluded = drivers.excluded_hashes()
+                    db = drivers.load_db()
+                    for driver in found:
+                        if not driver.sha256:
+                            drivers.check(driver, db)  # Непривилегированное чтение со своими правами.
+                        driver.excluded = driver.sha256 in excluded
+                    self.bridge.done.emit(found, None)
+                    return
                 db = drivers.load_db()
                 if not len(db):
                     self.bridge.done.emit([], "База уязвимых драйверов не скачана: она "
@@ -270,9 +281,13 @@ class DriversWindow(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            message = drivers.disable_service(d.service)
-        except PermissionError:
-            message = "Нужны права администратора: перезапустите программу от администратора."
+            from service import toolclient, toolviews
+            if getattr(d, "broker_ref", "") and toolclient.available("drivers.disable"):
+                message = toolclient.run("drivers.disable", ref=toolviews.reference(d))
+            else:
+                message = drivers.disable_service(d.service)
+        except PermissionError as e:
+            message = str(e) or "Для этой операции требуется отдельное подтверждение администратора."
         except OSError as e:
             message = f"Не удалось: {e}"
         else:

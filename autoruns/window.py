@@ -179,6 +179,8 @@ class AutorunsWindow(QMainWindow):
         self.removed: dict[str, Entry] = {}  # удалённые из списка записи (для отката)
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._scan_summary = ""
+        self._scan_notes: list[str] = []
 
         self.views = {key: EntryView(accepts, HIDE_RULES.get(key)) for key, accepts in VIEWS}
         for view in self.views.values():
@@ -203,8 +205,14 @@ class AutorunsWindow(QMainWindow):
         self.main_tabs.currentChanged.connect(lambda _: self._update_buttons())
         self.reg_tabs.currentChanged.connect(lambda _: self._update_buttons())
         self.setCentralWidget(root)
+        self.scan_details_btn = QPushButton("Итог проверки")
+        self.scan_details_btn.setEnabled(False)
+        self.scan_details_btn.setToolTip("Полный итог и примечания проверки без обрезки строки состояния")
+        self.scan_details_btn.clicked.connect(self.show_scan_details)
+        self.statusBar().addPermanentWidget(self.scan_details_btn)
 
-        if is_admin():
+        from service import toolclient
+        if is_admin() or toolclient.available("autoruns.list"):
             self.statusBar().showMessage("Нажмите «Сканировать всё»")
         else:
             self.statusBar().showMessage(
@@ -320,12 +328,22 @@ class AutorunsWindow(QMainWindow):
             return
         self._stop.clear()
         self.btn_scan.setEnabled(False)
+        self.scan_details_btn.setEnabled(False)
         self.statusBar().showMessage("Собираю записи автозапуска...")
         self._thread = threading.Thread(target=self._scan_job, daemon=True)
         self._thread.start()
 
     def _scan_job(self) -> None:
         entries, notes = collect_all(self.bridge.progress.emit)
+        notes = [f"Окно пользователя: {note}" for note in notes]
+        from service import toolclient, toolviews
+        if toolclient.available("autoruns.list"):
+            try:
+                machine, extra = toolviews.autoruns_list()
+                entries = toolviews.merge_autoruns(entries, machine)
+                notes.extend(f"Системное ядро: {note}" for note in extra)
+            except (OSError, ValueError) as error:
+                notes.append(f"Системный автозапуск недоступен: {error}")
 
         data = exclusions.load()  # записи из исключений не показываем и не проверяем
         kept = [e for e in entries
@@ -390,9 +408,21 @@ class AutorunsWindow(QMainWindow):
                   for level in LEVELS}
         message = (f"Готово. Записей: {len(self.entries)}; угроз: {counts['threat']}, "
                    f"подозрительных: {counts['suspicious']}, на проверку: {counts['check']}")
-        if notes:
-            message += ". " + "; ".join(notes)
+        self._scan_summary = message
+        self._scan_notes = list(dict.fromkeys(notes))
+        self.scan_details_btn.setEnabled(True)
+        if self._scan_notes:
+            message += f". Примечаний: {len(self._scan_notes)} — кнопка «Итог проверки»"
         self.statusBar().showMessage(message)
+
+    def show_scan_details(self) -> None:
+        if not self._scan_summary:
+            return
+        from ui.details import show_details
+        rows = [("Итог", self._scan_summary)]
+        rows.extend((f"Примечание {index}", note)
+                    for index, note in enumerate(self._scan_notes, 1))
+        show_details(self, "Результат проверки автозапуска", rows)
 
     def _refresh_entry(self, e: Entry) -> None:
         for view in self.views.values():
@@ -423,6 +453,13 @@ class AutorunsWindow(QMainWindow):
 
     def _after_undo(self, record: dict) -> bool:
         """Обновляет списки после отката. False, если запись в них не найдена."""
+        if record["op"] == "tool.file":
+            source = os.path.normcase(record["data"].get("source", ""))
+            for item in self.entries.values():
+                if os.path.normcase(item.exe) == source and FLAG_QUARANTINED in item.flags:
+                    item.flags.remove(FLAG_QUARANTINED)
+                    self._refresh_entry(item)
+            return True
         key = record["data"].get("entry_key")
         if not key:
             return True
@@ -479,7 +516,8 @@ class AutorunsWindow(QMainWindow):
         errors, message = [], ""
         for e in entries:
             try:
-                message = actions.remediate(e)
+                from service import toolviews
+                message = toolviews.disable_autorun(e)
             except OSError as exc:  # включает PermissionError и ошибки реестра
                 errors.append(f"{e.name}: {exc}")
                 continue
@@ -523,7 +561,8 @@ class AutorunsWindow(QMainWindow):
         errors, message = [], ""
         for e in entries:
             try:
-                message = actions.quarantine_target(e)
+                from service import toolviews
+                message = toolviews.quarantine_autorun(e)
             except NeedAdmin as exc:
                 errors.append(f"{e.exe}: {exc}")
                 continue

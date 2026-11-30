@@ -24,7 +24,7 @@
 //   половине (флаг 2), чтобы вредоносная часть после «мусора» в начале тоже была видна;
 // • любое исключение внутри Scan() гасится: провайдер не роняет процесс.
 //
-// Сборка — build_amsi.py (cl.exe, x64 и x86: 32-битные Office и PowerShell грузят свою).
+// Сборка — native/amsi/build.py (cl.exe, x64 и x86: Office и PowerShell грузят свою разрядность).
 // Регистрация в реестре — из Python (scanner/amsi.py install), не через regsvr32.
 
 #define WIN32_LEAN_AND_MEAN

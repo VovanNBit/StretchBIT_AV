@@ -17,8 +17,6 @@ import urllib.parse
 from pathlib import Path
 
 TUN_NAME = "sbit-tun"
-TUN_ADDRESS = "172.19.0.1/30"
-TUN_ADDRESS6 = "fdfe:dcba:9876::1/126"
 TUN6_CANDIDATES = ("fdfe:dcba:9876::1/126", "fdfe:dcba:9877::1/126", "fdfe:dcba:9878::1/126",
                    "fdfe:dcba:9879::1/126")
 # 172.19.0.1/30 — адрес sing-box по умолчанию, его же берут другие клиенты sing-box: при их
@@ -31,7 +29,6 @@ def free_tun_address(used: list[str] | None = None, exclude: tuple = ()) -> str:
     адаптеров (used — для проверки; по умолчанию — адреса всех адаптеров Windows, и своего
     тоже: перед подключением его быть не должно, а остался — значит, от прежнего sing-box, и
     его адрес занят). exclude — адреса, на которых sing-box уже не запустился."""
-    import ipaddress
     if used is None:
         import psutil
         used = [a.address for addrs in psutil.net_if_addrs().values()
@@ -205,7 +202,6 @@ def _sb_ips(entries: list[str]) -> tuple[list[str], bool]:
             continue
         if low.startswith(("geoip:", "ext:")):
             continue
-        import ipaddress
         try:
             cidrs.append(str(ipaddress.ip_network(entry, strict=False)))
         except ValueError:

@@ -65,7 +65,7 @@ def run_powershell(script: str, env_extra: dict | None = None,
 def run_tool(args: list[str], timeout: int = 30) -> str:
     """Запускает консольную программу (netsh, sc, bcdedit...). При ошибке бросает OSError."""
     try:
-        result = subprocess.run(args, capture_output=True, timeout=timeout,
+        result = subprocess.run(syscmd.resolve(args), capture_output=True, timeout=timeout,
                                 creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired as e:
         raise OSError("Время ожидания истекло") from e
@@ -78,7 +78,7 @@ def run_tool(args: list[str], timeout: int = 30) -> str:
 def run_command(args: list[str], on_text, on_start=None) -> int:
     """Запускает команду и передаёт вывод в on_text по мере появления.
     sfc выводит текст в UTF-16, dism в кодировке консоли: определяем по содержимому."""
-    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    proc = subprocess.Popen(syscmd.resolve(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             creationflags=NO_WINDOW)
     if on_start:
         on_start(proc)

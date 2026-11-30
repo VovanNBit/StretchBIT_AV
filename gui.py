@@ -4,8 +4,7 @@ import threading
 import time
 from pathlib import Path
 
-# собранная программа: рабочая папка — app рядом с StretchBIT.exe (sys._MEIPASS), там же лежат
-# модули, поэтому пути от __file__ (signatures, journal, cache) и относительные пути совпадают
+# Относительные пути должны совпадать с путями от модулей, в том числе в frozen-сборке.
 os.chdir(Path(sys._MEIPASS) if getattr(sys, "frozen", False)
          else Path(__file__).resolve().parent)
 
@@ -21,14 +20,14 @@ if sys.stdout is None or sys.stderr is None:  # pythonw или exe без кон
     sys.stdout = sys.stdout or _log
     sys.stderr = sys.stderr or _log
 
-from diag import log as diag_log  # технический журнал logs/app.log (diag/log.py)
+from diag import log as diag_log
 diag_log.setup()
 _dlog = diag_log.get("app")
 import wincerts  # noqa: E402 — HTTPS: недостающий корень Windows докачивается (wincerts.py)
 wincerts.install()
-from diag import features  # noqa: E402 — исправность функций (эталон «Исправно»)
+from diag import features
 
-import userdata  # noqa: E402 — настройки и журнал в %APPDATA%\StretchBitConfiguration
+import userdata
 
 
 def _protect_configuration() -> None:
@@ -126,6 +125,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
     db_stats_ready = Signal(object)         # счётчики баз, посчитанные в фоне
     decoy_alarm = Signal(object, object)    # изменённые ловушки, виновник
     shadow_found = Signal(object, object, object)  # файлы, есть версии, снимки (shadow.py)
+    shadow_restored = Signal(object)
     full_progress = Signal(object)          # fullscan.Stats во время полной проверки
     full_found = Signal(str, str, str, str)  # путь, уровень, текст, этап
     full_done = Signal(object, bool)        # итог, остановлена ли вручную
@@ -143,19 +143,20 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{appinfo.APP_NAME} {appinfo.VERSION}")
-        self.settings = cfg.store()  # settings.ini в папке конфигурации (userdata.py)
+        self.settings = cfg.store()
         self._fit_to_screen()
         self.monitor: RealtimeMonitor | None = None  # или service.client.RemoteMonitor
         self.service = None  # service.client.ServiceClient: защита и карантин — в службе
-        # защиту ведёт служба другой версии (релизной/тестовой): окно своих защит, сети и VPN
-        # не запускает (service/editions.py); здесь — её название
+        self._service_handoff = False
+        # Имя другой версии, если она ведёт защиту, а это окно работает пассивно.
         self.passive_other = ""
         self._service_pump = None
         self._service_db_last_update = 0.0  # db_last_update из последнего op_status службы
         self._service_db_progress = None    # служба обновляет базы: доля готовности
         self._db_fraction = 0.0             # окно само обновляет базы (без службы)
         self.bridge = MonitorBridge()
-        self.bridge.event.connect(self.on_monitor_event)
+        self.bridge.event.connect(lambda kind, text: self.on_monitor_event(kind, text)
+                                  if self.service is None and not self._service_handoff else None)
         self.net_monitor: NetworkMonitor | None = None
         self.net_alerts: list = []  # порядок совпадает со строками таблицы
         self.net_bridge = NetBridge()
@@ -179,21 +180,29 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
                                           self.decoy_alarm.emit(changed, culprit))
         self.decoy_alarm.connect(self._on_decoy_alarm)
         self.shadow_found.connect(self._on_shadow_found)
+        self.shadow_restored.connect(self._on_shadow_restored)
         self.launch_guard = None   # scanner.launchguard.LaunchGuard, пока включена защита
         self.stealer_guard = None  # toolbox.stealerguard.StealerGuard
         self.amsi_server = None    # scanner.amsi.AmsiServer
         self.pslog_watch = None    # scanner.pslog.ScriptBlockWatch
         self.memwatch = None       # scanner.memwatch.MemWatch
-        self.launch_event.connect(self._on_launch_event)
-        self.amsi_event.connect(self._on_amsi_event)
-        self.pslog_event.connect(self._on_pslog_event)
-        self.memwatch_event.connect(self._on_memwatch_event)
+        # Старые queued-события локальных guards не должны попасть в новый remote run.
+        self.launch_event.connect(lambda *args: self._on_launch_event(*args)
+                                  if self.service is None and not self._service_handoff else None)
+        self.amsi_event.connect(lambda *args: self._on_amsi_event(*args)
+                                if self.service is None and not self._service_handoff else None)
+        self.pslog_event.connect(lambda *args: self._on_pslog_event(*args)
+                                 if self.service is None and not self._service_handoff else None)
+        self.memwatch_event.connect(lambda *args: self._on_memwatch_event(*args)
+                                    if self.service is None and not self._service_handoff else None)
         self._systool_dialog = None
         self.systool_failed.connect(self._on_systool_failed)
         from diag import systool
         systool.add_listener(self.systool_failed.emit)  # из любого потока — через сигнал
-        self.stealer_event.connect(self._on_stealer_event)
-        self.guard_status.connect(self._on_guard_status)
+        self.stealer_event.connect(lambda *args: self._on_stealer_event(*args)
+                                   if self.service is None and not self._service_handoff else None)
+        self.guard_status.connect(lambda *args: self._on_guard_status(*args)
+                                  if self.service is None and not self._service_handoff else None)
         self._tray_target = ""     # что открыть по щелчку на уведомлении: usb | schedule
         from ui.notify import Notifier
         self.notifier = Notifier(self)  # уведомления Windows с кнопками
@@ -204,7 +213,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self._updating = False
         self._update_silent = False
         self.auto_update_timer = QTimer(self)
-        self.auto_update_timer.setInterval(30 * 60 * 1000)  # раз в полчаса: не пора ли
+        self.auto_update_timer.setInterval(30 * 60 * 1000)
         self.auto_update_timer.timeout.connect(self.auto_update_check)
 
         self.setAcceptDrops(True)
@@ -220,9 +229,6 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.about_page = AboutPage()
         self.release_found.connect(self._on_release_found)
 
-        # «Журнал»: найденное (журнал защиты, с карантином), действия программы и исключения.
-        # Белый список вкладкой не показывается: он пополняется восстановлением из карантина,
-        # а отмена этого действия во «Действиях» убирает файл из белого списка
         from ui.protect_journal import ProtectJournalPage
         self.protect_journal = ProtectJournalPage()
         self.protect_journal.changed.connect(self._on_protect_journal_changed)
@@ -238,7 +244,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.log_tabs.addTab(self.protect_journal, "Журнал защиты")
         self.log_tabs.addTab(self.journal_page, "Действия")
         self.log_tabs.addTab(self.exclusions_page, "Исключения")
-        # таблица для refresh_whitelist: вкладки нет, ссылку держим, иначе Qt удалит виджет
+        # Скрытая таблица нужна refresh_whitelist; сохраняем владельца виджета.
         self._whitelist_tab = self._build_whitelist_tab()
         self.log_tabs.currentChanged.connect(lambda _: self._refresh_log_tab())
         log_layout.addWidget(self.log_tabs, 1)
@@ -252,7 +258,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.scan_page.journal_changed.connect(lambda: self.journal_page.refresh())
         self.scan_page.folder_scanned.connect(self._on_folder_scanned)
         self.shell.add_page(SCAN_PAGE, self.scan_page)
-        # карточек больше, чем помещается в низкое окно: прокрутка, а не наложение
+        # Прокрутка не даёт карточкам и настройкам обрезаться на небольшом экране.
         protection_scroll = QScrollArea()
         protection_scroll.setWidgetResizable(True)
         protection_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -261,22 +267,19 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.shell.add_page("Сеть", self._build_network_tab())
         self.shell.add_page(LOG_PAGE, log_page)
         self.shell.add_page("Инструменты", self.tools_page)
-        # с дополнительными разделами страница выше окна: прокрутка, а не сжатие текста
         settings_scroll = QScrollArea()
         settings_scroll.setWidgetResizable(True)
         settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
         settings_scroll.setWidget(self.settings_page)
-        self.shell.add_page("Настройки", settings_scroll)  # часть разделов — режим администратора
+        self.shell.add_page("Настройки", settings_scroll)
         self.shell.add_page("О программе", self.about_page)
-        # режим администратора: пароль — в «Настройках»; вкладка «Отладка» — только в
-        # тестовой версии
+        # Доступ по паролю — в настройках; страницу отладки показываем только в test-редакции.
         self.settings_page.add_admin_group(self.debug_page.group_access)
         self.shell.add_page("Отладка", self.debug_page, hidden=True)
         self.setCentralWidget(self.shell)
 
         self.debug_mode = False
         self.settings_page.advanced_requested.connect(self.open_advanced)
-        self.debug_page.password_changed.connect(self._on_debug_password_changed)
 
         self.dashboard.quick_scan.connect(self.quick_scan)
         self.dashboard.toggle_protection.connect(self.toggle_protection)
@@ -317,14 +320,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             self.fill_drives()
         elif title == LOG_PAGE:
             self._refresh_log_tab()
-
-
-    # ---------- центр восстановления ----------
-
-    TAB_TOOLS = {0: "btnRestorePoint", 1: "btnSfcDism", 2: "btnSystemChecks"}
-
-
-    # ---------- админ-права ----------
+    # ---------- доступ к инструментам и настройки ----------
 
     def restart_as_admin(self):
         # Совместимое имя обработчика, но больше не runas всего GUI с его личными данными.
@@ -344,21 +340,11 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         if selected in choices:
             self._open_elevated(*choices[selected])
 
-    # ---------- анализатор файлов ----------
-
-
     def _show_status(self, text: str, timeout: int):
         if text:
             self.statusBar().showMessage(text, timeout)
         else:
             self.statusBar().clearMessage()
-
-
-    # ---------- дебаг мод ----------
-
-    def _on_debug_password_changed(self, has_password: bool):
-        pass  # пароль по умолчанию действует всегда: режим отладки остаётся как есть
-
     def open_advanced(self):
         """Кнопка в настройках: войти в режим администратора (с паролем) или выйти из него."""
         if self.debug_mode:
@@ -378,7 +364,6 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
                     "— оставьте как есть: значения по умолчанию подобраны для обычной работы.")
             self.toggle_debug_mode()
 
-
     def toggle_debug_mode(self, quiet: bool = False):
         """Режим администратора (флаг debug_mode): разделы настроек, пароль, отчёт о работе
         в «О программе»; вкладка «Отладка» — только в тестовой версии."""
@@ -387,6 +372,8 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.shell.set_page_visible("Отладка", self.debug_mode and edition.is_test())
         self.settings_page.set_debug(self.debug_mode)
         self.about_page.set_admin(self.debug_mode)
+        if self.debug_mode:
+            self.debug_page.update_password_state()
         if self.debug_mode and not quiet:  # при запуске счётчики обновятся позже
             self.refresh_dashboard()
         title = f"{appinfo.APP_NAME} {appinfo.VERSION}"
@@ -420,25 +407,15 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             self._show_changelog(pending)
 
     def quit_app(self, force: bool = False):
-        """force: выход без проверки запрета (перезапуск от администратора, конец сеанса)."""
-        if not force and cfg.get("general/block_exit"):
-            self._exit_blocked()
+        """force разрешает служебный выход независимо от пользовательского запрета."""
+        if not force and cfg.get("general/block_exit") and not access.request(
+                "exit", self if self.isVisible() else None):
             return
         self._quitting = True
         self.close()
 
-    def _exit_blocked(self):
-        text = ("Закрытие программы запрещено в настройках, чтобы антивирус не выключили "
-                "случайно. Программа продолжает работать в системном трее.")
-        if self.tray is not None:
-            self.tray.showMessage(appinfo.SHORT_NAME, text,
-                                  QSystemTrayIcon.MessageIcon.Information, 4000)
-        else:
-            QMessageBox.information(self if self.isVisible() else None, appinfo.SHORT_NAME, text)
-
     def _on_session_end(self, *_):
         self._session_ending = True  # Windows завершает сеанс: выход разрешён всегда
-
 
     def _on_tray_message(self):
         if self._tray_target == "schedule":
@@ -453,10 +430,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             else:
                 self.show_log("Действия")
 
-    # ---------- проверка ссылки, пароля, ловушки ----------
-    TOOL_BUTTONS = {"link": "btnLinkCheck", "password": "btnPasswordLeak",
-                    "drivers": "btnDrivers", "extensions": "btnExtensions", "vpn": "btnVpn"}
-
+    # ---------- состояние главной страницы ----------
 
     def add_event(self, text: str, level: str = "info"):
         """Событие для списка «Последние события» на главной странице."""
@@ -491,7 +465,6 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             self.debug_page.refresh(stats["hashes"], stats["rules"], stats["rule_files"],
                                     stats["c2"], db_updated, stats["md5"])
 
-
     def on_setting_changed(self, key: str, value):
         activity.record("settings", f"{key} = {value}")
         if key == "general/on_top":
@@ -522,18 +495,16 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             scan_pool.apply_settings()
 
     def apply_on_top(self, on: bool):
+        from processmanager.memview import _windows as memory_windows
         for window in (self, self.proc_window, self.autoruns_window, self.recovery_window,
-                       *self.tool_windows.values(), getattr(self, "fp_window", None)):
+                       *self.tool_windows.values(), getattr(self, "fp_window", None), *memory_windows):
             if window is not None:
                 visible = window.isVisible()
                 window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
                 if visible:
                     window.show()  # смена флага скрывает окно, показываем заново
 
-    # ---------- вкладка «Сеть» ----------
-    NET_COLUMNS = [("Время", 70), ("Уровень", 100), ("Процесс", 130), ("PID", 60),
-                   ("Адрес", 160), ("Правило", 80), ("Подробности", 420)]
-
+    # ---------- диагностика системных инструментов ----------
 
     def _on_systool_failed(self, failure) -> None:
         """PowerShell или другая системная программа не выполнила работу (diag/systool):
@@ -564,41 +535,46 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         dialog.show()
         dialog.raise_()
 
-
-    # ---------- вкладка «Сканирование» ----------
-    # ---------- вкладка «Карантин» ----------
-
-
     # ---------- закрытие окна ----------
+
     def _shutdown_all(self):
+        link = getattr(self, "_backend_link", None)
+        if link is not None:
+            link.timer.stop()
+
+        def attempt(action, title):
+            try:
+                action()
+            except Exception:  # noqa: BLE001 — один недоступный backend не отменяет штатный выход GUI
+                _dlog.exception("Ошибка при штатном выходе: %s", title)
         if self._full_cancel is not None:
             self._full_cancel.set()
-        verdict_cache.flush()
-        scan_pool.shutdown()
+        attempt(verdict_cache.flush, "кэш")
+        attempt(scan_pool.shutdown, "рабочие процессы сканера")
         if self.recovery_window is not None:
-            self.recovery_window.shutdown()
-            self.recovery_window.close()
-        self.scan_page.shutdown()
+            attempt(self.recovery_window.shutdown, "окно восстановления")
+            attempt(self.recovery_window.close, "закрытие восстановления")
+        attempt(self.scan_page.shutdown, "страница проверки")
         if self.autoruns_window is not None:
-            self.autoruns_window.shutdown()
-            self.autoruns_window.close()
+            attempt(self.autoruns_window.shutdown, "автозапуск")
+            attempt(self.autoruns_window.close, "закрытие автозапуска")
         if self.proc_window is not None:
-            self.proc_window.shutdown()
-            self.proc_window.close()
+            attempt(self.proc_window.shutdown, "диспетчер процессов")
+            attempt(self.proc_window.close, "закрытие диспетчера")
         if self.net_monitor is not None:
-            self.net_monitor.stop()
+            attempt(self.net_monitor.stop, "мониторинг сети")
         if self.monitor is not None and not getattr(self.monitor, "remote", False):
-            self.monitor.stop()  # защита в службе работает и без окна
+            attempt(self.monitor.stop, "локальная защита")  # служба работает и без окна
         if self._service_pump is not None:
-            self._service_pump.stop()
-        self.decoy_watcher.stop()
+            attempt(self._service_pump.stop, "канал событий службы")
+        attempt(self.decoy_watcher.stop, "ловушки")
         for guard in (self.launch_guard, self.stealer_guard, self.amsi_server, self.pslog_watch,
                       self.memwatch):
             if guard is not None:
-                guard.stop()
+                attempt(guard.stop, "локальный датчик")
         vpn_window = self.tool_windows.get("vpn")
         if vpn_window is not None:
-            vpn_window.shutdown()  # туннель не остаётся висеть после выхода
+            attempt(vpn_window.shutdown, "VPN")  # отказ службы фиксируется, но окно всё равно закрывается
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
@@ -635,10 +611,10 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.settings.setValue("window/geometry", self.saveGeometry())  # и при сворачивании в трей
         if (not self._quitting and not self._session_ending and cfg.get("general/block_exit")
                 and self.tray is None):  # без трея окно просто сворачивается
-            event.ignore()
-            self.showMinimized()
-            self._exit_blocked()
-            return
+            if not access.request("exit", self):
+                event.ignore()
+                return
+            self._quitting = True
         # закрытие окна всегда сворачивает в трей; выход — через меню значка
         to_tray = not self._quitting and self.tray is not None and not self._session_ending
         if to_tray:
@@ -651,6 +627,11 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
                     "Программа продолжает работать в системном трее. "
                     "Выход: правый клик по значку, «Выход».",
                     QSystemTrayIcon.MessageIcon.Information, 4000)
+            return
+        link = getattr(self, "_backend_link", None)
+        if self._service_handoff and link is not None and link.pending:
+            self._quitting = True
+            event.ignore()  # Остановку тех же объектов не запускать одновременно в двух потоках.
             return
         activity.record("program", "Программа завершена")
         from diag import crash
@@ -692,7 +673,7 @@ if __name__ == "__main__":
     from diag import crash, edition, resources, uiaudit
     crash.install_qt_messages()
     _freeze_watch = crash.FreezeWatch()
-    _main_gc = crash.MainThreadGC()  # сборщик мусора — только в главном потоке (вылеты 15.11)
+    _main_gc = crash.MainThreadGC()  # держим Qt-объект до завершения event loop
     uiaudit.install(app)
     screenfit.install(app)  # окно при показе — не больше экрана
     if _ui_scale != 1.0:
@@ -704,8 +685,7 @@ if __name__ == "__main__":
     heuristics.set_threshold(cfg.get("scan/threshold"))
     scan_pool.apply_settings()  # режим проверки и «Только E-ядра»
 
-    # окно со службой работает без прав: инструменты, меняющие систему, и отмена с правами —
-    # отдельным процессом через окно UAC (service/elevate.py)
+    # Совместимость CLI: elevate проверяет допустимость роли; весь GUI не повышается.
     if "--tool" in sys.argv or "--undo" in sys.argv:
         from service import elevate as _elevate
         app.setWindowIcon(load_app_icon())
@@ -743,11 +723,7 @@ if __name__ == "__main__":
     if not ensure_accepted():
         sys.exit(1)  # до UAC, подключения к службе, запуска защит и регистрации автозапуска
 
-    # GUI остаётся в контексте запустившего пользователя: общий runas заменял его
-    # на администратора из UAC (другие AppData, SID, DPAPI и настройки).
-    # Машинная защита/VPN — в службе; отдельные системные инструменты — service.elevate.
-    # служба Windows установлена и отвечает: защита файлов, карантин и журнал защиты — в ней
-    # (архитектура: ветка docs/ai-reference, ai/architecture/SERVICE.md)
+    # Backend подключается до создания окна. GUI сохраняет SID, HKCU и DPAPI пользователя.
     from service import client as _svc_client
     from service import editions as _editions
     if is_admin():
@@ -796,8 +772,27 @@ if __name__ == "__main__":
     window.guard = guard
     if passive:
         window.passive_other = _editions.other_title()
+    window._backend_label = QLabel("Ядро: не подключено")
+    window._backend_label.setToolTip(
+        "Без подключённого ядра системные действия ограничены правами GUI. "
+        "Для исходников задайте STRETCHBIT_SERVICE_DEV=1 у GUI и у python -m service --console.")
+    window.statusBar().addPermanentWidget(window._backend_label)
     if service_client is not None:
         window.attach_service(service_client)
+    elif not passive and getattr(sys, "frozen", False):
+        window.statusBar().showMessage(
+            "Фоновое ядро недоступно: системные операции backend не работают.")
+        QTimer.singleShot(0, lambda: QMessageBox.warning(
+            window, "Фоновое ядро недоступно",
+            "Не удалось подключиться к ядру StretchBIT. Окно работает с правами вашего "
+            "пользователя; системные функции backend недоступны.\n\n"
+            "Сохраните расширенный диагностический архив в настройках. Для восстановления "
+            "службы повторите установку этой версии. Окно попробует подключиться автоматически, "
+            "когда нет активного VPN и незавершённых операций. "
+            "Повышать всё окно до администратора не нужно."))
+    elif not passive:
+        _dlog.warning("Dev-ядро не подключено. Задайте STRETCHBIT_SERVICE_DEV=1 у GUI и "
+                      "консольного backend, используйте один Python и одну рабочую копию.")
     guard.activated.connect(lambda: window.show_main())
     guard.file_received.connect(lambda path: window.open_analyzer(path))
     if tray_ok:
@@ -846,6 +841,9 @@ if __name__ == "__main__":
         window.start_vpn_on_launch()
     window.start_activity()
     window.start_auto_update()
+    if not passive and service_client is None:
+        from ui.service_link import ServiceLink
+        window._backend_link = ServiceLink(window)
     if edition.is_test():
         from diag import testpanel
         testpanel.bridge()

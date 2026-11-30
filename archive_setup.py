@@ -137,7 +137,6 @@ def finalize(target: Path) -> Path:
 
 
 def _message(text: str, flags: int = 0x30) -> int:
-    import ctypes
     return ctypes.windll.user32.MessageBoxW(None, text, "StretchBIT: архивная копия", flags)
 
 
@@ -223,14 +222,14 @@ def ensure(argv: list[str]) -> int | None:
         return None
     source = deployment.package_root()
     import winacl
-    if deployment.ready(source) and source.is_relative_to(deployment.program_files()) and \
-            winacl.admin_only(sys.executable)[0]:
-        return None
     from trustseal import is_admin
     if is_admin():
         _message("Откройте архивную программу обычным запуском, не от имени администратора. "
                  "Она сама запросит UAC только для настройки, сохранив GUI у исходного пользователя.")
         return 1
+    if deployment.ready(source) and source.is_relative_to(deployment.program_files()) and \
+            winacl.admin_only(sys.executable)[0]:
+        return None
     try:
         data = deployment.read_manifest(source)
         target = deployment.archive_target(data, source)
@@ -238,8 +237,10 @@ def ensure(argv: list[str]) -> int | None:
             deployment.manifest_id(deployment.read_manifest(target)) == deployment.manifest_id(data)
         if not configured:
             if _message(f"Архивную копию нужно разместить в защищённой папке:\n{target}\n\n"
-                        "Будет создана задача launcher от SYSTEM. Она даёт пользователям "
-                        "широкий доступ к известным системным инструментам без повторного UAC. "
+                        "Будет создана задача фонового ядра от SYSTEM. Оно выполняет только "
+                        "поддерживаемые операции диагностики, исправления, автозапуска, драйверов "
+                        "и карантина без повторного UAC. Это делегирование системных возможностей "
+                        "пользователям компьютера; опасные действия подтверждаются отдельно. "
                         "GUI, настройки и VPN-профили останутся у пользователя.\n\n"
                         "В исходной папке останется ярлык; посторонние файлы не удаляются.\n"
                         "Для настройки потребуется подтверждение администратора. Продолжить?",
@@ -336,7 +337,7 @@ def resume(argv: list[str]) -> int | None:
         if ready:
             cleanup_source(source, deployment.package_root())
         _message(f"Программа размещена в:\n{deployment.package_root()}\n\n"
-                 "Это защищает код launcher от подмены перед запуском с правами SYSTEM. "
+                 "Это защищает код фонового ядра от подмены перед запуском с правами SYSTEM. "
                  "Личная конфигурация и VPN-профили остаются в AppData пользователя."
                  + ("" if ready else "\n\nЗадача пока не отвечает. Исходные файлы сохранены."))
         argv[:] = [argv[0], *remaining]

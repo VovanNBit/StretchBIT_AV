@@ -119,14 +119,12 @@ class NetworkMonitor:
 
     def start(self):
         self._stop.clear()
-        from processmanager.story import STORY
         STORY.sources.add("net")
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def stop(self):
         self._stop.set()
-        from processmanager.story import STORY
         STORY.sources.discard("net")
         for watcher in (self._dns, self._tls):
             if watcher is not None:
@@ -230,24 +228,31 @@ class NetworkMonitor:
     def _signature_text(self, exe: str) -> str:
         return self._signature(exe)[0]
 
-    def _process(self, pid: int) -> tuple[str, str, float]:
-        """(имя, путь, время запуска) процесса; кэш по PID."""
-        info = self._procs.get(pid)
-        if info is None:
+    def _process(self, pid: int, *, at=None) -> tuple[str, str, float]:
+        """Кэш привязан к PID + времени создания, не к одному повторно используемому PID."""
+        try:
+            proc = psutil.Process(pid)
+            created = proc.create_time()
+            if at is not None and created > at:
+                return "?", "", 0.0
+            info = self._procs.get(pid)
+            if info is not None and info[2] == created:
+                return info
+            name = proc.name()
             try:
-                proc = psutil.Process(pid)
-                name, created = proc.name(), proc.create_time()
-                try:
-                    exe = proc.exe()
-                except psutil.Error:
-                    exe = ""
-                info = (name, exe, created)
-            except psutil.Error:
-                info = ("?", "", 0.0)
+                exe = proc.exe()
+            except psutil.AccessDenied:
+                exe = ""
+            if psutil.Process(pid).create_time() != created:
+                return "?", "", 0.0
+            info = (name, exe, created)
             if len(self._procs) > 5000:
                 self._procs.clear()
             self._procs[pid] = info
-        return info
+            return info
+        except psutil.Error:
+            self._procs.pop(pid, None)
+            return "?", "", 0.0
 
     def _refresh_own(self) -> None:
         try:
@@ -269,8 +274,11 @@ class NetworkMonitor:
         return f"программа подписана: {text}" if valid else ""
 
     def _alert(self, level: str, rule: str, pid: int, remote: str, detail: str,
-               name: str = "", exe: str = "") -> None:
-        pname, pexe, created = self._process(pid) if pid else ("?", "", 0.0)
+               name: str = "", exe: str = "", *, created=None) -> None:
+        if created is None:
+            pname, pexe, created = self._process(pid) if pid else ("?", "", 0.0)
+        else:
+            pname, pexe = "", ""
         name, exe = name or pname, exe or pexe
         if rule in QUIET_RULES and self.quiet_reason(pid, name, exe):
             return
@@ -299,7 +307,25 @@ class NetworkMonitor:
 
     # ---------- DNS ----------
     def _on_dns(self, q: DnsQuery) -> None:
-        name, exe, _ = self._process(q.pid) if q.pid else ("?", "", 0.0)
+        if q.identity_status == "captured":
+            name, exe, created = q.process_name, q.process_exe, q.process_created
+        elif q.identity_status:
+            name, exe, created = "?", "", 0.0
+        else:  # Совместимость со старым backend: не приписывать событие более новому процессу.
+            name, exe, created = self._process(q.pid, at=q.time) if q.pid else ("?", "", 0.0)
+        if name == "?" or not name:
+            name = f"Процесс PID {q.pid} не установлен" if q.pid else "Источник не установлен"
+        provenance = {
+            "cache": "Запись общего кэша DNS, не наблюдаемый запрос процесса; PID в кэше отсутствует",
+            "etw": "DNS-событие ETW",
+        }.get(q.source, "DNS-событие, источник не уточнён")
+        if q.pid and not created:
+            why = {"exited": "процесс завершился до получения его сведений",
+                   "pid_reused": "PID уже относится к другому процессу",
+                   "access_denied": "нет доступа к сведениям процесса",
+                   "timestamp_unavailable": "не подтверждено время события"}.get(
+                       q.identity_status, "имя и путь процесса не получены")
+            provenance += f"; PID {q.pid}: {why}"
         if q.results:
             with self._lock:
                 if len(self._names) > MAX_NAMES:
@@ -317,24 +343,29 @@ class NetworkMonitor:
             if dga:
                 verdict, level = dga, "warning"
         if verdict:
+            if not q.pid:
+                level = "warning"
             quiet = self.quiet_reason(q.pid, name, exe) if q.pid else ""
             if quiet:
                 verdict, level = f"{verdict}; оповещения нет: {quiet}", "info"
-            elif self._once(q.pid, "dns", q.name):
-                self._alert(level, "DOMAIN" if found else "DGA", q.pid, q.name,
-                            f"DNS-запрос: {verdict}", name, exe)
+            elif self._once(q.pid, created, "dns", q.name):
+                # Кэш не доказывает ни новый запрос, ни заражение конкретной программы.
+                alert_level = "warning" if not q.pid else level
+                self._alert(alert_level, "DOMAIN" if found else "DGA", q.pid, q.name,
+                            f"{provenance}: {verdict}", name, exe, created=created)
         if not q.final:  # начало запроса: одно обращение — одно событие для маячков
-            beacon = self.beacons.feed(name, exe, q.name, q.time, "dns", pid=q.pid) if q.pid else None
+            beacon = self.beacons.feed(name, exe, q.name, q.time, "dns", pid=q.pid) if q.pid and created else None
             if beacon:
                 self._on_beacon(beacon)
             return  # строка в список добавится с ответом (3008)
         answer = ", ".join(q.results) or DNS_STATUS.get(q.status, f"нет ответа (код {q.status})")
-        if q.pid:
+        if q.pid and created:
             STORY.contacted(q.pid, q.name, "dns", ", ".join(q.results[:3]), q.time)
         if not q.pid:
-            answer = "из кэша DNS"
+            answer = "из общего кэша DNS; процесс неизвестен" if q.source == "cache" else \
+                "PID отсутствует в событии DNS"
         record = DnsRecord(time.strftime("%H:%M:%S", time.localtime(q.time)), q.pid,
-                           name if q.pid else "", exe, q.name, answer, verdict, level)
+                            name, exe, q.name, answer, verdict, level)
         with self._lock:
             self._dns_batch.append(record)
 

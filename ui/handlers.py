@@ -18,8 +18,8 @@ def open_journal(window):
 
 @implements("btnMemoryDeep")
 def memory_deep(window):
-    window.open_process_manager()
-    window.proc_window.find_injections()
+    from processmanager.memview import show_injections
+    show_injections(analyze=window.open_analyzer)
 
 
 @implements("btnFileAnalyzer")

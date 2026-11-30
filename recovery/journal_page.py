@@ -55,9 +55,12 @@ def place_of(op: str) -> str | None:
 class JournalPage(QWidget):
     undone = Signal(object)  # запись журнала, действие которой отменено
     goto = Signal(str, object)  # место из PLACES, запись журнала
+    broker_undone = Signal(object, object)
 
     def __init__(self, show_title: bool = True):
         super().__init__()
+        self._broker_busy = False
+        self.broker_undone.connect(self._broker_undo_done)
         layout = QVBoxLayout(self)
         margin = (16, 12, 16, 12) if show_title else (4, 4, 4, 4)
         layout.setContentsMargins(*margin)
@@ -151,34 +154,18 @@ class JournalPage(QWidget):
             self.tree.addTopLevelItem(item)
 
     def _undo_elevated(self, ids: list[str]) -> None:
-        """Отмена, которой нужны права администратора (окно со службой работает без них):
-        отдельный процесс через окно UAC (service/elevate.py), затем журнал обновляется."""
-        from PySide6.QtCore import QTimer
-
-        from service import elevate
-        if QMessageBox.question(
-                self, "Отмена действия",
-                f"Для отмены ({len(ids)}) нужны права администратора. Отменить через окно "
-                "UAC?") != QMessageBox.StandardButton.Yes:
+        """Не повышать локальный журнал и не загружать профиль другого администратора."""
+        from service import toolclient
+        if self._broker_busy or not toolclient.available("journal.legacy_undo"):
+            QMessageBox.warning(self, "Отмена действия",
+                                "Откат с правами требует доступного проверяемого backend; "
+                                "запуск старого --undo отключён.")
             return
-        try:
-            handle = elevate.start(["--undo", *ids])
-        except OSError as e:
-            QMessageBox.warning(self, "Отмена действия", str(e))
-            return
-        if handle is None:
-            return
-        timer = QTimer(self)
-
-        def poll():
-            if elevate.exit_code(handle) is not None:
-                timer.stop()
-                timer.deleteLater()
-                self.refresh()
-        timer.timeout.connect(poll)
-        timer.start(500)
+        self._undo_broker([], {r["id"]: r for r in journal.read_all()}, legacy_ids=ids)
 
     def undo_selected(self) -> None:
+        if self._broker_busy:
+            return
         records = {r["id"]: r for r in journal.read_all()}
         # порядок списка: сверху новые, поэтому действия отменяются от последнего к первому
         items = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
@@ -198,13 +185,45 @@ class JournalPage(QWidget):
             else f"Отменить действие?\n\n{items[0].text(1)}")
         if answer != QMessageBox.StandardButton.Yes:
             return
+        from service import toolclient
+        broker_ids = [it.data(0, ID_ROLE) for it in items
+                      if records[it.data(0, ID_ROLE)].get("where") == "service" and
+                      records[it.data(0, ID_ROLE)].get("op", "").startswith("tool.")]
+        from service.toollegacy import SUPPORTED
+        legacy_ids = []
+        if toolclient.available("journal.legacy_undo"):
+            for it in items:
+                key = it.data(0, ID_ROLE)
+                row = records[key]
+                personal = row.get("data", {}).get("hive") == "HKCU" or row.get("op") == "reg_restore_many" and \
+                    all(node.get("hive") == "HKCU" for node in row.get("data", {}).get("items", []))
+                if key not in broker_ids and (row.get("where") == "service" or
+                        row.get("mac") and row.get("op") in SUPPORTED and
+                        not personal):
+                    legacy_ids.append(key)
+        if (broker_ids or legacy_ids) and toolclient.available("journal.undo_batch"):
+            self._undo_broker(broker_ids, records, legacy_ids=legacy_ids)
+            items = [it for it in items if it.data(0, ID_ROLE) not in broker_ids + legacy_ids]
+            if not items:
+                return
         messages, errors, denied = [], [], []
+        verified = {}
+        local_ids = [it.data(0, ID_ROLE) for it in items
+                     if records[it.data(0, ID_ROLE)].get("mac") and
+                     records[it.data(0, ID_ROLE)].get("where") != "service"]
+        if local_ids and toolclient.available("journal.verify_local"):
+            from service import toolviews
+            try:
+                verified = toolviews.verify_local_journal(local_ids)
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, "Проверка подписи журнала", str(error))
+                return
         from service import elevate
         for it in items:
             record_id = it.data(0, ID_ROLE)
             try:
                 try:
-                    messages.append(journal.undo(record_id))
+                    messages.append(journal.undo(record_id, verified_digest=verified.get(record_id)))
                 except journal.UnsignedRecord as unsigned:
                     if QMessageBox.question(
                             self, "Запись без подписи",
@@ -232,3 +251,38 @@ class JournalPage(QWidget):
             QMessageBox.information(self, "Отмена действия", messages[0])
         else:
             QMessageBox.information(self, "Отмена действия", f"Отменено действий: {len(messages)}")
+
+    def _undo_broker(self, ids, records, *, legacy_ids=()):
+        import threading
+        from service import toolclient
+        self._broker_busy = True
+        def work():
+            result = {"undone": [], "messages": [], "errors": []}
+            try:
+                if ids:
+                    plan = toolclient.run("journal.plan", ids=ids, wait_busy=5)
+                    result = toolclient.run("journal.undo_batch", ref=plan["ref"], wait_busy=5)
+                if legacy_ids:
+                    from service import toolviews
+                    legacy = toolviews.legacy_undo(list(legacy_ids), records,
+                        local=any(records[key].get("where") != "service" for key in legacy_ids))
+                    for field in ("undone", "messages", "errors"):
+                        result[field].extend(legacy[field])
+            except (OSError, ValueError) as error:
+                result["errors"].append(str(error))
+            self.broker_undone.emit(result, records)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _broker_undo_done(self, result, records):
+        self._broker_busy = False
+        for key in result["undone"]:
+            self.undone.emit(records[key])
+            if records[key].get("op") == "pslog_policy_restore":
+                from ui import settings as cfg
+                cfg.set_("protect/pslog_all", False)  # Только исходный GUI, не профиль UAC-администратора.
+        self.refresh()
+        text = f"Отменено действий: {len(result['undone'])}"
+        if result["errors"]:
+            QMessageBox.warning(self, "Отмена действия", text + "\n\n" + "\n".join(result["errors"][:10]))
+        else:
+            QMessageBox.information(self, "Отмена действия", text)

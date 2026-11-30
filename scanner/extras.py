@@ -33,6 +33,10 @@ def scan_autoruns(signatures, rules, whitelist, on_found, cancel: threading.Even
     from scanner import exclusions, pool as scan_pool
     say("Автозапуск: читаю записи...")
     entries, _ = collect_all()
+    from service import toolclient, toolviews
+    if toolclient.available("autoruns.list"):
+        machine, _ = toolviews.autoruns_list()
+        entries = toolviews.merge_autoruns(entries, machine)
     data = exclusions.load()
     entries = [e for e in entries
                if not exclusions.matches(data, "autoruns", exclusions.entry_key(e),
@@ -89,14 +93,19 @@ def scan_drivers(on_found, cancel: threading.Event, say=lambda text: None) -> in
     if not len(db):
         say("Уязвимые драйверы: базы LOLDrivers ещё нет")
         return 0
-    found = drivers.list_drivers()
+    from service import toolclient, toolviews
+    broker = toolclient.available("drivers.list")
+    found = toolviews.driver_list() if broker else drivers.list_drivers()
     excluded = drivers.excluded_hashes()
     say(f"Уязвимые драйверы: проверяю ({len(found)})...")
     done = 0
     for d in found:
         if cancel.is_set():
             break
-        drivers.check(d, db, excluded)
+        if not broker or not d.sha256:
+            drivers.check(d, db, excluded)
+        else:
+            d.excluded = d.sha256 in excluded
         done += 1
         level = DRIVER_LEVELS.get(d.level)
         if level:
@@ -130,7 +139,9 @@ def scan_bcd(on_found, cancel: threading.Event, say=lambda text: None) -> int:
     from scanner import exclusions
     say("Записи загрузки BCD...")
     data = exclusions.load()
-    findings = checks.check_bcd()
+    from service import toolclient, toolviews
+    findings = (toolviews.system_checks().findings.get("bcd", []) if toolclient.available("checks.scan")
+                else checks.check_bcd())
     for f in findings:
         level = CHECK_LEVELS.get(f.level)
         if level and not exclusions.matches(data, "checks", exclusions.finding_key(f)):
@@ -144,7 +155,8 @@ def scan_policies(on_found, cancel: threading.Event, say=lambda text: None) -> i
     from scanner import exclusions
     say("Политики и блокировки реестра...")
     data = exclusions.load()
-    hits = policies.scan_restrictions()
+    from service import toolclient, toolviews
+    hits = toolviews.system_checks().hits if toolclient.available("checks.scan") else policies.scan_restrictions()
     for hit in hits:
         if cancel.is_set():
             break
@@ -166,8 +178,23 @@ class _Proc:  # то, что нужно memcache: pid, время запуска
 
 
 def scan_memory(on_found, cancel: threading.Event, say=lambda text: None,
-                workers: int | None = None) -> int:
+                 workers: int | None = None) -> int:
     """Память всех процессов правилами «memory»; число проверенных процессов."""
+    from service import toolclient, toolviews
+    if toolclient.available("process.scan_batch"):
+        from processmanager.memscan import MemResult, by_signature
+        data = toolviews.process_batch(cancel=cancel, say=say)
+        for row in data["items"]:
+            result = by_signature(MemResult(**row["result"]), row["exe"])
+            if result.status in ("match", "signed", "check"):
+                on_found(row["exe"] or "", "threat" if result.status == "match" else "suspicious",
+                         f"память процесса {row['name']} (PID {row['pid']}): {result.text()}")
+        if data["incomplete"] and not cancel.is_set():
+            raise OSError(f"Память проверена частично: {len(data['items'])}/{data['total']} процессов")
+        errors = sum(row["result"]["status"] in ("denied", "error", "timeout") for row in data["items"])
+        if errors and not cancel.is_set():
+            raise OSError(f"Память: не удалось проверить {errors} из {len(data['items'])} процессов")
+        return len(data["items"])
     from processmanager import memcache, ntsnap
     import ownproc
     from processmanager.memscan import by_signature, get_rules, kernel_process, scan_process

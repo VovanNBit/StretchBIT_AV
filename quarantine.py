@@ -198,6 +198,8 @@ def quarantine_file(path: Path, reason: str, *, expected_sha256: str = "",
         return _remote.quarantine_file(path, reason)
     _check_writable()
     path = Path(path).resolve()
+    if expected_sha256:
+        _check_automatic_target(path)
     try:
         signature_text = describe(inspect_signature(path))
     except Exception:  # подпись не должна мешать сохранению резервной копии
@@ -215,6 +217,11 @@ def quarantine_file(path: Path, reason: str, *, expected_sha256: str = "",
         original = winapi.final_path(h)
         if not original:
             raise OSError("не удалось определить путь открытого файла")
+        if expected_sha256:
+            _check_automatic_target(Path(original))
+        sid = winapi.handle_owner_sid(h)
+        if not sid:
+            raise OSError("Не установлен владелец файла: изоляция отменена, чтобы не потерять доступ к откату")
         windows = os.path.normcase(os.path.abspath(
             os.environ.get("SystemRoot", r"C:\Windows"))).rstrip("\\/") + os.sep
         if expected_sha256 and os.path.normcase(original).startswith(windows):
@@ -226,8 +233,19 @@ def quarantine_file(path: Path, reason: str, *, expected_sha256: str = "",
     with os.fdopen(fd, "rb") as fin:
         return quarantine_stream(
             fin, original, reason, expected_sha256=expected_sha256, signature=signature_text,
-            before_delete=before_delete, verify=verify,
+            before_delete=before_delete, verify=verify, sid=sid,
             delete=lambda: winapi.delete_by_handle(msvcrt.get_osfhandle(fin.fileno())))
+
+
+def _check_automatic_target(path: Path) -> None:
+    """Второй барьер: автокарантин собственных баз/журналов запрещён независимо от monitor."""
+    import datadirs
+    root = Path(__file__).resolve().parent
+    internal = [QUARANTINE_DIR, datadirs.LOGS, datadirs.REPORTS, datadirs.CACHE,
+                datadirs.APP_CACHE, root / "logs", root / "reports", root / "cache", root / "signatures"]
+    resolved = path.resolve()
+    if any(resolved == base.resolve() or resolved.is_relative_to(base.resolve()) for base in internal):
+        raise OSError("Автокарантин собственных журналов, баз и служебных данных запрещён")
 
 
 def quarantine_stream(fin, original_path: str, reason: str, delete=None, *,

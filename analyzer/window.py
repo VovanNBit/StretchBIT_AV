@@ -38,6 +38,7 @@ class Bridge(QObject):
     done = Signal(object)
     failed = Signal(str)
     progress = Signal(int, str)  # процент, этап
+    privileged = Signal(object)
 
 
 
@@ -89,6 +90,7 @@ class FileView(QWidget):
         super().__init__()
         self.bridge = Bridge()
         self.bridge.done.connect(self.on_done)
+        self.bridge.privileged.connect(self.on_privileged)
         self.bridge.failed.connect(self.on_failed)
         self.bridge.progress.connect(self._on_progress)
         self.report: FileReport | None = None
@@ -182,6 +184,15 @@ class FileView(QWidget):
             report = build_report(path, load_all_signatures(SIG_DIR),
                                   get_rules("all"), trusted_hashes(), progress=progress)
         except OSError as e:
+            if isinstance(e, PermissionError) or e.errno == 13 or getattr(e, "winerror", None) == 5:
+                from service import toolclient, toolviews
+                if toolclient.available("files.scan"):
+                    try:
+                        result = toolviews.scan_denied_file(path, details=True)
+                        self.bridge.privileged.emit(result)
+                        return
+                    except (OSError, ValueError) as error:
+                        e = error
             self.bridge.failed.emit(f"Не удалось прочитать файл: {e}")
             return
         except Exception as e:  # ошибка анализа не должна ронять программу
@@ -203,6 +214,23 @@ class FileView(QWidget):
         self._end_progress()
         self.banner.setText(text)
         self.status.emit("", 0)
+
+    def on_privileged(self, result):
+        from analyzer.folderview import classify
+        from diag import features
+        _, text = classify(result["reason"])
+        self.on_failed("Проверено через системное ядро: " + text + "\n" + result["note"])
+        features.end_if_active("scan.file", True, verdict=text)
+        self.report = None
+        self._set_actions(False)
+        for tree in (self.general_tree, self.sig_tree, self.checks_tree, self.pe_tree):
+            tree.clear()
+        self.general_tree.addTopLevelItem(QTreeWidgetItem(["SHA-256", result["sha256"]]))
+        self.checks_tree.addTopLevelItem(QTreeWidgetItem(["Хэши / YARA / эвристика", text]))
+        self.code_tab.set_view(None)
+        self.decompile_tab.set_file(None)
+        # Строки, код и декомпиляция не получают привилегированное содержимое файла.
+        self.status.emit("Диагностика завершена; сырые данные защищённого файла не передавались", 10000)
 
     def on_done(self, report: FileReport):
         from diag import features

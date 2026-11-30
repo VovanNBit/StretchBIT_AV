@@ -16,18 +16,36 @@ from mainwindow.common import SCAN_PAGE
 class ToolsMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
 
+    TAB_TOOLS = {0: "btnRestorePoint", 1: "btnSfcDism", 2: "btnSystemChecks"}
+    TOOL_BUTTONS = {"link": "btnLinkCheck", "password": "btnPasswordLeak",
+                    "drivers": "btnDrivers", "extensions": "btnExtensions", "vpn": "btnVpn"}
+
     def tool_blocked(self, button_id: str) -> bool:
-        """Инструмент запрещён: сообщение вместо открытия (на случай ссылок из других окон)."""
+        """Новый вход требует разрешение, уже открытое окно сохраняет доступ."""
+        if button_id == "btnMemoryDeep":
+            from processmanager import memview
+            if access.retained(memview._injection_window, button_id):
+                return False
+        windows = {
+            "btnUsb": getattr(self, "usb_window", None),
+            "btnAutoruns": getattr(self, "autoruns_window", None),
+            "btnProcessManager": getattr(self, "proc_window", None),
+            "btnFileAnalyzer": getattr(self, "scan_page", None),
+            "btnUndoJournal": getattr(self, "journal_page", None),
+            **{button: getattr(self, "tool_windows", {}).get(name)
+               for name, button in self.TOOL_BUTTONS.items()},
+            **{button: getattr(self, "recovery_window", None) for button in self.TAB_TOOLS.values()},
+        }
+        if access.retained(windows.get(button_id), button_id):
+            return False
         if access.allowed(button_id):
             return False
-        QMessageBox.information(self if self.isVisible() else None,
-                                FEATURES[button_id].title, access.LOCKED_TIP)
-        return True
+        return not access.request(button_id, self if self.isVisible() else None)
 
     def _apply_recovery_access(self):
-        self.recovery_window.set_allowed(access.allowed("btnRestorePoint"),
-                                         access.allowed("btnSfcDism"),
-                                         access.allowed("btnSystemChecks"))
+        self.recovery_window.set_allowed(*(
+            access.allowed(button) or access.retained(self.recovery_window, button)
+            for button in self.TAB_TOOLS.values()))
 
     def open_recovery_center(self):
         """Центр восстановления из трея: первая разрешённая вкладка, без действий."""
@@ -35,6 +53,7 @@ class ToolsMixin:
             if access.allowed(button_id):
                 self.open_recovery(tab)
                 return
+        self.open_recovery(0)  # все запрещены: точечный запрос пароля
 
     def _open_elevated(self, name: str, tab: int = 0, action: str | None = None) -> bool:
         """Повысить только инструмент; главное окно и его пользователь не меняются."""
@@ -43,8 +62,6 @@ class ToolsMixin:
             return False  # файловые ассоциации относятся к HKCU исходного пользователя
         if not elevate.wanted(name):
             return False
-        if self._open_session_tool(name, tab, action):
-            return True
         allowed = []
         if name == "processes" and access.allowed("btnMemoryDeep"):
             allowed.append("memory")
@@ -64,19 +81,6 @@ class ToolsMixin:
                                      "и действий может быть недоступна", 10000)
         return False
 
-    def _open_session_tool(self, name: str, tab: int = 0, action: str | None = None) -> bool:
-        """Разрешённый установкой координатор, без смены токена GUI и повторных UAC."""
-        if name == "recovery" and tab == 3:
-            return False
-        import launcher
-        allowed = []
-        if name == "processes" and access.allowed("btnMemoryDeep"):
-            allowed.append("memory")
-        if name == "recovery":
-            allowed = [cap for cap, button in (("restore", "btnRestorePoint"),
-                       ("sfc", "btnSfcDism"), ("checks", "btnSystemChecks")) if access.allowed(button)]
-        return launcher.try_open(name, tab, allowed=allowed, action=action)
-
     def _restart_tool_as_admin(self, name: str, attribute: str) -> None:
         window = getattr(self, attribute)
         tab = window.tabs.currentIndex() if name == "recovery" and window is not None else 0
@@ -88,9 +92,9 @@ class ToolsMixin:
     def open_recovery(self, tab: int = 0, action: str | None = None):
         if tab in self.TAB_TOOLS and self.tool_blocked(self.TAB_TOOLS[tab]):
             return
-        if self.recovery_window is None and self._open_session_tool("recovery", tab, action):
-            return
-        if action == "create" and self._open_elevated("recovery", tab, action):
+        from service import toolclient
+        if action == "create" and not toolclient.available() and \
+                self._open_elevated("recovery", tab, action):
             return
         if self.recovery_window is None:
             self.recovery_window = RecoveryWindow()
@@ -101,6 +105,9 @@ class ToolsMixin:
             self._apply_recovery_access()
             self.apply_on_top(cfg.get("general/on_top"))
         self.recovery_window.show()
+        if tab in self.TAB_TOOLS:
+            access.opened(self.recovery_window, self.TAB_TOOLS[tab])
+            self._apply_recovery_access()
         self.recovery_window.raise_()
         self.recovery_window.activateWindow()
         self.recovery_window.show_tab(tab)
@@ -110,10 +117,12 @@ class ToolsMixin:
             self.recovery_window.run_system_check()
 
     def open_analyzer(self, path: str | None = None):
+        """Файл или папка открываются на странице «Сканирование папки/файла»."""
         if self.tool_blocked("btnFileAnalyzer"):
             return
-        """Файл или папка открываются на странице «Сканирование папки/файла»."""
+        self.shell.set_page_visible(SCAN_PAGE, True)
         self.show_main(SCAN_PAGE)
+        access.opened(self.scan_page, "btnFileAnalyzer")
         if path:
             self.scan_page.scan(path)
 
@@ -136,21 +145,22 @@ class ToolsMixin:
             self._apply_recovery_access()
         if self.tray is not None:
             self.tray.apply_access(access.allowed)
-        # пути к запрещённым инструментам скрываются, открытые окна закрываются
-        scan_ok = access.allowed("btnFileAnalyzer")
+        # Истечение TTL само по себе не закрывает ранее авторизованные окна.
+        scan_ok = access.allowed("btnFileAnalyzer") or access.retained(self.scan_page, "btnFileAnalyzer")
         self.shell.set_page_visible(SCAN_PAGE, scan_ok)
         for name, button_id in (("btnScanPath", "btnFileAnalyzer"),
                                 ("btnOpenProcesses", "btnProcessManager"),
                                 ("btnOpenJournal", "btnUndoJournal")):
             self.dashboard.set_button_visible(name, access.allowed(button_id))
         self.log_tabs.setTabVisible(self.log_tabs.indexOf(self.journal_page),
-                                    access.allowed("btnUndoJournal"))
+                                    access.allowed("btnUndoJournal") or
+                                    access.retained(self.journal_page, "btnUndoJournal"))
         for window, button_id in ((self.usb_window, "btnUsb"),
                                   (self.autoruns_window, "btnAutoruns"),
                                   (self.proc_window, "btnProcessManager"),
                                   *((self.tool_windows.get(n), b)
                                     for n, b in self.TOOL_BUTTONS.items())):
-            if window is not None and not access.allowed(button_id):
+            if window is not None and not access.allowed(button_id) and not access.retained(window, button_id):
                 window.hide()
 
     def _apply_off_locks(self):
@@ -161,16 +171,12 @@ class ToolsMixin:
                 ((self.net_btn,), self.net_monitor is not None, access.network_locked())):
             blocked = running and locked
             for button in buttons:
-                button.setEnabled(not blocked)
+                button.setEnabled(True)
                 button.setToolTip(access.OFF_LOCKED_TIP if blocked else "")
 
     def _off_blocked(self, what: str) -> None:
         QMessageBox.information(self if self.isVisible() else None, appinfo.SHORT_NAME,
                                 f"Выключать {what} запрещено в дополнительных настройках.")
-
-    def show_beacons(self):
-        self.show_main("Сеть")
-        self.net_tabs.setCurrentWidget(self.beacon_panel)
 
     def open_tool(self, name: str):
         if self.tool_blocked(self.TOOL_BUTTONS[name]):
@@ -180,8 +186,6 @@ class ToolsMixin:
             return
         from toolbox import windows
         window = self.tool_windows.get(name)
-        if window is None and name == "drivers" and self._open_session_tool("drivers"):
-            return
         if window is None:
             # окна без владельца: не держатся поверх главного окна, его можно вывести вперёд
             if name == "link":
@@ -205,6 +209,7 @@ class ToolsMixin:
             self.tool_windows[name] = window
             self.apply_on_top(cfg.get("general/on_top"))
         window.show()
+        access.opened(window, self.TOOL_BUTTONS[name])
         window.raise_()
         window.activateWindow()
 
@@ -220,8 +225,6 @@ class ToolsMixin:
             return
         if self.tool_blocked("btnAutoruns"):
             return
-        if self.autoruns_window is None and self._open_session_tool("autoruns"):
-            return
         if self.autoruns_window is None:
             self.autoruns_window = AutorunsWindow()
             self.autoruns_window.analyze_requested.connect(lambda path: self.open_analyzer(path))
@@ -231,15 +234,12 @@ class ToolsMixin:
             self.autoruns_window.exclusions_changed.connect(self.exclusions_page.refresh)
             self.apply_on_top(cfg.get("general/on_top"))
         self.autoruns_window.show()
+        access.opened(self.autoruns_window, "btnAutoruns")
         self.autoruns_window.raise_()
         self.autoruns_window.activateWindow()
-        if journal:
-            self.autoruns_window.show_journal()
 
     def open_process_manager(self):
         if self.tool_blocked("btnProcessManager"):
-            return
-        if self.proc_window is None and self._open_session_tool("processes"):
             return
         if self.proc_window is None:
             self.proc_window = ProcessWindow()
@@ -249,6 +249,7 @@ class ToolsMixin:
             self.proc_window.set_memory_allowed(access.allowed("btnMemoryDeep"))
             self.apply_on_top(cfg.get("general/on_top"))
         self.proc_window.show()
+        access.opened(self.proc_window, "btnProcessManager")
         self.proc_window.raise_()
         self.proc_window.activateWindow()
 

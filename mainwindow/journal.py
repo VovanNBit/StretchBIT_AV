@@ -34,13 +34,17 @@ class JournalMixin:
 
     def show_log(self, tab: str = "Действия"):
         """Открывает страницу «Журнал» на нужной вкладке."""
-        if tab == "Действия" and not access.allowed("btnUndoJournal"):
-            tab = "Журнал защиты"  # журнал действий запрещён: остальные вкладки доступны
+        if tab == "Действия":
+            if self.tool_blocked("btnUndoJournal"):
+                return
+            self.log_tabs.setTabVisible(self.log_tabs.indexOf(self.journal_page), True)
         self.show_main(LOG_PAGE)
         for i in range(self.log_tabs.count()):
             if self.log_tabs.tabText(i) == tab:
                 self.log_tabs.setCurrentIndex(i)
         self._refresh_log_tab()
+        if tab == "Действия":
+            access.opened(self.journal_page, "btnUndoJournal")
 
     def _on_protect_journal_changed(self):
         self.journal_page.refresh()

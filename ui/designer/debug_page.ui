@@ -49,7 +49,6 @@
       <item>
        <layout class="QHBoxLayout" name="rowPassword">
         <item><widget class="QPushButton" name="btnSetPassword"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Установить пароль</string></property></widget></item>
-        <item><widget class="QPushButton" name="btnDefaultPassword"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Убрать пароль по умолчанию</string></property></widget></item>
         <item><widget class="QPushButton" name="btnRemovePassword"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Убрать пароль</string></property></widget></item>
        </layout>
       </item>

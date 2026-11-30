@@ -1,9 +1,9 @@
 r"""Кто может менять файл: только администраторы и система — или кто-то ещё.
 
-Программа работает с правами администратора и загружает чужие библиотеки (WinDivert.dll из
-папки zapret) и запускает чужие программы (xray.exe по пути из настроек). Если в файл или в
-его папку может писать обычный пользователь, любая программа без прав подменит его — и её код
-выполнится с правами администратора. admin_only() проверяет список доступа (DACL) файла,
+Привилегированный backend загружает библиотеки и запускает внешние компоненты из
+защищённой поставки. Если в файл или его папку может писать обычный пользователь,
+он сможет подменить код, который выполняется с повышенными правами.
+admin_only() проверяет список доступа (DACL) файла,
 папки и папок выше:
   * сам файл — запись, удаление, смена прав или владельца;
   * его папка — добавление файлов, удаление вложенного, смена прав или владельца;
@@ -22,7 +22,7 @@ from pathlib import Path
 TRUSTED = {"S-1-5-18",                 # система
            "S-1-5-32-544",             # администраторы
            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}  # TrustedInstaller
-FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_WRITE_EA = 0x2, 0x4, 0x10
+FILE_WRITE_DATA, FILE_APPEND_DATA = 0x2, 0x4
 FILE_DELETE_CHILD, DELETE, WRITE_DAC, WRITE_OWNER = 0x40, 0x10000, 0x40000, 0x80000
 GENERIC_ALL, GENERIC_WRITE = 0x10000000, 0x40000000
 TAKE_OVER = WRITE_DAC | WRITE_OWNER | GENERIC_ALL
@@ -60,13 +60,21 @@ def _sid(advapi, psid) -> str:
         ctypes.windll.kernel32.LocalFree(text)
 
 
-def access(path) -> tuple[str, list[tuple[str, int]]] | None:
+def access(path, object_type: int = 1, *, handle=False) -> tuple[str, list[tuple[str, int]]] | None:
     """(владелец, [(SID, права) разрешающих записей, действующих на сам объект]); None — не
     удалось прочитать (нет файла или доступа). Пустой список DACL (NULL) — всем всё."""
     advapi = _api()
     owner, dacl, sd = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
-    err = advapi.GetNamedSecurityInfoW(str(path), 1, 0x1 | 0x4, ctypes.byref(owner), None,
-                                       ctypes.byref(dacl), None, ctypes.byref(sd))
+    if handle:
+        advapi.GetSecurityInfo.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p)]
+        err = advapi.GetSecurityInfo(path, object_type, 5, ctypes.byref(owner), None,
+                                     ctypes.byref(dacl), None, ctypes.byref(sd))
+    else:
+        err = advapi.GetNamedSecurityInfoW(str(path), object_type, 0x1 | 0x4, ctypes.byref(owner), None,
+                                           ctypes.byref(dacl), None, ctypes.byref(sd))
     if err:
         return None
     try:
@@ -118,3 +126,61 @@ def admin_only(path) -> tuple[bool, str]:
         if reason:
             return False, reason
     return True, ""
+
+
+def registry_admin_only(path: str) -> tuple[bool, str]:
+    """Машинный ключ и предки не должны быть подконтрольны обычному пользователю."""
+    if sys.platform != "win32":
+        return False, "Реестр доступен только в Windows"
+    if not path or any(part in ("", ".", "..") for part in path.split("\\")):
+        return False, "Неверный машинный ключ"
+    parts = ["MACHINE", *path.split("\\")]
+    leaf = True
+    while len(parts) > 1:  # Корень HKLM сам не является переименовываемым ключом пользователя.
+        try:
+            if _registry_link("\\".join(parts[1:])):
+                return False, "Ссылки реестра не допускаются в системной операции"
+        except OSError:
+            return False, "Не удалось проверить ссылки реестра"
+        got = access("\\".join(parts), 4)  # SE_REGISTRY_KEY
+        if got is None:
+            return False, "Не удалось проверить права ключа реестра"
+        owner, allowed = got
+        # KEY_SET_VALUE / CREATE_SUB_KEY / CREATE_LINK, удаление, изменение DACL/owner.
+        mask = 0x500D0026 if leaf else 0x100D0000
+        owner_placeholders = {"S-1-3-0", "S-1-3-4"}  # CREATOR_OWNER / OWNER_RIGHTS при доверенном owner
+        if owner not in TRUSTED or any(sid not in TRUSTED | owner_placeholders and rights & mask
+                                       for sid, rights in allowed):
+            return False, "Ключ реестра доступен на изменение не только администраторам"
+        parts.pop()
+        leaf = False
+    return True, ""
+
+
+def _registry_link(path: str) -> bool:
+    import winreg
+    # REG_OPTION_OPEN_LINK: проверить сам ключ, не цель возможной ссылки.
+    with winreg.OpenKeyEx(winreg.HKEY_LOCAL_MACHINE, path, 8, winreg.KEY_READ) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "SymbolicLinkValue")
+        except FileNotFoundError:
+            return False
+        if kind != winreg.REG_LINK:
+            return False
+        if isinstance(value, bytes):
+            try:
+                value = value.decode("utf-16-le").rstrip("\0")
+            except UnicodeError:
+                return True
+        # Единственное штатное исключение: закрытый системный алиас CurrentControlSet.
+        # Права читаются у САМОЙ ссылки через handle, не у её привилегированной цели.
+        import re
+        if path.casefold() == r"system\currentcontrolset" and isinstance(value, str) and \
+                re.fullmatch(r"\\Registry\\Machine\\SYSTEM\\ControlSet[0-9]{3}", value, re.IGNORECASE):
+            got = access(int(key), 4, handle=True)
+            if got is not None:
+                owner, allowed = got
+                if owner in TRUSTED and not any(sid not in TRUSTED | {"S-1-3-0", "S-1-3-4"} and rights & 0x500D0026
+                                                 for sid, rights in allowed):
+                    return False
+        return True

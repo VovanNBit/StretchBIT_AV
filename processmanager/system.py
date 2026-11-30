@@ -34,6 +34,7 @@ SYSTEM_ACCOUNTS = ("NT AUTHORITY", "NT SERVICE", "WINDOW MANAGER", "FONT DRIVER 
 LOLBINS = {"cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
            "mshta.exe", "regsvr32.exe", "rundll32.exe", "certutil.exe", "bitsadmin.exe"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NO_ACCESS = "Нет прав. Для этого действия требуется подтверждение администратора"
 
 
 @dataclass
@@ -414,7 +415,7 @@ def run_action(action: str, info: ProcInfo) -> str:
     except psutil.NoSuchProcess:
         return "Процесс уже завершён"
     except psutil.AccessDenied:
-        return "Нет прав. Запустите программу от имени администратора"
+        return NO_ACCESS
     except psutil.TimeoutExpired:
         return "Процесс не завершился за 3 секунды"
 

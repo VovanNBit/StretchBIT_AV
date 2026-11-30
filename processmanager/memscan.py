@@ -79,9 +79,9 @@ def shared_rules(rules_dir: Path):
 
 
 def reset_cache() -> None:
+    """После обновления баз сбрасывает правила и результаты проверки памяти."""
     from processmanager import memcache
     memcache.forget()  # правила обновились: запомненные результаты не годятся
-    """Вызывать после обновления правил, чтобы они перекомпилировались."""
     with _lock:
         _cache.clear()
 
@@ -208,8 +208,9 @@ def scan_process(rules, pid: int, timeout: int = SCAN_TIMEOUT, full: bool = Fals
     """Сканирует память процесса правилами YARA (full=True: всю память, медленно)."""
     if rules is None:
         return MemResult("error", message="Нет скомпилированных правил")
-    if pid == os.getpid():
-        return MemResult("error", message="Собственный процесс не сканируется")
+    import ownproc
+    if ownproc.is_own_process(pid):
+        return MemResult("error", message="Память движка StretchBIT содержит YARA-базы и не сканируется")
     if full:
         return _scan_full(rules, pid, timeout)
     deadline = time.monotonic() + timeout
@@ -260,8 +261,6 @@ def by_signature(res: MemResult, exe: str) -> MemResult:
     вторая очередь у подписанной — не учитывается (чисто)."""
     if res.status not in ("match", "check") or not exe:
         return res
-    from pathlib import Path
-
     from scanner.signature import VALID, inspect_signature
     try:
         valid = inspect_signature(Path(exe)).status == VALID

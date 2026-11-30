@@ -26,6 +26,7 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(bundle, "SERVICE_LOGS", tmp_path / "program" / "logs")
     monkeypatch.setattr(bundle, "FEEDBACK", feedback)
     monkeypatch.setattr(bundle, "_snapshot", lambda: "снимок\n")
+    monkeypatch.setattr(bundle, "service_state", lambda: {"state": 2, "pid": 123, "exit_code": 0})
     monkeypatch.setattr(bundle, "windows_info", lambda: {
         "caption": "Майкрософт Windows 11 Pro", "display_version": "26H2", "build": "26300",
         "ubr": 9711, "arch": "64-bit"})
@@ -147,3 +148,71 @@ def test_service_logs_in_bundle(sandbox, monkeypatch):
     with zipfile.ZipFile(out) as z:
         log = z.read("service-logs/service.log").decode("utf-8")
     assert f"\\{user}\\" not in log and "C:\\Users\\" not in log
+
+
+@pytest.mark.parametrize("kind", [edition.TEST, edition.RELEASE])
+def test_expanded_export_in_both_editions(sandbox, monkeypatch, kind):
+    tmp, user = sandbox
+    monkeypatch.setattr(edition, "_edition", kind)
+    logs = bundle.LOGS
+    (logs / "app.log.1").write_text(f"C:\\Users\\{user}\\private\\secret.txt", encoding="utf-8")
+    (logs / "vpn-client.log").write_text("VPN log", encoding="utf-8")
+    (logs / "profiles.json").write_text("sensitive", encoding="utf-8")
+    (logs / "dump.dmp").write_bytes(b"memory")
+    (logs / "app.log.exe").write_bytes(b"not text")
+    (logs / "screen.png").write_bytes(b"screen")
+    out = tmp / "info.zip"
+    manifest = bundle.collect(out, developer=True)
+    names = _names(out)
+    assert {"logs/crash.log", "logs/app.log.1", "features/status.json",
+            "feedback/comments.jsonl"} <= names
+    assert not names & {"logs/vpn-client.log", "logs/profiles.json", "logs/dump.dmp",
+                        "logs/app.log.exe", "logs/screen.png"}
+    with zipfile.ZipFile(out) as z:
+        assert b"private" not in z.read("logs/app.log.1")
+    assert manifest["service"]["state"] == 2 and manifest["sending"] is False
+    bundle.collect(out, developer=True, include_vpn=True, include_screenshots=True)
+    assert {"logs/vpn-client.log", "logs/screen.png", "feedback/20261109-120000_scan.png"} <= _names(out)
+    assert "logs/profiles.json" not in _names(out)
+
+
+def test_limits_and_failure_preserve_old_archive(sandbox, monkeypatch):
+    tmp, _ = sandbox
+    monkeypatch.setattr(bundle, "MAX_FILES", 1)
+    out = tmp / "info.zip"
+    assert bundle.collect(out, developer=True)["limited"]
+    original = out.read_bytes()
+    def fail():
+        raise RuntimeError("fixture")
+    monkeypatch.setattr(bundle, "_snapshot", fail)
+    with pytest.raises(RuntimeError):
+        bundle.collect(out, developer=True)
+    assert out.read_bytes() == original and not list(tmp.glob("sbit-debug-*.part"))
+
+
+def test_reparse_log_refused(sandbox, monkeypatch):
+    tmp, _ = sandbox
+    import privatefiles
+    check = privatefiles._check_path
+    def refuse(path):
+        if path.name == "crash.log":
+            raise OSError("reparse fixture")
+        return check(path)
+    monkeypatch.setattr(privatefiles, "_check_path", refuse)
+    out = tmp / "info.zip"
+    bundle.collect(out, developer=True)
+    assert "logs/crash.log" not in _names(out)
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_shared_ui_collect_route(tmp_path, monkeypatch, expanded):
+    from diag import support
+    from ui import diagnostic_report
+    calls = []
+    monkeypatch.setattr(bundle, "collect", lambda *a, **kw: calls.append(("expanded", kw)))
+    monkeypatch.setattr(support, "collect", lambda *a, **kw: calls.append(("minimal", kw)))
+    diagnostic_report.collect(tmp_path / "fixture.zip",
+                              {"expanded": expanded, "include_vpn": False, "include_screenshots": False})
+    assert calls[0][0] == ("expanded" if expanded else "minimal")
+    if expanded:
+        assert calls[0][1] == {"developer": True, "include_vpn": False, "include_screenshots": False}

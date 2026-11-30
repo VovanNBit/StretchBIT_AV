@@ -1,12 +1,13 @@
 """Действия пользователя в интерфейсе — в журнал без правки каждого обработчика.
 
 Фильтр событий на всё приложение: нажатие кнопки (текст, имя объекта, окно), пункт меню,
-переключение вкладки, флажки, выбор в списке, открытие и закрытие окон, переход по страницам.
+переключение вкладки, флажки, открытие и закрытие окон.
+Переходы по страницам отдельно фиксирует главное окно.
 Пароли и вводимый текст не пишутся (поля ввода не отслеживаются).
 """
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QCheckBox, QComboBox, QMenu, QRadioButton, QTabBar, QWidget,
+    QAbstractButton, QApplication, QCheckBox, QMenu, QRadioButton, QTabBar, QWidget,
 )
 
 from diag import features
@@ -75,8 +76,3 @@ def install(app: QApplication) -> None:
     from ui import apphooks
     _audit = UiAudit(app)
     apphooks.on_event(_audit.handle)
-
-
-def watch_combo(combo: QComboBox, name: str) -> None:
-    """Выбор в выпадающем списке (по желанию модуля)."""
-    combo.activated.connect(lambda i: log.info("%s: выбрано «%s»", name, combo.itemText(i)))

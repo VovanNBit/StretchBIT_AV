@@ -21,8 +21,10 @@ LIMIT = 2000  # записей не больше: самые старые зав
 
 FOUND, QUARANTINED, DELETED, RESTORED, DISMISSED = (
     "found", "quarantined", "deleted", "restored", "dismissed")
+WHITELISTED = "whitelisted"
 STATUS_TEXT = {FOUND: "Найдено", QUARANTINED: "В карантине", DELETED: "Удалено",
-               RESTORED: "Восстановлено (белый список)", DISMISSED: "Убрано из списка"}
+               RESTORED: "Восстановлено (белый список)", DISMISSED: "Убрано из списка",
+               WHITELISTED: "В белом списке"}
 OPEN = (FOUND, QUARANTINED)  # требуют решения или ещё в карантине
 
 _lock = threading.Lock()
@@ -174,10 +176,6 @@ def dismiss(record_id: str) -> None:
     if record_id.startswith("q:"):
         return  # файл в карантине: решение — восстановить или удалить
     set_status(record_id, DISMISSED)
-
-
-def open_count() -> int:
-    return sum(1 for r in merged() if r["status"] == FOUND)
 
 
 def exists(path: str) -> bool:

@@ -341,7 +341,9 @@ def update_threatfox() -> bool:
             ip = _parse_ip(value.rsplit(":", 1)[0])
             if ip:
                 c2[ip] = today
-        elif kind in ("domain", "url"):
+        elif kind == "domain":
+            # URL IOC относится к конкретному адресу/пути, не всему домену.
+            # DNS не видит URL path и не может доказать обращение к этому IOC.
             host = _host(value)
             if host:
                 domains[host] = today
@@ -353,7 +355,11 @@ def update_threatfox() -> bool:
     _write_atomic(NETFEEDS_DIR / "threatfox.txt",
                   "# ThreatFox (abuse.ch), ip:port\n" + "\n".join(sorted(state)) + "\n")
     print(f"ThreatFox: адресов C2 {len(state)}")
-    kept = _keep_recent(NETFEEDS_DIR / "threatfox_domains_state.json", domains)
+    # Прежний state смешивал domain IOC с хостами URL. Его нельзя переносить как
+    # удостоверенные domain IOC; новый state наполняется только явными доменами.
+    kept = _keep_recent(NETFEEDS_DIR / "threatfox_domain_iocs_state.json", domains)
+    from networkmonitor.domains import shared_service
+    kept = {host: day for host, day in kept.items() if not shared_service(host)}
     _write_atomic(DOMAINS_DIR / "threatfox.txt",
                   "# ThreatFox (abuse.ch), домены\n" + "\n".join(sorted(kept)) + "\n")
     print(f"ThreatFox: доменов {len(kept)}")
@@ -763,7 +769,6 @@ LOLDRIVERS_URL = "https://www.loldrivers.io/api/drivers.json"
 
 def update_drivers() -> bool:
     """LOLDrivers: уязвимые и вредоносные драйверы (без ключа) → feeds/loldrivers.tsv."""
-    import json
     from scanner.drivers import convert_loldrivers
     try:
         items = json.loads(_download(LOLDRIVERS_URL, timeout=DOWNLOAD_TIMEOUT))

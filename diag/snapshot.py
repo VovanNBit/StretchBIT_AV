@@ -32,10 +32,13 @@ INTERFERING = {
 }
 
 
-def settings_diff() -> list[str]:
+def settings_diff(*, passive=False) -> list[str]:
     from ui import settings as cfg
     out = []
     for key, default in cfg.DEFAULTS.items():
+        if passive and (key.startswith("vpn/") or
+                        any(word in key.lower() for word in ("password", "secret", "token", "key", "profile"))):
+            continue
         try:
             value = cfg.get(key)
         except Exception:
@@ -104,10 +107,11 @@ def interfering() -> list[str]:
     return found or ["мешающих программ не найдено"]
 
 
-def lines() -> list[str]:
+def lines(*, passive=False) -> list[str]:
     out = ["Настройки, отличные от стандартных:"]
-    out += ["  " + s for s in settings_diff()] or ["  нет"]
-    out += bases() + cores()
+    out += ["  " + s for s in settings_diff(passive=passive)] or ["  нет"]
+    out += bases()
+    out += ["Версии ядер VPN не запрашивались (пассивный сбор)"] if passive else cores()
     out += ["Запущены: " + s for s in interfering()]
     out.append(f"Папка программы: {os.getcwd()}")
     return out

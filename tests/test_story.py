@@ -51,7 +51,8 @@ def test_render_sections():
     assert "invoice.exe (PID 200)" in text
     assert "Кто запустил: explorer.exe (PID 100)" in text
     assert "cmd.exe (PID 300)" in text and "drop.bat" in text
-    assert r"upd.exe (×2) — файла уже нет" in text
+    assert r"upd.exe (×2)" in text
+    assert "файла уже нет" not in text
     assert "DNS evil.example (203.0.113.5)" in text and "TCP 203.0.113.5:443" in text
 
 
@@ -61,6 +62,15 @@ def test_render_explains_disabled_sources():
     assert "контроль запуска выключен" in text
     assert "защита от стилеров с правами администратора" in text
     assert "Открыто сейчас: 198.51.100.1:80" in text
+
+
+def test_render_never_probes_recorded_local_or_network_paths(monkeypatch):
+    s = _filled()
+    s.file_written(200, r"\\untrusted.example\share\sample.exe")
+    monkeypatch.setattr(story.os.path, "exists", lambda path: (_ for _ in ()).throw(
+        AssertionError("Telemetry must not trigger filesystem access")))
+    text = render(200, s, live={}, live_conns=[])
+    assert r"\\untrusted.example\share\sample.exe" in text
 
 
 def test_limits():

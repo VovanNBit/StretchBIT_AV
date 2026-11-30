@@ -16,7 +16,6 @@ PERIODS = {"1w": "Каждую неделю", "2w": "Каждые 2 недели
            "3m": "Каждые 3 месяца"}
 KINDS = {"full": "Полная проверка", "quick": "Быстрая проверка"}
 WARN_SECONDS = 10 * 60  # предупреждение за 10 минут
-POSTPONE_SECONDS = 3600
 
 
 def add_period(moment: datetime, period: str) -> datetime:

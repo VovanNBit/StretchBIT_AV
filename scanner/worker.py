@@ -74,6 +74,16 @@ def _handle(kind: str, path: Path, options: dict, rules):
 def main() -> None:
     inp, out = sys.stdin.buffer, sys.stdout.buffer
     sys.stdout = sys.stderr  # случайный print не должен портить канал
+    # Саморегистрация только через проверенный IPC до загрузки YARA. Родитель/имя Python
+    # не удостоверяют worker: venv на Windows запускает отдельный базовый python.exe.
+    from service import client, protocol
+    if protocol.dev_mode():
+        try:
+            connection = client.connect()
+            if connection is not None:
+                connection.close()
+        except OSError:
+            pass  # Без backend используется локальный реестр workers родителя.
     if "--background" in sys.argv and sys.platform == "win32":
         import ctypes
         PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000

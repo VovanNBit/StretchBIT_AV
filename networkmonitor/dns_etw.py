@@ -1,8 +1,10 @@
 """DNS-запросы программ через ETW (Event Tracing for Windows), без драйвера.
 
 Провайдер Microsoft-Windows-DNS-Client пишет событие на каждый запрос имени: 3006 — запрос
-начат, 3008 — получен ответ (с адресами). Событие создаётся в процессе, который спрашивает,
-поэтому в заголовке есть его PID. Сеанс трассировки реального времени может открыть только
+начат, 3008 — получен ответ (с адресами). В заголовке есть PID процесса-эмитента;
+при посредничестве системной службы это не обязательно конечное приложение.
+Снимок имени/пути/времени создания снимается рядом с событием, до задержки IPC.
+Сеанс трассировки реального времени может открыть только
 администратор; без прав работает запасной вариант — опрос кэша DNS Windows (имена есть,
 процессов нет).
 
@@ -13,7 +15,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 SESSION_NAME = "sbit-dns"
 EVENT_QUERY = 3006
@@ -29,6 +31,38 @@ class DnsQuery:
     results: tuple[str, ...] = ()   # адреса из ответа (только у EVENT_RESULT)
     status: int = 0
     final: bool = True              # False — начало запроса (3006), ответа ещё нет
+    source: str = ""               # etw | cache; пусто — старый/неизвестный источник
+    process_name: str = ""
+    process_exe: str = ""
+    process_created: float = 0.0
+    identity_status: str = ""
+
+
+def capture_process(query: DnsQuery) -> DnsQuery:
+    """Снимок идентичности рядом с ETW, до задержки IPC; PID без FILETIME не угадывается."""
+    if not query.pid:
+        return replace(query, identity_status="no_pid")
+    import psutil
+    try:
+        process = psutil.Process(query.pid)
+        created = process.create_time()
+        if created > query.time:
+            return replace(query, identity_status="pid_reused")
+        name = process.name()
+        try:
+            exe = process.exe()
+        except psutil.AccessDenied:
+            exe = ""
+        if psutil.Process(query.pid).create_time() != created:
+            return replace(query, identity_status="pid_reused")
+        return replace(query, process_name=name, process_exe=exe, process_created=created,
+                       identity_status="captured")
+    except psutil.NoSuchProcess:
+        return replace(query, identity_status="exited")
+    except psutil.AccessDenied:
+        return replace(query, identity_status="access_denied")
+    except (OSError, ValueError):
+        return replace(query, identity_status="unavailable")
 
 
 # ---------- структуры ETW (x64) ----------
@@ -188,11 +222,11 @@ def parse_event(event_id: int, pid: int, data: bytes) -> DnsQuery | None:
     if not name:
         return None
     if event_id == EVENT_QUERY:
-        return DnsQuery(time.time(), pid, name.lower(), final=False)
+        return DnsQuery(time.time(), pid, name.lower(), final=False, source="etw")
     offset += 4 + 8
     status = int.from_bytes(data[offset:offset + 4], "little") if offset + 4 <= len(data) else 0
     results, _ = _wstring(data, offset + 4) if offset + 4 < len(data) else ("", 0)
-    return DnsQuery(time.time(), pid, name.lower(), parse_results(results), status)
+    return DnsQuery(time.time(), pid, name.lower(), parse_results(results), status, source="etw")
 
 
 # ---------- наблюдатель ----------
@@ -295,6 +329,12 @@ class DnsWatcher:
             data = ctypes.string_at(record.UserData, record.UserDataLength)
             query = parse_event(event_id, header.ProcessId, data)
             if query is not None:
+                # Без RAW_TIMESTAMP ProcessTrace передаёт системное время FILETIME.
+                stamp = header.TimeStamp / 10_000_000 - 11644473600
+                if 946684800 <= stamp <= time.time() + 5:
+                    query = capture_process(replace(query, time=stamp))
+                else:
+                    query = replace(query, identity_status="timestamp_unavailable")
                 self.on_query(query)
         except Exception:  # noqa: S110 — исключение в обратном вызове ETW уронило бы трассировку
             pass
@@ -312,7 +352,7 @@ class DnsWatcher:
             for name in read_dns_cache():
                 if name not in seen:
                     seen.add(name)
-                    self.on_query(DnsQuery(time.time(), 0, name))
+                    self.on_query(DnsQuery(time.time(), 0, name, source="cache", identity_status="no_pid"))
             if len(seen) > 20000:
                 seen.clear()
             self._stop.wait(POLL_SECONDS)

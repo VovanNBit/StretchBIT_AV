@@ -1,12 +1,10 @@
 """Журнал действий: что программа изменила в системе и как это отменить.
 
-Записи лежат в папке конфигурации пользователя (actions.jsonl) — писать туда может любая
-программа этого пользователя. Отмена выполняется с правами администратора и делает то, что
-написано в записи (значение реестра HKLM, файл hosts, служба...), поэтому каждая запись
-подписана (mac: HMAC-SHA256 ключом trustseal.mac_key, его читают только администраторы).
-При отмене: подпись верна — как раньше; подпись не сходится — запись подделана, отмена
-запрещена; подписи нет (записи прежних версий или сделанные без прав администратора) —
-UnsignedRecord: окно журнала показывает, что будет сделано, и спрашивает.
+Локальные записи actions.jsonl лежат в конфигурации пользователя. Где доступен
+защищённый ключ trustseal, содержимое подписывается HMAC-SHA256; несовпадение подписи
+запрещает отмену. Локальный откат работает с правами исходного GUI, неподписанные
+записи требуют явного подтверждения. Системный откат выполняется отдельным scoped
+backend-маршрутом: данные локального журнала не являются произвольной SYSTEM-командой.
 """
 import hashlib
 import hmac
@@ -14,18 +12,30 @@ import json
 import os
 import threading
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
-from pathlib import Path
 from collections.abc import Callable
 
 import userdata
 
-BASE_DIR = Path(__file__).resolve().parent.parent
 JOURNAL_DIR = userdata.JOURNAL_DIR  # папка конфигурации пользователя (userdata.py)
 JOURNAL_FILE = JOURNAL_DIR / "actions.jsonl"
 BACKUP_DIR = JOURNAL_DIR / "backup"
 
 _lock = threading.Lock()
+_captured = ContextVar("journal_capture", default=None)
+
+
+@contextmanager
+def capture():
+    """Backend оборачивает доверенные действия своим подписанным откатом с проверкой состояния."""
+    rows = []
+    token = _captured.set(rows)
+    try:
+        yield rows
+    finally:
+        _captured.reset(token)
 UNDO_HANDLERS: dict[str, Callable[[dict], str]] = {}
 # op → проверка «действие ещё в силе» (False — его уже сняли без журнала: отменять нечего)
 ACTIVE_CHECKS: dict[str, Callable[[dict], bool]] = {}
@@ -125,6 +135,10 @@ def _service_records() -> list[dict]:
 
 def log_action(title: str, op: str, data: dict) -> str:
     """Записывает выполненное действие. op и data нужны для его отмены."""
+    if _captured.get() is not None:
+        import copy
+        _captured.get().append({"title": title, "op": op, "data": copy.deepcopy(data)})
+        return uuid.uuid4().hex
     record = _signed({"id": uuid.uuid4().hex,
                       "time": datetime.now().isoformat(timespec="seconds"),
                       "title": title, "op": op, "data": data, "undone": False, "undone_at": ""})
@@ -228,7 +242,12 @@ def describe(record: dict) -> str:
     return f"{record.get('title', '')}\nОперация: {record.get('op')}\nДанные:\n{data[:1500]}"
 
 
-def undo(record_id: str, unsigned_ok: bool = False) -> str:
+def record_digest(record):
+    body = {key: record.get(key) for key in (*SIGNED_FIELDS, "mac")}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+
+
+def undo(record_id: str, unsigned_ok: bool = False, *, verified_digest=None) -> str:
     """Отменяет действие. При неудаче бросает ValueError или OSError, запись остаётся.
     Запись без подписи — UnsignedRecord, пока не передано unsigned_ok (пользователь видел,
     что будет сделано, и согласился)."""
@@ -246,7 +265,10 @@ def undo(record_id: str, unsigned_ok: bool = False) -> str:
     handler = UNDO_HANDLERS.get(record["op"])
     if handler is None:
         raise ValueError("Для этого действия откат не поддерживается")
-    state = check(record)
+    # Подтверждение backend используется только исходным GUI для его же непривилегированного
+    # отката. IPC journal.undo не принимает этот параметр и не передаёт его в SYSTEM.
+    state = "ok" if isinstance(verified_digest, str) and \
+        hmac.compare_digest(record_digest(record), verified_digest) else check(record)
     if state == "forged":
         raise ValueError("Запись журнала изменена не программой (подпись не сходится) — "
                          "отменять её нельзя")
@@ -266,3 +288,17 @@ def undo(record_id: str, unsigned_ok: bool = False) -> str:
                 r["undone_at"] = datetime.now().isoformat(timespec="seconds")
         _write(records)
     return message
+
+
+def mark_undone(ids, expected):
+    """Только отметка после scoped backend-отката; изменившуюся/новую запись не затирать."""
+    with _lock:
+        records = _read()
+        for row in records:
+            if row.get("id") in ids:
+                old = expected.get(row["id"])
+                if old is None or any(row.get(key) != old.get(key) for key in (*SIGNED_FIELDS, "mac")):
+                    raise ValueError("Журнал изменился после выбора действия")
+                row["undone"] = True
+                row["undone_at"] = datetime.now().isoformat(timespec="seconds")
+        _write(records)

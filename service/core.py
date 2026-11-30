@@ -9,8 +9,9 @@ PowerShell, датчики DNS и TLS), брандмауэр, журнал де�
 выключения), journal\threats.json (журнал защиты), whitelist.json. Карантин и базы — в папке
 программы, как раньше. Папка конфигурации пользователя (%APPDATA%) не читается.
 
-Права операций — service/protocol.py (OPS) и weakens(): ослабляющие защиту операции при
-запрете (lock_protection) — только клиенту с правами администратора.
+Права операций — service/protocol.py (OPS). При lock_protection ослабление требует
+администратора; точечное разрешение пароля допускает только остановку защиты/датчиков,
+не добавление исключений, восстановление карантина или другие ослабляющие действия.
 """
 import json
 import os
@@ -190,6 +191,8 @@ class ServiceCore:
         self.monitor_factory = monitor_factory or self._default_monitor
         self.boot = uuid.uuid4().hex[:8]
         self.config = self._load_config()
+        from service.passwordauth import PasswordAuth
+        self.password_auth = PasswordAuth(self.folder)
         self._lock = threading.RLock()
         self._cond = threading.Condition()
         self._events: deque = deque(maxlen=EVENTS_KEEP)
@@ -214,8 +217,15 @@ class ServiceCore:
         self.window_launcher = _launch_window    # (сеанс) → PID окна; тесты подменяют
         self.guards = GuardHost(self.emit_data, guard_factories, wake=self.wake_window)
         self.vpn = VpnHost(self.emit_data, self.folder, vpn_factory)
-        from launcher import Coordinator
-        self.launcher = Coordinator()
+        from service.toolbroker import ToolBroker
+        self.tool_broker = ToolBroker()
+        self.tool_broker.operations.legacy_changed = self._legacy_changed
+
+    def _legacy_changed(self, op):
+        if op == "pslog_policy_restore":
+            with self._lock:
+                self.guards._stop("pslog")
+                self.guards.apply(self._monitor is not None, self.config["guards"])
 
     # ---------- настройки ----------
     def _load_config(self) -> dict:
@@ -229,7 +239,7 @@ class ServiceCore:
         from service.guards import DEFAULTS
         guards = data.get("guards") if isinstance(data.get("guards"), dict) else {}
         return {"enabled": bool(data.get("enabled", False)),
-                "launcher_allowed": data.get("launcher_allowed") is True,
+                "launcher_allowed": data.get("launcher_allowed", True) is True,
                 "folders": folders if isinstance(folders, dict) else {},
                 "lock_protection": bool(data.get("lock_protection", False)),
                 "db_last_update": float(data.get("db_last_update", 0.0) or 0.0),
@@ -367,6 +377,8 @@ class ServiceCore:
             from processmanager.memscan import reset_cache
             reset_cache()
             reset_bases()
+            from service.toolscanfiles import reset_bases as reset_privileged_bases
+            reset_privileged_bases()
         except Exception:  # noqa: BLE001 — сброс кэша не должен мешать обновлению
             from diag.log import swallowed
             swallowed("служба: сброс кэша баз")
@@ -397,8 +409,8 @@ class ServiceCore:
         if allowed is None:
             images = [sys.executable]
             if not getattr(sys, "frozen", False):  # python.exe и pythonw.exe из исходников
-                base = Path(sys.executable)
-                images += [str(base.with_name("python.exe")), str(base.with_name("pythonw.exe"))]
+                from service.devidentity import images as dev_images
+                images = list(dev_images())
             allowed = pipeserver.same_program(*images)
         if sddl is None:
             sddl = pipeserver.PIPE_SDDL if trustseal.is_admin() else \
@@ -410,6 +422,7 @@ class ServiceCore:
         return server
 
     def stop(self) -> None:
+        self.tool_broker.stop()
         # сначала VPN: отключение снимает kill switch и подмену DNS. При выключении Windows
         # время ограничено — пусть его не съедят остановка защиты и ETW
         self.vpn.stop()
@@ -426,10 +439,12 @@ class ServiceCore:
     def _default_monitor(self, folders, on_event):
         from monitor import RealtimeMonitor
         from quarantine import QUARANTINE_DIR
+        import datadirs
         signatures = Path("signatures/hashes.txt")
         return RealtimeMonitor(folders, sig_dir=signatures.parent,
                                rules_dir=Path("signatures/rules"),
-                               exclude=[QUARANTINE_DIR, signatures.parent.resolve(), self.folder],
+                               exclude=[QUARANTINE_DIR, signatures.parent.resolve(), self.folder,
+                                        datadirs.ROOT.resolve(), Path(__file__).resolve().parent.parent],
                                on_event=on_event, system=service_system_folders(),
                                system_provider=service_system_folders)
 
@@ -537,12 +552,16 @@ class ServiceCore:
             self.check_weaken(client)
         return getattr(self, "op_" + op.replace(".", "_"))(client, args)
 
-    def check_weaken(self, client: Client) -> None:
+    def check_weaken(self, client: Client, scope=None) -> None:
         if self.config["lock_protection"] and not client.elevated:
+            if scope is not None and self.password_auth.valid(client, scope):
+                return
             raise Refused("выключение защиты запрещено в настройках службы: нужны права "
                           "администратора")
 
     def op_hello(self, client, args):
+        import ownproc
+        ownproc.remember(client.pid)  # Client PID удостоверен pipe, не прислан в JSON.
         import appinfo
         from diag import edition
         # GUI другого пользователя мог войти уже после запуска службы при загрузке.
@@ -589,7 +608,7 @@ class ServiceCore:
         with self._lock:
             if not on:
                 if self.config["enabled"] or self._monitor is not None:
-                    self.check_weaken(client)
+                    self.check_weaken(client, "protection")
                 self.config["enabled"] = False
                 self._save_config()
                 self._stop_monitor()
@@ -613,6 +632,8 @@ class ServiceCore:
             return self.op_status(client, {})
 
     def op_bases_reload(self, client, args):
+        from service.toolscanfiles import reset_bases
+        reset_bases()
         with self._lock:
             if self._monitor is not None:
                 self._monitor.reload_bases()
@@ -780,6 +801,14 @@ class ServiceCore:
         with self._lock:
             return {**self.guards.state(), "wanted": dict(self.config["guards"])}
 
+    def op_guards_refresh(self, client, args):
+        """Повторить запуск отсутствующих разрешённых защит после освобождения GUI sources."""
+        if args:
+            raise ValueError("Параметры повторного запуска защит не принимаются")
+        with self._lock:
+            self.guards.apply(self._monitor is not None, self.config["guards"])
+            return self.op_guards_state(client, {})
+
     def op_guards_set(self, client, args):
         from service.guards import GUARDS
         with self._lock:
@@ -833,13 +862,17 @@ class ServiceCore:
     def op_net_sensors(self, client, args):
         on = bool(args.get("on"))
         if not on:
-            self.check_weaken(client)
+            self.check_weaken(client, "network")
         self.guards.set_net(on)
         return self.guards.state()
 
     def op_story_get(self, client, args):
+        if client.elevated is not True:
+            raise NeedAdmin("История процессов может содержать данные других пользователей")
+        if set(args) != {"pid"} or type(args["pid"]) is not int or not 0 < args["pid"] <= 0xFFFFFFFF:
+            raise ValueError("Требуется корректный PID")
         from service.guards import story_of
-        return story_of(int(args.get("pid") or 0))
+        return story_of(args["pid"])
 
     # ---------- брандмауэр ----------
     def op_firewall_block_ip(self, client, args):
@@ -866,10 +899,40 @@ class ServiceCore:
     # ---------- журнал действий службы ----------
     def op_journal_list(self, client, args):
         from recovery import journal
-        return journal.read_all()
+        rows = []
+        public = {"tool_owner", "tool_admin_undo", "entry_key", "source", "service", "id", "sha256"}
+        for row in journal.read_all():
+            if row.get("op", "").startswith("tool.") and not client.elevated:
+                if row.get("data", {}).get("tool_owner") != client.sid:
+                    continue
+                row = {**row, "data": {key: value for key, value in row["data"].items() if key in public}}
+                row.pop("mac", None)  # Проверяется только полный оригинал у backend, не публичная проекция.
+            elif not client.elevated:
+                row = {**row, "title": "Старое системное действие: " + str(row.get("op", "")),
+                       "data": {key: value for key, value in row.get("data", {}).items() if key == "entry_key"}}
+                row.pop("mac", None)
+            rows.append(row)
+        return rows
 
     def op_journal_undo(self, client, args):
         from recovery import journal
+        row = next((row for row in journal.read_all() if row["id"] == str(args.get("id") or "")), None)
+        if row is not None and row.get("op", "").startswith("tool."):
+            if row["data"].get("tool_owner") != client.sid and not client.elevated:
+                raise PermissionError("Действие инструмента принадлежит другому пользователю")
+            if row["data"].get("tool_admin_undo") and not client.elevated:
+                raise NeedAdmin("Этот откат может ослабить системную защиту: нужен администратор")
+        elif row is not None:
+            if client.elevated is not True:
+                raise NeedAdmin("Старые действия отменяются через подтверждённый legacy-пакет")
+            from service.toollegacy import prepare, execute
+            if journal.check(row) != "ok":
+                raise PermissionError("Нужна подлинная подписанная серверная запись")
+            prepare(row)
+            message = execute(row)
+            self._legacy_changed(row["op"])
+            journal.mark_undone([row["id"]], {row["id"]: row})
+            return message
         return journal.undo(str(args.get("id") or ""))
 
     def op_journal_cleanup(self, client, args):
@@ -896,10 +959,11 @@ class ServiceCore:
         return self.vpn.release_block()
 
     def op_launcher_status(self, client, args):
-        return {"allowed": self.config["launcher_allowed"]}
+        from service.toolbroker import ACTIONS
+        return {"allowed": self.config["launcher_allowed"], "broker": 1, "operations": sorted(ACTIONS)}
 
     def op_launcher_policy(self, client, args):
-        if type(args.get("allowed")) is not bool:
+        if set(args) != {"allowed"} or type(args.get("allowed")) is not bool:
             raise ValueError("Разрешение launcher должно быть логическим")
         with self._lock:
             self.config["launcher_allowed"] = args["allowed"]
@@ -907,8 +971,94 @@ class ServiceCore:
         return self.op_launcher_status(client, {})
 
     def op_launcher_open(self, client, args):
+        raise PermissionError("Запуск окон SYSTEM удалён; используйте ограниченный брокер операций")
+
+    def op_tool_start(self, client, args):
         with self._lock:
-            return self.launcher.open(client, args, self.config["launcher_allowed"])
+            from service.passwordauth import TOOL_ACTIONS
+            if args.get("action") in TOOL_ACTIONS and self.password_auth.valid(client, "tools"):
+                from types import SimpleNamespace
+                client = SimpleNamespace(sid=client.sid, session=client.session, pid=client.pid,
+                                         elevated=True)
+            return self.tool_broker.start(client, args, self.config["launcher_allowed"])
+
+    def op_access_status(self, client, args):
+        if args:
+            raise ValueError("Статус не принимает параметры")
+        return self.password_auth.status()
+
+    def op_access_valid(self, client, args):
+        if set(args) != {"scope"}:
+            raise ValueError("Требуется область разрешения")
+        return self.password_auth.valid(client, args["scope"])
+
+    def op_access_unlock(self, client, args):
+        if set(args) != {"password", "scope"}:
+            raise ValueError("Требуются пароль и область")
+        return self.password_auth.unlock(client, args["password"], args["scope"])
+
+    def op_access_verify(self, client, args):
+        if set(args) != {"password"}:
+            raise ValueError("Требуется текущий пароль")
+        return self.password_auth.verify(client, args["password"])
+
+    def op_access_change(self, client, args):
+        if set(args) != {"current", "new"}:
+            raise ValueError("Требуются текущий и новый пароль")
+        return self.password_auth.change(client, args["current"], args["new"])
+
+    def op_access_recover(self, client, args):
+        if set(args) != {"code"}:
+            raise ValueError("Требуется код восстановления")
+        return self.password_auth.recover(client, args["code"])
+
+    def op_access_propose(self, client, args):
+        if set(args) != {"scope"}:
+            raise ValueError("Требуется область разрешения")
+        return self.password_auth.propose_scope(client, args["scope"])
+
+    def op_access_approval_info(self, client, args):
+        return self.password_auth.approval(client, self._ticket(args))
+
+    def op_access_approve(self, client, args):
+        return self.password_auth.approval(client, self._ticket(args), approve=True)
+
+    def op_access_result(self, client, args):
+        return self.password_auth.result(client, self._ticket(args))
+
+    def op_tool_poll(self, client, args):
+        return self.tool_broker.poll(client, args, self.config["launcher_allowed"])
+
+    def op_tool_cancel(self, client, args):
+        return self.tool_broker.cancel(client, args, self.config["launcher_allowed"])
+
+    def op_tool_release(self, client, args):
+        return self.tool_broker.release(client, args)
+
+    @staticmethod
+    def _ticket(args):
+        if set(args) != {"ticket"} or not isinstance(args["ticket"], str):
+            raise ValueError("Требуется только идентификатор заявки")
+        return args["ticket"]
+
+    def op_tool_propose(self, client, args):
+        return self.tool_broker.approvals.propose(client, args, self.config["launcher_allowed"])
+
+    def op_tool_approval_info(self, client, args):
+        return self.tool_broker.approvals.info(client, self._ticket(args))
+
+    def op_tool_approve(self, client, args):
+        with self._lock:
+            return self.tool_broker.approvals.approve(client, self._ticket(args), self.config["launcher_allowed"])
+
+    def op_tool_approval_reject(self, client, args):
+        return self.tool_broker.approvals.reject(client, self._ticket(args))
+
+    def op_tool_approval_result(self, client, args):
+        return self.tool_broker.approvals.result(client, self._ticket(args))
+
+    def op_tool_approval_abandon(self, client, args):
+        return self.tool_broker.approvals.abandon(client, self._ticket(args))
 
 
 def _launch_window(session: int) -> int | None:

@@ -40,6 +40,13 @@ class Remote:
             if callback in items:
                 items.remove(callback)
 
+    def resume_sensors(self, client):
+        """После нового boot службы подписки не переживают рестарт; VPN не запускать."""
+        with self._llock:
+            active = any(self._listeners.get(kind) for kind in ("dns", "tls"))
+        if active:
+            client.call("net.sensors", on=True)
+
     def dispatch(self, event: dict) -> bool:
         """True — событие для датчиков сети или VPN (окну сигналом его не отдавать)."""
         kind = event.get("kind", "")
@@ -318,8 +325,10 @@ class RemoteBackend:
             status = self.remote.client.call("vpn.status")
         except ServiceError:
             return None
-        if status.get("state") in ("disconnected", "", None):
-            return None
+        return self.adopt_status(status)
+
+    def adopt_status(self, status):
+        """Принять snapshot без нового IPC и без подключения/отключения VPN."""
         self.kind = status.get("kind") or self.kind
         self._apply(status)
         self._listen()

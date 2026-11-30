@@ -23,18 +23,61 @@ REPORT_ROLE = Qt.ItemDataRole.UserRole + 3
 FILTERS = ["Подозрительные и на проверку", "Все исполняемые", "Все регионы"]
 
 _windows: list = []  # открытые окна без владельца: живут, пока не закрыты
+_memory_windows: dict = {}
+_injection_window = None
 
 
 def keep_window(window) -> None:
     """Окно без родителя (не держится поверх окна, из которого открыто): хранить ссылку,
     пока его не закроют."""
     window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    from ui import settings
+    window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(settings.get("general/on_top")))
     _windows.append(window)
     def forget(*_):
         if window in _windows:
             _windows.remove(window)
 
     window.destroyed.connect(forget)
+
+
+def show_memory(pid, name, created=None):
+    from ui import access
+    key = (pid, created)
+    window = _memory_windows.get(key)
+    if not access.retained(window, "btnMemoryDeep") and not access.allowed("btnMemoryDeep") and \
+            not access.request("btnMemoryDeep", QApplication.activeWindow()):
+        return None
+    if window is None:
+        window = MemoryDialog(pid, name, created=created)
+        _memory_windows[key] = window
+        keep_window(window)
+        window.destroyed.connect(lambda *_: _memory_windows.pop(key, None))
+    window.show()
+    access.opened(window, "btnMemoryDeep")
+    window.raise_()
+    window.activateWindow()
+    return window
+
+
+def show_injections(analyze=None):
+    global _injection_window
+    from ui import access
+    if not access.retained(_injection_window, "btnMemoryDeep") and not access.allowed("btnMemoryDeep") and \
+            not access.request("btnMemoryDeep", QApplication.activeWindow()):
+        return None
+    if _injection_window is None:
+        _injection_window = InjectionScanDialog(analyze=analyze)
+        keep_window(_injection_window)
+        def forget(*_):
+            global _injection_window
+            _injection_window = None
+        _injection_window.destroyed.connect(forget)
+    _injection_window.show()
+    access.opened(_injection_window, "btnMemoryDeep")
+    _injection_window.raise_()
+    _injection_window.activateWindow()
+    return _injection_window
 
 
 def all_processes() -> list[tuple[int, str, str]]:
@@ -116,17 +159,20 @@ class _Bridge(QObject):
     modules = Signal(object)
     progress = Signal(int, int, object)  # сделано, всего, отчёт
     finished = Signal()
+    message = Signal(str)
 
 
 class MemoryDialog(QDialog):
     """Карта памяти одного процесса и его модули."""
-    def __init__(self, pid: int, name: str, parent=None):
+    def __init__(self, pid: int, name: str, parent=None, *, created=None):
         super().__init__(parent)
+        self.created = created
         self.setWindowTitle(f"Память процесса: {name} (PID {pid})")
         self.resize(1250, 700)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.pid, self.name = pid, name
         self.report: memdeep.MemoryReport | None = None
+        self._reader = None
         self.bridge = _Bridge()
         self.bridge.report.connect(self._on_report)
         self.bridge.modules.connect(self._on_modules)
@@ -161,7 +207,8 @@ class MemoryDialog(QDialog):
             [150, 90, 80, 140, 120, 120, 380, 300])
         self.regions_tree.itemDoubleClicked.connect(self._open_region)
         box.addWidget(self.regions_tree, 1)
-        box.addWidget(QLabel("Двойной щелчок по региону: его содержимое (первые 4 КБ) в hex."))
+        box.addWidget(QLabel("Двойной щелчок: первые 4 КБ в hex с правами вашего GUI. "
+                            "Сырые данные защищённых чужих процессов ядро не экспортирует."))
         tabs.addTab(regions, "Регионы памяти")
 
         modules = QWidget()
@@ -214,11 +261,15 @@ class MemoryDialog(QDialog):
                      folder=path if os.path.exists(path) else "")
 
     def start(self) -> None:
+        if self._reader is not None and self._reader.is_alive():
+            return
         self.summary.setText("Читаю память процесса...")
-        threading.Thread(target=self._job, daemon=True).start()
+        self._reader = threading.Thread(target=self._job, daemon=True)
+        self._reader.start()
 
     def _job(self) -> None:
-        report = memdeep.inspect_process(self.pid, self.name)
+        from service import toolviews
+        report = toolviews.memory_report(self.pid, self.name, self.created)
         self.bridge.report.emit(report)
         if report.modules:
             memdeep.assess_modules(report.modules)  # подписи модулей: долго
@@ -301,6 +352,7 @@ class InjectionScanDialog(QDialog):
 
         layout = QVBoxLayout(self)
         self.status = QLabel("")
+        self.bridge.message.connect(self.status.setText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.tree = _tree(["Процесс", "PID", "Подозрительных", "На проверку", "Приватных X",
@@ -322,15 +374,38 @@ class InjectionScanDialog(QDialog):
         threading.Thread(target=self._job, daemon=True).start()
 
     def _job(self) -> None:
+        from service import toolclient, toolviews
+        if toolclient.available("process.memory_batch"):
+            try:
+                data = toolviews.process_batch(maps=True, cancel=self._cancel)
+                for index, row in enumerate(data["items"], 1):
+                    report = toolviews.memory_from_data(row["result"])
+                    report.exe = row["exe"]
+                    report.created = row["created"]
+                    report.broker_counts = row.get("counts")
+                    self.bridge.progress.emit(index, data["total"], report)
+                self._batch_error = (f"Частичная проверка: {len(data['items'])}/{data['total']}."
+                                     if data["incomplete"] else "")
+                errors = sum(bool(row["result"].get("error")) for row in data["items"])
+                if errors:
+                    self._batch_error += f" Недоступно или с ошибкой: {errors} процессов."
+            except (OSError, ValueError) as error:
+                self._batch_error = str(error)
+            finally:
+                self.bridge.finished.emit()
+            return
         if not self.procs:
             self.procs = all_processes()
+        from processmanager import ntsnap
+        births = {p.pid: p.created for p in ntsnap.list_processes()}
 
         def work(proc):
             if self._cancel.is_set():
                 return None
             pid, name, exe = proc
-            report = memdeep.inspect_process(pid, name)
+            report = memdeep.inspect_process(pid, name)  # Без backend — только исходные права.
             report.exe = exe
+            report.created = births.get(pid)
             return report
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -350,13 +425,15 @@ class InjectionScanDialog(QDialog):
         executable = [r for r in report.regions if r.executable]
         private_x = sum(1 for r in executable if r.type == memdeep.MEM_PRIVATE)
         rwx = sum(1 for r in executable if r.protect & memdeep.WRITE_EXEC)
+        counts = getattr(report, "broker_counts", None) or {
+            "suspicious": len(suspicious), "check": len(check), "private_x": private_x, "rwx": rwx}
         main = (suspicious or check)[0].reasons[0]
-        item = _Item([report.name, str(report.pid), str(len(suspicious)), str(len(check)),
-                      str(private_x), str(rwx), main])
+        item = _Item([report.name, str(report.pid), str(counts["suspicious"]), str(counts["check"]),
+                      str(counts["private_x"]), str(counts["rwx"]), main])
         item.setData(0, REPORT_ROLE, report)
         item.setToolTip(0, getattr(report, "exe", "") or report.name)
-        for col, value in ((1, report.pid), (2, len(suspicious)), (3, len(check)),
-                           (4, private_x), (5, rwx)):
+        for col, value in ((1, report.pid), (2, counts["suspicious"]), (3, counts["check"]),
+                           (4, counts["private_x"]), (5, counts["rwx"])):
             item.setData(col, NUM_ROLE, value)
         _paint(item, "suspicious" if suspicious else "check", 7)
         if suspicious:
@@ -370,14 +447,15 @@ class InjectionScanDialog(QDialog):
         self.status.setText(
             f"{prefix}. Процессов с подозрительными регионами: {self._found}, всего в списке: "
             f"{self.tree.topLevelItemCount()}. Жёлтые строки чаще всего нормальны (JIT, "
-            "переходники); оранжевые стоит открыть и проверить.")
+             "переходники); оранжевые стоит открыть и проверить.")
+        if getattr(self, "_batch_error", ""):
+            self.status.setText(self.status.text() + "\n" + self._batch_error)
 
     def _open(self, item, _column=0) -> None:
         pid = item.data(1, NUM_ROLE)
         if pid is not None:
-            dialog = MemoryDialog(pid, item.text(0))
-            keep_window(dialog)
-            dialog.show()
+            report = item.data(0, REPORT_ROLE)
+            show_memory(pid, item.text(0), getattr(report, "created", None))
 
     def _menu(self, pos) -> None:
         item = self.tree.itemAt(pos)
@@ -401,23 +479,31 @@ class InjectionScanDialog(QDialog):
 
     def _kill(self, item) -> None:
         from PySide6.QtWidgets import QMessageBox
-        import psutil
+        from processmanager import system
+        from service import toolclient, toolviews
         pid, name = item.data(1, NUM_ROLE), item.text(0)
+        report = item.data(0, REPORT_ROLE)
+        created = getattr(report, "created", None)
+        if created is None:
+            QMessageBox.warning(self, "Завершить процесс", "Нет подтверждённого времени запуска: обновите проверку.")
+            return
         answer = QMessageBox.question(self, "Завершить процесс",
                                       f"Завершить {name} (PID {pid})? Несохранённые данные "
                                       "этой программы пропадут.")
         if answer != QMessageBox.StandardButton.Yes:
             return
-        try:
-            p = psutil.Process(pid)
-            p.terminate()
-            p.wait(3)
-            text = f"Процесс {name} (PID {pid}) завершён"
-        except psutil.NoSuchProcess:
-            text = "Процесс уже завершён"
-        except (psutil.Error, OSError) as e:
-            text = f"Не удалось завершить: {e}"
-        QMessageBox.information(self, "Завершить процесс", text)
+        def terminate():
+            try:
+                current = next((p for p in system.take_snapshot() if p.pid == pid and p.created == created), None)
+                if current is None:
+                    raise ValueError("Процесс уже завершён или PID использован повторно")
+                text = system.run_action("terminate", current)
+                if text == system.NO_ACCESS and toolclient.available("process.terminate"):
+                    text = toolviews.process_action("terminate", current)
+            except (OSError, ValueError) as error:
+                text = str(error)
+            self.bridge.message.emit(text)
+        threading.Thread(target=terminate, daemon=True).start()
 
     def describe(self, item) -> None:
         report = item.data(0, REPORT_ROLE)

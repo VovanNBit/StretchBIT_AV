@@ -179,6 +179,10 @@ try {
   foreach($key in @($start.EnvironmentVariables.Keys)) {
     if ($key -match '^(PYTHON|QT_|QML|_PYI|STRETCHBIT_)') {$start.EnvironmentVariables.Remove($key)}
   }
+  $windows=[IO.Path]::GetDirectoryName([Environment]::SystemDirectory)
+  $start.EnvironmentVariables['SystemRoot']=$windows
+  $start.EnvironmentVariables['windir']=$windows
+  $start.EnvironmentVariables['PATH']=[Environment]::SystemDirectory+';'+$windows
   $process=[Diagnostics.Process]::Start($start)
   $process.WaitForExit()
   exit $process.ExitCode

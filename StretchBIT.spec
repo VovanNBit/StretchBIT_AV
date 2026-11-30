@@ -40,6 +40,15 @@ a = Analysis(
     excludes=["tkinter", "pytest", "_pytest", "IPython", "matplotlib", "pybind11"],
     noarchive=False,
 )
+# Хэши/диапазоны функций именно включённых в эту сборку собственных модулей.
+# Абсолютные пути разработчика и исходный текст в карту не записываются.
+from diag.sourceindex import build as build_source_index
+import json
+source_index = ROOT / "build" / "source-index.json"
+source_index.parent.mkdir(exist_ok=True)
+source_index.write_text(json.dumps(build_source_index(ROOT, [entry[1] for entry in a.pure + a.scripts]),
+                                   ensure_ascii=True, sort_keys=True), encoding="utf-8")
+a.datas.append(("diag/source-index.json", str(source_index), "DATA"))
 # Лишнее из Qt (~45 МБ): программная замена OpenGL (окнам Qt Widgets не нужна), переводы
 # Qt (программа их не загружает), плагин экранной клавиатуры и картинок PDF — только из-за
 # них в сборку попадали Qt Quick, QML и Qt PDF.

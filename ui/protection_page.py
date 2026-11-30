@@ -1,4 +1,4 @@
-"""Страница «Защита»: состояние сверху, ниже — что под защитой, внизу — журнал защиты.
+"""Страница «Защита»: состояние, настройки проверок и журнал защиты.
 
 Только внешний вид: запуск и остановка защиты, папки и журнал — в gui.MainWindow, которое
 берёт отсюда виджеты (watch_list, protect_btn, protect_status, protect_log, decoys_label...).
@@ -18,8 +18,6 @@ STYLE = """
     QFrame[card="true"] QLabel { background: transparent; border: none; }
     QLabel[role="cardTitle"] { font-size: 11pt; font-weight: 600; }
     QLabel[role="hint"] { color: palette(placeholder-text); }
-    QLabel[role="itemTitle"] { font-weight: 600; }
-    QLabel[role="badge"] { font-size: 16pt; border-radius: 8px; }
     QFrame[card="true"] QListWidget { border: 1px solid palette(mid); border-radius: 6px; }
 """
 
@@ -164,7 +162,7 @@ class ProtectionPage(QWidget):
             bar.addWidget(button)
         self.schedule_bar.setVisible(False)
         layout.addWidget(self.schedule_bar)
-        grid.addWidget(card, 0, 1)  # на месте «Также под защитой»
+        grid.addWidget(card, 0, 1)
 
         # ---------- журнал ----------
         card, layout = _card("Журнал защиты")
@@ -196,17 +194,6 @@ class ProtectionPage(QWidget):
         from ui.widgets import guard_wheel
         guard_wheel(self)  # список дисков: колесо прокручивает страницу
 
-    def refit(self) -> None:
-        pass  # карточка «Также под защитой» убрана: подгонять высоту больше нечего
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.refit()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.refit()
-
     def set_running(self, running: bool) -> None:
         color = QColor(GOOD if running else BAD)
         rgba = f"rgba({color.red()}, {color.green()}, {color.blue()}"
@@ -228,4 +215,3 @@ class ProtectionPage(QWidget):
             self.amsi_label.setText("Не проверяются: защита выключена.")
             self.pslog_label.setText("Не проверяется: защита выключена.")
             self.memwatch_label.setText("Не проверяется: защита выключена.")
-        self.refit()

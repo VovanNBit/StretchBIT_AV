@@ -27,7 +27,8 @@ SHARED_SERVICES = (
     "1drv.ms", "windows.net", "azurewebsites.net", "azureedge.net", "amazonaws.com",
     "cloudfront.net", "cloudflare.com", "workers.dev", "pages.dev", "r2.dev",
     "dropbox.com", "dropboxusercontent.com", "mediafire.com", "mega.nz", "telegram.org",
-    "t.me", "yandex.ru", "yandex.net", "disk.yandex.ru", "mail.ru", "vk.com", "userapi.com",
+    "t.me", "telegram.me", "telegram.dog",
+    "yandex.ru", "yandex.net", "disk.yandex.ru", "mail.ru", "vk.com", "userapi.com",
     "apple.com", "icloud.com", "mozilla.org", "abuse.ch", "virusshare.com", "ngrok.io",
     "ngrok-free.app", "sourceforge.net", "archive.org", "pastebin.com", "transfer.sh",
     # крупные сайты и их счётчики/CDN: ссылки на них тоже попадают в базы целым доменом

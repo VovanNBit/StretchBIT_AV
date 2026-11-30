@@ -18,18 +18,16 @@ from processmanager import memcache
 from processmanager.memscan import (MemResult, by_signature, get_rules, kernel_process,
                                      scan_process)
 from scanner.yara_engine import rules_version
-from processmanager.memview import InjectionScanDialog, MemoryDialog
 from processmanager.origin import FILTERS, HELP, ORIGINS
 from processmanager.system import (
     ProcInfo, enable_debug_privilege, is_admin, open_in_explorer,
-    process_details, run_action, take_snapshot,
+    process_details, run_action, take_snapshot, NO_ACCESS,
 )
 from processmanager.enrich import Enricher
 
 from ui import settings as cfg
 from ui.widgets import SortItem
 
-SIG_DIR = Path(__file__).resolve().parent.parent / "signatures"
 COLUMNS = ["Процесс", "PID", "CPU, %", "Память, МБ", "Пользователь", "Запуск",
            "Подпись", "Память (YARA)", "Путь"]
 
@@ -194,7 +192,9 @@ class ProcessWindow(QMainWindow):
         self.filter_edit.textChanged.connect(lambda _: self._apply_filter())
         toolbar.addWidget(self.filter_edit)
 
-        if not self.admin:
+        from service import toolclient
+        broker = toolclient.available("process.list")
+        if not self.admin and not broker:
             btn = QPushButton("Запустить от администратора")
             btn.clicked.connect(self.relaunch)
             toolbar.addWidget(btn)
@@ -236,6 +236,8 @@ class ProcessWindow(QMainWindow):
         if self.admin:
             state = "включена" if self.debug_priv else "не удалось включить"
             text = f"Администратор, SeDebugPrivilege: {state}"
+        elif broker:
+            text = "Окно пользователя; диагностика через ядро. Опасные действия подтверждаются отдельно."
         else:
             text = "Без прав администратора: часть процессов недоступна"
         self.statusBar().addPermanentWidget(QLabel(text))
@@ -255,6 +257,10 @@ class ProcessWindow(QMainWindow):
             item.setBackground(QBrush(QColor(*category.rgb)))
             item.setForeground(QBrush(text_color(category.rgb)))
             legend.addItem(item)
+        legend.addItem(QListWidgetItem(
+            "ОБЫЧНЫЙ ФОН ТЕМЫ. Ни одна цветовая категория не подошла. "
+            "Это не признак угрозы. Цвет и способ запуска определяются отдельно: "
+            "«Не определено» в колонке «Запуск» означает нехватку данных."))
         legend.addItem(QListWidgetItem(
             "ЗАПУСК (колонка «Запуск»). Windows не хранит, как запущен процесс, поэтому "
             "способ определяется по признакам; «вероятно» означает догадку."))
@@ -365,6 +371,7 @@ class ProcessWindow(QMainWindow):
         while not self._stop_snapshots.is_set():
             try:
                 procs = take_snapshot()
+                procs = self._enrich_from_broker(procs)
                 for p in procs:
                     if p.has_file:
                         apply_enriched(p, self.enricher.lookup(p.exe))  # None: проверка уже в очереди
@@ -375,6 +382,24 @@ class ProcessWindow(QMainWindow):
                 from diag.log import swallowed
                 swallowed("диспетчер процессов: снимок")
             self._stop_snapshots.wait(float(cfg.get("process/interval")))
+
+    def _enrich_from_broker(self, procs):
+        from service import toolclient, toolviews
+        now = time.monotonic()
+        if now - getattr(self, "_broker_metadata_at", -1e9) >= 5:
+            self._broker_metadata_at = now
+            if toolclient.available("process.list"):
+                try:
+                    self._broker_metadata = {item.key: item for item in toolviews.process_list()}
+                except (OSError, ValueError):
+                    pass  # Занятое ядро не останавливает локальные CPU/RAM-снимки.
+        for item in procs:
+            metadata = getattr(self, "_broker_metadata", {}).get(item.key)
+            if metadata is not None:
+                for name in ("exe", "user", "service", "elevated", "wow64", "critical", "core",
+                             "masq", "sys_account", "own", "protect_reason", "origin"):
+                    setattr(item, name, getattr(metadata, name))
+        return procs
 
     def _start_snapshots(self):
         self._stop_snapshots.clear()
@@ -598,7 +623,14 @@ class ProcessWindow(QMainWindow):
                 "Несохранённые данные программы будут потеряны.")
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        self.statusBar().showMessage(run_action(action, p), 8000)
+        from service import toolclient, toolviews
+        try:
+            message = run_action(action, p)
+            if message == NO_ACCESS and toolclient.available("process." + action):
+                message = toolviews.process_action(action, p)
+        except (OSError, ValueError) as error:
+            message = str(error)
+        self.statusBar().showMessage(message, 8000)
 
     def open_folder(self):
         p = self._selected()
@@ -622,6 +654,16 @@ class ProcessWindow(QMainWindow):
     def show_story(self):
         p = self._selected()
         if p:
+            from service import toolclient, toolviews
+            if toolclient.available("process.story"):
+                def collect():
+                    try:
+                        text = toolclient.run("process.story", ref=toolviews.process_reference(p.pid, p.created))
+                    except (OSError, ValueError) as error:
+                        text = str(error)
+                    self.bridge.task_done.emit(f"Что делал процесс: {p.name} ({p.pid})", text)
+                threading.Thread(target=collect, daemon=True).start()
+                return
             from processmanager import story
             story.show(self, p.pid)
 
@@ -645,23 +687,20 @@ class ProcessWindow(QMainWindow):
     def show_memory_map(self):
         p = self._selected()
         if p:
-            from processmanager.memview import keep_window
-            dialog = MemoryDialog(p.pid, p.name)  # без владельца: не закрывает диспетчер
-            keep_window(dialog)
-            dialog.show()
+            from processmanager.memview import show_memory
+            show_memory(p.pid, p.name, p.created)
 
     def set_memory_allowed(self, on: bool) -> None:
-        """Карта памяти и поиск внедрения кода (запрет «Память» в ui/access.py)."""
+        """Запрещённые действия остаются видимы для точечного запроса пароля."""
         for action_id in ("memdeep", "inject"):
-            self.actions[action_id].setVisible(on)
+            self.actions[action_id].setVisible(True)
+            self.actions[action_id].setToolTip("" if on else "Открыть по паролю администратора")
 
     def find_injections(self):
         """Список процессов окно берёт само (снимок ntsnap): из «Инструментов» оно
         открывается раньше, чем диспетчер заполнит свою таблицу."""
-        from processmanager.memview import keep_window
-        dialog = InjectionScanDialog(analyze=self.analyze_requested.emit)
-        keep_window(dialog)
-        dialog.show()
+        from processmanager.memview import show_injections
+        show_injections(analyze=self.analyze_requested.emit)
 
     # ---------- сканирование памяти ----------
     def scan_selected_memory(self):
@@ -690,6 +729,7 @@ class ProcessWindow(QMainWindow):
         self._scan_matches = []
         self._scan_signed = []
         self._scan_cached = 0  # системных процессов без изменений: не сканировались
+        self._scan_unavailable = 0
         self._scan_started = time.monotonic()
         kind = "memory_all" if self.community_cb.isChecked() else "memory"
         full = self.full_memory_cb.isChecked()
@@ -699,6 +739,10 @@ class ProcessWindow(QMainWindow):
 
     def _mem_scan_loop(self, procs: list[ProcInfo], kind: str, full: bool = False,
                        force: bool = False):
+        from service import toolclient
+        if toolclient.available("process.scan_batch"):
+            self._broker_mem_scan(procs, kind, full)
+            return
         self.bridge.mem_progress.emit("Загружаю правила...")
         try:
             rules = get_rules(kind)
@@ -754,9 +798,31 @@ class ProcessWindow(QMainWindow):
                 self.bridge.mem_result.emit(p.key, res)
         self.bridge.mem_done.emit(self._scan_cancel.is_set())
 
+    def _broker_mem_scan(self, procs, kind, full):
+        """Backend возвращает только результаты своих правил, не данные памяти."""
+        from service import toolviews
+        self._scan_workers, self._scan_cores = 1, "системный брокер"
+        try:
+            data = toolviews.process_batch(procs=procs, full=full, community=kind == "memory_all",
+                                           cancel=self._scan_cancel, say=self.bridge.mem_progress.emit)
+            by_identity = {(p.pid, p.created): p for p in procs}
+            for row in data["items"]:
+                proc = by_identity.get((row["pid"], row["created"]))
+                if proc is not None:
+                    result = by_signature(MemResult(**row["result"]), proc.exe)
+                    self.bridge.mem_result.emit(proc.key, result)
+            if data["incomplete"] and not self._scan_cancel.is_set():
+                self.bridge.task_done.emit("Сканирование памяти", "Проверка завершена частично: "
+                                           f"{len(data['items'])}/{data['total']} процессов.")
+        except (OSError, ValueError) as error:
+            self.bridge.task_done.emit("Сканирование памяти", str(error))
+        finally:
+            self.bridge.mem_done.emit(self._scan_cancel.is_set())
+
     def on_mem_result(self, key: str, res: MemResult):
         self.mem_results[key] = res
         self._scan_cached += res.cached
+        self._scan_unavailable += res.status in ("denied", "error", "timeout")
         p, item = self.procs.get(key), self.items.get(key)
         if p and item:
             self._fill(item, p)
@@ -772,7 +838,8 @@ class ProcessWindow(QMainWindow):
             f"{prefix}Совпадений в памяти: {len(self._scan_matches)}"
             f" (у подписанных программ: {len(self._scan_signed)}). "
             + (f"Системных процессов без изменений, не сканировались: {self._scan_cached}. "
-               if self._scan_cached else "") +
+                if self._scan_cached else "") +
+            f"Недоступно или с ошибкой: {self._scan_unavailable}. " +
             f"Время: {elapsed:.1f} с (потоков: {self._scan_workers}; "
             f"{getattr(self, '_scan_cores', 'все ядра')})")
         if self._scan_matches:

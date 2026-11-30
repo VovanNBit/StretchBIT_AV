@@ -147,9 +147,9 @@ def parse_lnk(data: bytes) -> Shortcut:
     return link
 
 
-def judge_shortcut(path: str, root: str) -> Finding:
+def judge_shortcut(path: str, root: str, *, data: bytes | None = None) -> Finding:
     try:
-        link = parse_lnk(Path(path).read_bytes())
+        link = parse_lnk(Path(path).read_bytes() if data is None else data)
     except OSError as e:
         return Finding(path, "shortcut", "suspicious", "Ярлык не прочитан", str(e), "")
     command = f"{link.target} {link.arguments}".strip()
@@ -169,11 +169,12 @@ def judge_shortcut(path: str, root: str) -> Finding:
                    f"Цель: {shown or 'неизвестна'}", "")
 
 
-def judge_autorun(path: str) -> Finding:
-    if os.path.isdir(path):  # «прививка»: папка autorun.inf мешает вирусу создать файл
+def judge_autorun(path: str, *, data: bytes | None = None, directory: bool | None = None) -> Finding:
+    if directory is True or directory is None and os.path.isdir(path):
         return Finding(path, "autorun", "info", "Защитная папка autorun.inf", "", "")
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        text = Path(path).read_text(encoding="utf-8", errors="replace") if data is None else \
+            data.decode("utf-8", errors="replace")
     except OSError as e:
         text = str(e)
     commands = [s.strip() for s in text.splitlines()

@@ -28,15 +28,26 @@ FREEZE_SEC = 0.5
 _crash_file = None
 
 
-def install() -> None:
+def install(*, log_path=None, role="gui") -> None:
     global _crash_file
     sys.excepthook = _excepthook
     threading.excepthook = _thread_excepthook
     try:
-        _crash_file = open(CRASH_LOG, "a", encoding="utf-8")
-        _crash_file.write(f"\n--- запуск {time.strftime('%Y-%m-%d %H:%M:%S')} PID {os.getpid()}\n")
+        from diag import sourceindex
+        index = sourceindex.load()
+        log.info("Диагностика role=%s build=%s Python=%s frozen=%s", role,
+                 index.get("build_id", "unknown"), sys.version.split()[0], bool(getattr(sys, "frozen", False)))
+        path = log_path or CRASH_LOG
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _crash_file = open(path, "a", encoding="utf-8")
+        _crash_file.write(f"\n--- запуск {time.strftime('%Y-%m-%d %H:%M:%S')} PID {os.getpid()} "
+                          f"role={role} build={index.get('build_id', 'unknown')} "
+                          f"Python={sys.version.split()[0]} frozen={bool(getattr(sys, 'frozen', False))}\n")
         _crash_file.flush()
-        faulthandler.enable(_crash_file, all_threads=True)
+        try:
+            faulthandler.enable(_crash_file, all_threads=True, c_stack=True)
+        except TypeError:  # Python до 3.14: доступен Python stack, не нативный C stack.
+            faulthandler.enable(_crash_file, all_threads=True)
     except OSError:
         pass
 
@@ -49,6 +60,9 @@ def start_session() -> None:
 
 
 def _excepthook(kind, value, tb):
+    if issubclass(kind, KeyboardInterrupt):
+        log.info("Получен KeyboardInterrupt: прерывание консолью/IDE, не доказанный краш GUI")
+        return
     log.critical("Необработанная ошибка: %s",
                  "".join(traceback.format_exception(kind, value, tb)).rstrip())
     try:
@@ -59,7 +73,7 @@ def _excepthook(kind, value, tb):
 
 
 def _thread_excepthook(args):
-    if args.exc_type is SystemExit:
+    if args.exc_type in (SystemExit, KeyboardInterrupt):
         return
     name = args.thread.name if args.thread else "?"
     log.critical("Необработанная ошибка в потоке %s: %s", name, "".join(
@@ -85,6 +99,8 @@ def _check_previous_session() -> None:
     except (OSError, ValueError):
         return
     pid = int(old.get("pid", 0))
+    if old.get("role", "gui") != "gui" or old.get("phase") == "clean":
+        return
     if pid and pid != os.getpid() and _pid_alive(pid):
         return  # другой экземпляр ещё работает (перезапуск с правами)
     started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(old.get("started", 0)))
@@ -116,7 +132,8 @@ def _closed_by_setup(started: float) -> bool:
 
 def _write_session() -> None:
     try:
-        SESSION.write_text(json.dumps({"pid": os.getpid(), "started": time.time()}),
+        SESSION.write_text(json.dumps({"pid": os.getpid(), "started": time.time(),
+                                      "role": "gui", "phase": "running"}),
                            encoding="utf-8")
     except OSError:
         pass
@@ -129,14 +146,28 @@ def begin_exit() -> None:
     """Начался выход: остановка защиты и потоков ждёт их, это не зависание."""
     global _exit_started
     _exit_started = time.monotonic()
+    log.info("Начат выход GUI: останавливаются локальные компоненты")
+    try:
+        data = json.loads(SESSION.read_text(encoding="utf-8"))
+        if data.get("pid") == os.getpid():
+            data["phase"] = "exiting"
+            SESSION.write_text(json.dumps(data), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
 
 
 def mark_clean_exit() -> None:
     took = f" (остановка заняла {time.monotonic() - _exit_started:.1f} с)" if _exit_started else ""
     log.info("Обычный выход из программы%s", took)
     try:
+        # Сначала durable clean marker; если unlink не удался, сторож всё равно видит штатный выход.
+        data = json.loads(SESSION.read_text(encoding="utf-8"))
+        if data.get("pid") != os.getpid():
+            return
+        data.update(role="gui", phase="clean", ended=time.time())
+        SESSION.write_text(json.dumps(data), encoding="utf-8")
         SESSION.unlink()
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 

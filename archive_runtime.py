@@ -19,12 +19,7 @@ def server_check(pid: int) -> bool:
     from service import winapi
     image = winapi.process_image(pid)
     return bool(image) and os.path.normcase(os.path.abspath(image)) == \
-        os.path.normcase(os.path.abspath(sys.executable))
-
-
-def host_pid_valid(pid: int) -> bool:
-    from service import winapi
-    return server_check(pid) and winapi.process_sid(pid) == "S-1-5-18"
+        os.path.normcase(os.path.abspath(sys.executable)) and winapi.process_sid(pid) == "S-1-5-18"
 
 
 def task_xml(root: Path) -> str:
@@ -74,7 +69,8 @@ def register_task(root: Path, state: Path) -> None:
         # Состояние уже в закрытой папке; не открывать временный XML в AppData user/admin.
         xml.unlink()
     programfiles.write_new(xml, task_xml(root).encode("utf-16"))
-    command = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "schtasks.exe")
+    import syscmd
+    command = syscmd.system_exe("schtasks.exe")
     result = subprocess.run([command, "/Create", "/TN", deployment.task_name(root),
                              "/XML", str(xml), "/F"], capture_output=True,
                             creationflags=0x08000000)

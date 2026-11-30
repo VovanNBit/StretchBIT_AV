@@ -378,6 +378,9 @@ def all_extensions() -> list[Extension]:
         ext.from_store = any(u in e[5] for e in rest for u in STORE_URLS)
         ext.registry = [(h, k, n) for h, k, n, *_ in rest]
         items.append(ext)
+    from service import toolclient, toolviews
+    if toolclient.available("extensions.list"):
+        items = toolviews.attach_extension_policies(items)
     return items
 
 
@@ -460,7 +463,15 @@ def remove_extension(ext: Extension) -> str:
     undo: dict = {"files": [], "registry": [], "slot": str(slot)}
     done = []
     for hive, key, name in ext.registry:
-        undo["registry"].append(_delete_registry(hive, key, name))
+        from service import toolclient
+        if hive == "HKLM" and toolclient.available("extensions.remove"):
+            ref = getattr(ext, "broker_registry_refs", {}).get((hive, key, name))
+            if not ref:
+                undo["registry"].append(_delete_registry(hive, key, name))  # Только собственные права.
+            else:
+                toolclient.run("extensions.remove", ref=ref)
+        else:
+            undo["registry"].append(_delete_registry(hive, key, name))
         done.append(f"реестр: {HIVES[hive]}\\{key}" + (f" [{name}]" if name else ""))
     if ext.prefs:
         profile = Path(ext.prefs)
@@ -500,8 +511,9 @@ def remove_extension(ext: Extension) -> str:
             done.append(f"файлы: {target}")
     if not done:
         return "Нечего удалять: записи и файлы расширения не найдены"
-    journal.log_action(f"Удалено расширение {ext.name} ({ext.browser}, {ext.ext_id})",
-                       "ext_restore", undo)
+    if undo["files"] or undo["registry"]:
+        journal.log_action(f"Удалено расширение {ext.name} ({ext.browser}, {ext.ext_id})",
+                           "ext_restore", undo)
     return "Удалено: " + "; ".join(done)
 
 

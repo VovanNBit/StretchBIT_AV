@@ -9,6 +9,8 @@ os.chdir(Path(__file__).resolve().parent.parent)  # пути баз относи
 from service.main import entry  # noqa: E402
 
 args = sys.argv[1:]
+if not args or "--console" in args or "--service-console" in args:
+    os.environ.setdefault("STRETCHBIT_SERVICE_DEV", "1")
 if "--console" in args:
     args.append("--service-console")
 sys.exit(entry(args or ["--service-console"]))

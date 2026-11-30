@@ -5,7 +5,8 @@ from pathlib import Path
 
 def main() -> int:
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
-    from diag import consent, support
+    from diag import consent
+    from ui import diagnostic_report
     if not consent.accepted():
         return 0
     app = QApplication.instance() or QApplication(sys.argv)
@@ -13,10 +14,13 @@ def main() -> int:
     box = QMessageBox()
     box.setWindowTitle("StretchBIT: аварийное завершение")
     box.setIcon(QMessageBox.Icon.Warning)
-    box.setText("StretchBIT завершился нештатно. Хотите подготовить crash-report разработчику?")
+    box.setText("Сторож не обнаружил отметку штатного выхода GUI. "
+                "Хотите подготовить диагностический отчёт?")
     box.setInformativeText(
-        "В отчёте только технические сводки ошибок, версия программы/Windows и известные "
-        "SHA-256. Без имён/путей файлов, команд, адресов, профилей и содержимого документов.\n\n"
+        "Можно выбрать расширенный архив с журналами и стеками либо минимальную сводку. "
+        "Расширенный архив может содержать личные сведения: проверьте его перед передачей.\n\n"
+        "Это не доказательство краша: возможны принудительное завершение, сбой при выходе "
+        "или потеря питания. Потеря связи со службой сама по себе не означает падение GUI.\n\n"
         "Сервер отправки пока не подключён. Можно сохранить отчёт локально; "
         "это окно показал сторож, а не повторный запуск программы.")
     send = box.addButton("Отправить crash-report", QMessageBox.ButtonRole.ActionRole)
@@ -25,11 +29,14 @@ def main() -> int:
     box.addButton("Не сейчас", QMessageBox.ButtonRole.RejectRole)
     box.exec()
     if box.clickedButton() is save:
+        options = diagnostic_report.choose()
+        if options is None:
+            return 0
         path, _ = QFileDialog.getSaveFileName(None, "Сохранить crash-report", "StretchBIT-crash.zip",
                                               "ZIP (*.zip)")
         if path:
             try:
-                support.collect(Path(path), "crash")
+                diagnostic_report.collect(Path(path), options, "crash")
                 QMessageBox.information(None, "Crash-report", "Отчёт сохранён локально. "
                                         "Ничего не отправлено.")
             except OSError:

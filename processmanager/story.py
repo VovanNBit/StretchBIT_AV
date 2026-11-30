@@ -269,8 +269,8 @@ def render(pid: int, story: Story = STORY, live: dict | None = None,
                      "администратора (события файлов ETW).")
     elif rec and rec.files:
         items = sorted(rec.files.items(), key=lambda kv: kv[1][0])
+        # Имена из телеметрии недоверенные: никаких stat/exists, в том числе SMB.
         lines = [f"• {_fmt(t)} {path}" + (f" (×{n})" if n > 1 else "")
-                 + ("" if os.path.exists(path) else " — файла уже нет")
                  for path, (t, n) in items[:40]]
         more = f"\n...и ещё {len(items) - 40}" if len(items) > 40 else ""
         parts.append(f"Что создал или перезаписал ({len(items)}; программы, скрипты, "

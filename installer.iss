@@ -123,7 +123,6 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "Ярлык на рабочем столе"; GroupDescription: "Ярлыки:"
 Name: "startmenuicon"; Description: "Ярлык в меню «Пуск»"; GroupDescription: "Ярлыки:"
 Name: "autostart"; Description: "Запускать вместе с Windows"; GroupDescription: "Автозапуск:"; Flags: unchecked
-Name: "privilegedlauncher"; Description: "Автозапуск привилегированного launcher: разрешить пользователям системные инструменты через службу SYSTEM"; GroupDescription: "Права инструментов:"
 
 [Dirs]
 ; папки данных — только для программы с правами (запись пользователям не выдаётся)
@@ -165,11 +164,9 @@ Root: HKLM; Subkey: "Software\{#AppKey}\Startup"; ValueType: dword; ValueName: "
 ; администраторы, S-1-5-18 — система, S-1-5-32-545 — пользователи
 Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /setowner *S-1-5-32-544 /T /C /Q"; Flags: runhidden; StatusMsg: "Закрываю папку программы от изменений..."
 Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /reset /T /C /Q"; Flags: runhidden
-Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q"; Flags: runhidden
+Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q"; Flags: runhidden; AfterInstall: InstallServiceChecked
 ; служба защиты: создать или обновить (путь, автозапуск, перезапуск при сбое) и запустить
-Filename: "{app}\{#ExeName}"; Parameters: "--service-install"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; StatusMsg: "Устанавливаю службу защиты..."
-Filename: "{app}\{#ExeName}"; Parameters: "--service-launcher-policy on"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; Tasks: privilegedlauncher; StatusMsg: "Сохраняю разрешение привилегированного launcher..."
-Filename: "{app}\{#ExeName}"; Parameters: "--service-launcher-policy off"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; Tasks: not privilegedlauncher
+Filename: "{app}\{#ExeName}"; Parameters: "--service-launcher-policy on"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; StatusMsg: "Настраиваю безопасный брокер системных операций..."
 ; Прежнее общее задание запускало GUI с наивысшими правами под установившим администратором.
 ; Новые задания создаются отдельно для каждого пользователя без повышения прав.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN StretchBIT /F"; Flags: runhidden waituntilterminated
@@ -276,6 +273,19 @@ begin
        ewWaitUntilTerminated, Code);
 end;
 
+{ Не считать установку успешной, если процесс установки ядра завершился ошибкой. }
+procedure InstallServiceChecked();
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{app}\{#ExeName}'), '--service-install',
+              ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    RaiseException('Не удалось запустить установку службы защиты. Повторите установку.');
+  if Code <> 0 then
+    RaiseException('Служба защиты не готова (код ' + IntToStr(Code) +
+      '). Файлы сохранены. Проверьте журналы службы и повторите установку.');
+end;
+
 { окно программы на закрытие сворачивается в трей, у сторожа (--watchdog) окна нет: Restart
   Manager их не закрывает, и обновление откатывалось («не удалось закрыть приложения»).
   Закрываются процессы StretchBIT.exe только из папки этой установки (по пути, не по имени —
@@ -307,34 +317,21 @@ begin
     Result := RemoveBackslashUnlessRoot(Result);
 end;
 
-procedure UpdateLauncherHint(Sender: TObject);
-begin
-  if WizardIsTaskSelected('privilegedlauncher') then
-    LauncherHint.Caption := 'Вы делегируете пользователям доступ к системным инструментам от SYSTEM. ' +
-      'Это расширенные права, а не просто настройка автозапуска. GUI и личные VPN-профили остаются у пользователя.'
-  else
-    LauncherHint.Caption := 'Без launcher для полного доступа к системным инструментам потребуется ' +
-      'пароль администратора при их отдельном запуске. Защита файлов и TUN работают через службу.';
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if CurPageID = wpSelectTasks then
-    UpdateLauncherHint(nil);
-end;
-
 procedure InitializeWizard();
 begin
-  WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(65);
+  WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(95);
   LauncherHint := TNewStaticText.Create(WizardForm);
   LauncherHint.Parent := WizardForm.SelectTasksPage;
   LauncherHint.Left := WizardForm.TasksList.Left;
   LauncherHint.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(8);
   LauncherHint.Width := WizardForm.TasksList.Width;
-  LauncherHint.Height := ScaleY(55);
+  LauncherHint.Height := ScaleY(85);
   LauncherHint.AutoSize := False;
   LauncherHint.WordWrap := True;
-  WizardForm.TasksList.OnClickCheck := @UpdateLauncherHint;
+  LauncherHint.Caption := 'Фоновое ядро даёт пользователям фиксированные операции диагностики, ' +
+    'исправления, автозапуска, драйверов и карантина. Они могут менять состояние компьютера; ' +
+    'опасные действия подтверждает администратор отдельно. ' +
+    'Окна и личные настройки остаются у пользователя, без выдачи токена SYSTEM.';
   OtherFound := RegKeyExists(HKLM64, '{#OtherUninstallKey}');
   OtherPage := CreateInputOptionPage(wpWelcome, 'Другая версия StretchBIT',
     'На компьютере уже установлена {#OtherName}',

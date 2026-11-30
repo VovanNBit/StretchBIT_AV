@@ -2,7 +2,7 @@ import re
 import threading
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
@@ -13,7 +13,6 @@ import appinfo
 
 from processmanager.system import is_admin
 
-from recovery import actions
 from recovery import assoc
 from recovery import system as rsys
 from recovery import checks
@@ -22,6 +21,7 @@ from recovery.panels import FindingsPanel, PolicyPanel
 
 from scanner import exclusions
 from ui.widgets import make_tree
+from service import toolclient, toolviews
 
 
 COMMANDS = {
@@ -39,8 +39,7 @@ CATEGORY_TEXT = {"hosts": "Файл hosts", "proxy": "Прокси", "defender":
 LEVEL_COLORS = {"ok": (170, 230, 170), "info": (170, 204, 255),
                 "warning": (255, 190, 110), "bad": (255, 128, 128)}
 PROGRESS_RE = re.compile(r"\d+(?:[.,]\d+)?\s*%")
-INDEX_ROLE = Qt.ItemDataRole.UserRole + 1
-TAB_POINTS, TAB_INTEGRITY, TAB_CHECKS, TAB_ASSOC = 0, 1, 2, 3
+TAB_POINTS, TAB_INTEGRITY, TAB_ASSOC = 0, 1, 3
 
 
 class Bridge(QObject):
@@ -69,6 +68,7 @@ class RecoveryWindow(QMainWindow):
         self._busy = False
         self._busy_buttons: list[QPushButton] = []
         self._proc = None
+        self._command_pending = False
         self._partial = ""
         self._last_progress = False
         self._last_results = None
@@ -98,7 +98,7 @@ class RecoveryWindow(QMainWindow):
         button.clicked.connect(self.restart_requested.emit)
         row.addWidget(label, 1)
         row.addWidget(button)
-        banner.setVisible(not is_admin())
+        banner.setVisible(not is_admin() and not toolclient.available())
         return banner
 
     def show_tab(self, index: int) -> None:
@@ -194,6 +194,7 @@ class RecoveryWindow(QMainWindow):
         row = QHBoxLayout()
         self.rp_desc = QLineEdit(
             f"{appinfo.SHORT_NAME}: перед изменениями ({datetime.now():%Y-%m-%d})")
+        self.rp_desc.setMaxLength(150)
         create = QPushButton("Создать точку восстановления")
         create.clicked.connect(self.create_restore_point)
         row.addWidget(self.rp_desc, 1)
@@ -218,7 +219,11 @@ class RecoveryWindow(QMainWindow):
         return tab
 
     def refresh_points(self) -> None:
-        self._async("list", rsys.list_restore_points, "Получаю список точек восстановления...")
+        def points():
+            if toolclient.available():
+                return [rsys.RestorePoint(**item) for item in toolclient.run("restore.list")]
+            return rsys.list_restore_points()
+        self._async("list", points, "Получаю список точек восстановления...")
 
     def _fill_points(self, points) -> None:
         self.points_tree.clear()
@@ -227,7 +232,8 @@ class RecoveryWindow(QMainWindow):
                 QTreeWidgetItem([str(p.number), p.created, p.description, p.kind]))
 
     def create_restore_point(self) -> None:
-        if not is_admin():
+        broker = toolclient.available()
+        if not is_admin() and not broker:
             self.admin_action_requested.emit("create", TAB_POINTS)
             return
         description = self.rp_desc.text().strip() or appinfo.SHORT_NAME
@@ -236,14 +242,17 @@ class RecoveryWindow(QMainWindow):
             f"Создать точку восстановления «{description}»?\n\nСоздание занимает до минуты. "
             "По умолчанию Windows разрешает не более одной точки в сутки.")
         if answer == QMessageBox.StandardButton.Yes:
-            self._async("create", lambda: rsys.create_restore_point(description),
+            self._async("create", lambda: toolclient.run("restore.create", description=description)
+                        if broker else rsys.create_restore_point(description),
                         "Создаю точку восстановления...")
 
     def enable_protection(self) -> None:
-        if not is_admin():
+        broker = toolclient.available()
+        if not is_admin() and not broker:
             self.admin_action_requested.emit("enable-protection", TAB_POINTS)
             return
-        self._async("enable", rsys.enable_system_protection, "Включаю защиту системы...")
+        self._async("enable", lambda: toolclient.run("restore.enable") if broker
+                    else rsys.enable_system_protection(), "Включаю защиту системы...")
 
     def open_wizard(self) -> None:
         try:
@@ -285,12 +294,12 @@ class RecoveryWindow(QMainWindow):
         return tab
 
     def start_command(self, key: str) -> None:
-        if self._proc is not None:
+        if self._proc is not None or getattr(self, "_command_pending", False):
             QMessageBox.information(self, "Целостность Windows", "Операция уже выполняется")
             return
         title, args, modifies = COMMANDS[key]
         self._cmd_title = title
-        if not is_admin():
+        if not is_admin() and not toolclient.available():
             self.admin_action_requested.emit("command:" + key, TAB_INTEGRITY)
             return
         if modifies:
@@ -301,6 +310,7 @@ class RecoveryWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.output.clear()
+        self._command_pending = True
         self._partial, self._last_progress = "", False
         self.output.appendPlainText(f"> {' '.join(args)}")
         for button in self._cmd_buttons:
@@ -311,7 +321,12 @@ class RecoveryWindow(QMainWindow):
 
     def _command_job(self, args: list[str]) -> None:
         try:
-            code = rsys.run_command(args, self.bridge.output.emit, self._remember_proc)
+            if toolclient.available():
+                key = next(key for key, (_, command, _) in COMMANDS.items() if command == args)
+                code = toolclient.run("integrity." + key, output=self.bridge.output.emit,
+                                      on_start=self._remember_proc)
+            else:
+                code = rsys.run_command(args, self.bridge.output.emit, self._remember_proc)
         except OSError as e:
             self.bridge.output.emit(f"\nНе удалось запустить команду: {e}\n")
             code = -1
@@ -353,6 +368,7 @@ class RecoveryWindow(QMainWindow):
         self._add_line(self._partial)
         self._partial = ""
         self._proc = None
+        self._command_pending = False
         for button in self._cmd_buttons:
             button.setEnabled(True)
         self.btn_cancel.setEnabled(False)
@@ -375,7 +391,7 @@ class RecoveryWindow(QMainWindow):
          "рекламы свёрнуты в одну строку."),
         ("proxy", "Прокси",
          "Прокси браузеров и системы (WinINET). Вредоносные программы включают прокси или PAC-скрипт, "
-         "чтобы перехватывать трафик. Проверяются текущий пользователь и другие учётные записи."),
+          "чтобы перехватывать трафик. Через ядро проверяется исходный пользователь, не чужие профили."),
         ("winhttp", "WinHTTP-прокси",
          "WinHTTP-прокси используют службы Windows и многие программы в обход настроек браузера."),
         ("updates", "Обновления",
@@ -419,7 +435,8 @@ class RecoveryWindow(QMainWindow):
         return tab
 
     def run_system_check(self) -> None:
-        self._async("checks", checks.run_all, "Проверяю систему...")
+        self._async("checks", lambda: toolviews.system_checks()
+                    if toolclient.available("checks.scan") else checks.run_all(), "Проверяю систему...")
 
     def _apply_results(self, results) -> None:
         self._last_results = results
@@ -498,11 +515,11 @@ class RecoveryWindow(QMainWindow):
     @staticmethod
     def _fix_many(findings) -> str:
         if len(findings) == 1:
-            return actions.apply_fix(findings[0])
+            return toolviews.fix_finding(findings[0])
         done, errors = [], []
         for finding in findings:
             try:
-                done.append(actions.apply_fix(finding))
+                done.append(toolviews.fix_finding(finding))
             except (OSError, ValueError) as e:
                 errors.append(f"{finding.title}: {e}")
         if not done:
@@ -520,7 +537,7 @@ class RecoveryWindow(QMainWindow):
             f"Снять ограничений: {len(hits)}?\n\n{lines}{more}\n\n"
             "Изменения попадут в журнал действий и отменяются одним действием.")
         if answer == QMessageBox.StandardButton.Yes:
-            self._async("unlock", lambda: actions.unlock_hits(hits), "Снимаю ограничения...")
+            self._async("unlock", lambda: toolviews.unlock_hits(hits), "Снимаю ограничения...")
 
     def unlock_names(self, names) -> None:
         answer = QMessageBox.question(
@@ -528,7 +545,7 @@ class RecoveryWindow(QMainWindow):
             f"Найти и снять выбранные ограничения ({len(names)})?\n\n"
             "Изменения попадут в журнал действий и отменяются одним действием.")
         if answer == QMessageBox.StandardButton.Yes:
-            self._async("unlock", lambda: actions.unlock_by_names(names),
+            self._async("unlock", lambda: toolviews.unlock_names(names),
                         "Снимаю ограничения...")
 
     # ---------- вкладка «Файловые ассоциации» ----------
