@@ -19,7 +19,8 @@
 10. [Native-декомпиляция: baseline и нормализованная модель](architecture/NATIVE_ANALYSIS.md) — состояние 11.12.2026.
 11. [Проверка этапа 3](audits/NATIVE_STAGE3_2026-12-11.md), [отдельное исследование ESIL](audits/NATIVE_ESIL_2026-12-11.md).
 12. [Отдельное исправление AboutPage](audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md) — причина, история и полный зелёный pytest; не регрессия модели.
-13. [План собственного C++20-ядра](architecture/NATIVE_CPP_CORE_PLAN.md) — переход после этапов 1–3, исследование API/ABI/лицензий; пока без реализации.
+13. [Исходный план C++-ядра](architecture/NATIVE_CPP_CORE_PLAN.md) — API/ABI/лицензии; последующим решением выбран C++23 и разрешён replay-этап.
+14. [Первый C++23 replay-worker](architecture/NATIVE_CPP_STAGE1.md) — exact parity 144/144, финальные время/память/IPC; memory gate пока не пройден.
 
 Локальная память активного агента — игнорируемый OPENCODE.md в рабочем main.
 Эта база её дополняет, но не заменяет. Не добавлять секреты, персональные данные,
