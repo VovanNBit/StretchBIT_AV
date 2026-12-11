@@ -1,6 +1,6 @@
 # Native-декомпиляция StretchBIT: baseline и наблюдение
 
-Обновлено 11.12.2026 по рабочему дереву `myav`, main HEAD `7fe5685` с
+Обновлено 12.12.2026 по рабочему дереву `myav`, main HEAD `7fe5685` с
 незакоммиченными изменениями. Это состояние реализации, не утверждение, что код
 этапа 3 уже входит в указанный коммит. Исходники остаются только в main.
 
@@ -31,6 +31,11 @@ solver и исправление нативного моста ещё не вн�
 прошёл тот же memory gate: incremental private median26,03МиБ против47,04МиБ
 Python (−44,66%), exact parity144/144 сохранена. Исходные числа выше — исторический
 C1–C2; worker по умолчанию всё равно не включён. Accuracy по-прежнему `null`.
+
+Добавлен отдельный [Zydis/Capstone observer](NATIVE_DECODER_OBSERVER.md):
+явный `observe_x86`, аддитивные facts, независимые instruction decoders и начальные
+finite/source/PDB evaluators. Декомпиляция не изменяется. Consensus не заменяет
+oracle; общая semantic accuracy и native high-level type accuracy остаются `null`.
 
 ## Компоненты main
 
@@ -108,7 +113,8 @@ python tools/decompiler_bench.py compare-observations --before reports/native/ob
 Нет интерпретатора/SMT, полного C type parser, доказательства алиасов, распространения
 типов или точных исходных границ оптимизированных функций. `metric_readiness`
 предоставляет адреса, графы, типовые утверждения, единицы, источники и покрытие.
-Точность типов/CFG/границ остаётся `null` до появления независимых оценщиков.
+Общая точность типов/CFG/границ остаётся `null`; начальные независимые finite
+оценщики observer-этапа имеют отдельные ограниченные scope и метрики.
 
 Результаты: [отчёт этапа 3](../audits/NATIVE_STAGE3_2026-12-11.md).
 Отдельно: [ESIL](../audits/NATIVE_ESIL_2026-12-11.md),
