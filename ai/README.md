@@ -20,7 +20,8 @@
 11. [Проверка этапа 3](audits/NATIVE_STAGE3_2026-12-11.md), [отдельное исследование ESIL](audits/NATIVE_ESIL_2026-12-11.md).
 12. [Отдельное исправление AboutPage](audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md) — причина, история и полный зелёный pytest; не регрессия модели.
 13. [Исходный план C++-ядра](architecture/NATIVE_CPP_CORE_PLAN.md) — API/ABI/лицензии; последующим решением выбран C++23 и разрешён replay-этап.
-14. [Первый C++23 replay-worker](architecture/NATIVE_CPP_STAGE1.md) — exact parity 144/144, финальные время/память/IPC; memory gate пока не пройден.
+14. [Первый C++23 replay-worker](architecture/NATIVE_CPP_STAGE1.md) — исходный replay, exact parity144/144 и первоначально непройденный memory gate.
+15. [Оптимизация C++23/IPC](architecture/NATIVE_CPP_OPTIMIZATION.md) — memory gate пройден, exact parity сохранена; allocation profiles и scale100k/500k/1M.
 
 Локальная память активного агента — игнорируемый OPENCODE.md в рабочем main.
 Эта база её дополняет, но не заменяет. Не добавлять секреты, персональные данные,
