@@ -1,0 +1,288 @@
+{
+ "version": 1,
+ "generated": 1797094322,
+ "files": {
+  "malwarebazaar": {
+   "name": "malwarebazaar-202612121652.csv.gz",
+   "sha256": "f8f09f54a23630707efc51f6b4eab9abb8f9a4ad6996ceaac98567738d2ea519",
+   "size": 698722
+  },
+  "threatfox": {
+   "name": "threatfox-202612121652.json.gz",
+   "sha256": "da2af202d36b476cea53c53015f038380b20033db9424392f7b2c75f87db8daf",
+   "size": 16534211
+  },
+  "urlhaus": {
+   "name": "urlhaus-202612121652.csv.gz",
+   "sha256": "783704bdeb6be45cd9fe2b182f9c7512c586e45de71d6475a2c624ead74ac50a",
+   "size": 56642431
+  },
+  "feodo": {
+   "name": "feodo-202612121652.txt.gz",
+   "sha256": "9013d57752f7f2c8677d6098da1aec1010503ae392ef7aee1f7fb714338f18c8",
+   "size": 565
+  },
+  "sslbl": {
+   "name": "sslbl-202612121652.txt.gz",
+   "sha256": "474e872f08ad73a8ef6a448f4374da235d10cc242dcf20a72663252881426c7f",
+   "size": 527
+  },
+  "ja3": {
+   "name": "ja3-202612121652.csv.gz",
+   "sha256": "b5c9f00bf6576354ef59212684dadf9ee1d05f4b9afc747dae53f26f10c3109b",
+   "size": 8496
+  },
+  "virusshare_00511": {
+   "name": "virusshare_00511-202611241536.md5.gz",
+   "sha256": "3f4f4becb44435a85ce539598043d6d7095e55452f6079ab0d6f1fea0effaffc",
+   "size": 2162886
+  },
+  "virusshare_00510": {
+   "name": "virusshare_00510-202611241536.md5.gz",
+   "sha256": "5904441363370dded290ed7c5b38e36e8fb794f71e27e9816a8c37810d52b559",
+   "size": 2162886
+  },
+  "virusshare_00509": {
+   "name": "virusshare_00509-202611241536.md5.gz",
+   "sha256": "2812b7fd4264d79b1fab34a654cdf3cc354184d18da0f36a8e5dd6255040c8f3",
+   "size": 2162886
+  },
+  "virusshare_00508": {
+   "name": "virusshare_00508-202611241536.md5.gz",
+   "sha256": "18ab01abbe7898f759ff60073c3a2a0e513f86f982598aa9c31789c044448a38",
+   "size": 2162886
+  },
+  "virusshare_00507": {
+   "name": "virusshare_00507-202611241536.md5.gz",
+   "sha256": "9b3ac41844888a1dbe5ed9205613a4628ebe5ac2ef1c20bf49e9ec60d538ef64",
+   "size": 2162886
+  },
+  "virusshare_00506": {
+   "name": "virusshare_00506-202611241536.md5.gz",
+   "sha256": "41286f17c57a200ddc32740492d5a51e5aacece586a97a817849a2f44e409ce6",
+   "size": 2162886
+  },
+  "virusshare_00505": {
+   "name": "virusshare_00505-202611241536.md5.gz",
+   "sha256": "f05d48130e80c3597e5ca07c8902a0122f0c1e58666317cfd06a1bca9e881dd1",
+   "size": 2162886
+  },
+  "virusshare_00504": {
+   "name": "virusshare_00504-202611241536.md5.gz",
+   "sha256": "e4ecd1e3abd1817a0509d3eef86aee185afdfd436424fba565c77c044d3186a7",
+   "size": 2162886
+  },
+  "virusshare_00503": {
+   "name": "virusshare_00503-202611241536.md5.gz",
+   "sha256": "1ba33fb553cc5030b2c0735fe949d89f37f06b267759e0ea419301529a57c057",
+   "size": 2162886
+  },
+  "virusshare_00502": {
+   "name": "virusshare_00502-202611241536.md5.gz",
+   "sha256": "be624ebeb044087e64b2916d7f56c172136b41b69acc46ceeac4edb967968ae1",
+   "size": 2162886
+  },
+  "virusshare_00501": {
+   "name": "virusshare_00501-202611241536.md5.gz",
+   "sha256": "c3945e0f22ef886a4ba3a81f9975ffad593b164395cb72196c9c86d96fa88191",
+   "size": 2162886
+  },
+  "virusshare_00500": {
+   "name": "virusshare_00500-202611241536.md5.gz",
+   "sha256": "b59bcada8ee85c51498ae37a1389f4849627643d12c8083398521ca45bab6d71",
+   "size": 2162886
+  },
+  "virusshare_00499": {
+   "name": "virusshare_00499-202611241536.md5.gz",
+   "sha256": "7b3bff16fe462145e68702ebb467ad7c5026205a266bae87f01840660982f12d",
+   "size": 2162886
+  },
+  "virusshare_00498": {
+   "name": "virusshare_00498-202611241536.md5.gz",
+   "sha256": "9a76f7bb915ce563bf880b2ffc343dd210d9d6e9b0fba3b17f3c51f79d4c0b61",
+   "size": 2162886
+  },
+  "virusshare_00497": {
+   "name": "virusshare_00497-202611241536.md5.gz",
+   "sha256": "f33c2654a43cd71a4d29e54f8571308ce21ece4c5c5e83cb1d1d52fa96e8884a",
+   "size": 2162886
+  },
+  "virusshare_00496": {
+   "name": "virusshare_00496-202611241536.md5.gz",
+   "sha256": "86d1335e77267864b4667c43c53f83544483c0aee7ab1c76dfa018d3972f67f2",
+   "size": 2162886
+  },
+  "virusshare_00495": {
+   "name": "virusshare_00495-202611241536.md5.gz",
+   "sha256": "302a6cc99fa7ea0746435015f9bd670b37108ae02c486766f11cdac3ad137565",
+   "size": 2162886
+  },
+  "virusshare_00494": {
+   "name": "virusshare_00494-202611241536.md5.gz",
+   "sha256": "2b635bb0f4872b9dab5949dd477c43fd7d67048916a60b2fa4fd460fc2c461d0",
+   "size": 2162886
+  },
+  "virusshare_00493": {
+   "name": "virusshare_00493-202611241536.md5.gz",
+   "sha256": "ec6679564d04ad286d93a8fa3db10fb4a1534c17b02d74bbf7e4b34df088d839",
+   "size": 2162886
+  },
+  "virusshare_00492": {
+   "name": "virusshare_00492-202611241536.md5.gz",
+   "sha256": "959d097eaf043c94e7c4b548f64e7b4e2e9406c113dbd1afe06ec0b11941c3c1",
+   "size": 2162886
+  },
+  "virusshare_00491": {
+   "name": "virusshare_00491-202611241536.md5.gz",
+   "sha256": "87d703e027b6f715f5250d89d89e93ffde683e339806eff2e76ab7908142ef0d",
+   "size": 2162886
+  },
+  "virusshare_00490": {
+   "name": "virusshare_00490-202611241536.md5.gz",
+   "sha256": "2c6d4a0683c3fc1ad568cf2b08865ccc4ddc44ecf5ef0b55c95016fdd40f90a3",
+   "size": 2162886
+  },
+  "virusshare_00489": {
+   "name": "virusshare_00489-202611241536.md5.gz",
+   "sha256": "0c948bacfc861f6ebdfef4a20cbc110d3185a430c71907cf86c74d39eea58fc0",
+   "size": 2162886
+  },
+  "virusshare_00488": {
+   "name": "virusshare_00488-202611241536.md5.gz",
+   "sha256": "8cf8c5350b2865df9bf3463c62e750cbdacef9648723053d72fd1079b45054dd",
+   "size": 2162886
+  },
+  "virusshare_00487": {
+   "name": "virusshare_00487-202611241536.md5.gz",
+   "sha256": "b8ff79f45f6d7a2ced678cdc7bfb7509e5dc718bc1d7c047771a5911045a3a07",
+   "size": 2162886
+  },
+  "virusshare_00486": {
+   "name": "virusshare_00486-202611241536.md5.gz",
+   "sha256": "acf62b380551b08b62c97127621af9b374d7b7a49566746de0537e5f48603f41",
+   "size": 2162886
+  },
+  "virusshare_00485": {
+   "name": "virusshare_00485-202611241536.md5.gz",
+   "sha256": "9a64bb4ba4cb4e4bb2b14c88b7bcc59a7113ccddc8fa310a5af91bf1fb26a334",
+   "size": 2162886
+  },
+  "virusshare_00484": {
+   "name": "virusshare_00484-202611241536.md5.gz",
+   "sha256": "a633398b842d887c5a7f53431755dfbc4034b44a6b865de2c37c3bd01a1949f1",
+   "size": 2162886
+  },
+  "virusshare_00483": {
+   "name": "virusshare_00483-202611241536.md5.gz",
+   "sha256": "abea5e48c9a5e44f1393f556a1ebd1bd36b1101a269c62802f33b88e6c381a1e",
+   "size": 2162886
+  },
+  "virusshare_00482": {
+   "name": "virusshare_00482-202611241536.md5.gz",
+   "sha256": "83e8bd51bf772af39f36c77e9acc7e4576a2cd49852949ab3e3fefeabbb3e183",
+   "size": 2162886
+  },
+  "virusshare_00481": {
+   "name": "virusshare_00481-202611241536.md5.gz",
+   "sha256": "3fc8f98f71db89998c0d5ff0fc507141185288b194290efdcf7e468d09f70eb3",
+   "size": 2162886
+  },
+  "virusshare_00480": {
+   "name": "virusshare_00480-202611241536.md5.gz",
+   "sha256": "e788d920c880a4e1afdbf40441717216608a0b9e9cd33b510717a75a6b71b5c2",
+   "size": 2162886
+  },
+  "virusshare_00479": {
+   "name": "virusshare_00479-202611241536.md5.gz",
+   "sha256": "c16783ce7e808688d259ca9dc8c47b82c60685a7cf350a58c25272a7694645cc",
+   "size": 2162886
+  },
+  "virusshare_00478": {
+   "name": "virusshare_00478-202611241536.md5.gz",
+   "sha256": "4af3dfbfbc1fceca68e935e58274c09926cf9d7756ecf1ea74a68c601261a8f9",
+   "size": 2162886
+  },
+  "virusshare_00477": {
+   "name": "virusshare_00477-202611241536.md5.gz",
+   "sha256": "9ae325c7bfe9daf46a0950732d409f79915bb7022d1c812d9ba993092d0f4410",
+   "size": 2162886
+  },
+  "virusshare_00476": {
+   "name": "virusshare_00476-202611241536.md5.gz",
+   "sha256": "969c6f9d94bc6117ebf490ec48d7892d1ef610fd5fa5b3e572c7538e4f2551fd",
+   "size": 2162886
+  },
+  "virusshare_00475": {
+   "name": "virusshare_00475-202611241536.md5.gz",
+   "sha256": "5ee4429eeaae41199be7bc63ed9eb6988d459c0ec9ce9d9f3f1b4e27d591f4b0",
+   "size": 2162886
+  },
+  "virusshare_00474": {
+   "name": "virusshare_00474-202611241536.md5.gz",
+   "sha256": "6bde6b1990ffe57166bc195029a3c99aba1ec7712e52c4cfcb4046c094917a47",
+   "size": 2162886
+  },
+  "virusshare_00473": {
+   "name": "virusshare_00473-202611241536.md5.gz",
+   "sha256": "cc4fdcab9c1b671ee739268329af59df21217cdef8b5c802ae6e7d8939629226",
+   "size": 2162886
+  },
+  "virusshare_00472": {
+   "name": "virusshare_00472-202611241536.md5.gz",
+   "sha256": "c6744eeb95e4e9cc921d200e01d560563861fd7600301c5df3e54233930e476c",
+   "size": 2162886
+  },
+  "virusshare_00471": {
+   "name": "virusshare_00471-202611241536.md5.gz",
+   "sha256": "360f616b891b982399bbd4f036cc9edf87eb96caf525ee7be50a81d580ddc9ec",
+   "size": 2162886
+  },
+  "virusshare_00470": {
+   "name": "virusshare_00470-202611241536.md5.gz",
+   "sha256": "e6fdfeb1e0b10e642bee7f99e08f365be470a90306c9cb4290d5d2f976092012",
+   "size": 2162886
+  },
+  "virusshare_00469": {
+   "name": "virusshare_00469-202611241536.md5.gz",
+   "sha256": "c3805102c4df99331f40ff9aa4118ac6e691470541d760040e539abd25cb6677",
+   "size": 2162886
+  },
+  "virusshare_00468": {
+   "name": "virusshare_00468-202611241536.md5.gz",
+   "sha256": "09e664ef711cab97bd04911b84abef6792a752c41f4e23e731f6f4b70ca3b873",
+   "size": 2162886
+  },
+  "virusshare_00467": {
+   "name": "virusshare_00467-202611241536.md5.gz",
+   "sha256": "3a00772f280180b6524670ac1304d3b7d64f671e251654337b7cb153f27f31ba",
+   "size": 2162886
+  },
+  "virusshare_00466": {
+   "name": "virusshare_00466-202611241536.md5.gz",
+   "sha256": "bfc2f078d02de38751f8b8ed1166a8233f5faeb5978ca3e33529e147518cbfbd",
+   "size": 2162886
+  },
+  "virusshare_00465": {
+   "name": "virusshare_00465-202611241536.md5.gz",
+   "sha256": "d004d37bdfab232f577b0dc3fc75d6c67d1b9d573f2a122e942a9a0d4b3a6a6f",
+   "size": 2162886
+  },
+  "virusshare_00464": {
+   "name": "virusshare_00464-202611241536.md5.gz",
+   "sha256": "60d887f2175ebb9316680d9f39909424cc18ecd711ce77553eb230f5e36432e1",
+   "size": 2162886
+  },
+  "virusshare_00463": {
+   "name": "virusshare_00463-202611241536.md5.gz",
+   "sha256": "dd7a83dc3548354222ac6f0aa107a7531ab527de73318bed99a5c1fa32ee4189",
+   "size": 2162886
+  },
+  "virusshare_00462": {
+   "name": "virusshare_00462-202611241536.md5.gz",
+   "sha256": "2cb5825a65c24a481de17684c524b9740c1ed77960a7282f85b43f0d37442b16",
+   "size": 2162886
+  }
+ },
+ "errors": {},
+ "signature": "4741659ae2bb758a4870e154d1b77416c4c4dacc0fb42ecadc2b70c27946943de0cb992a7e0fcb3cc0f58b6bdaf1ceaefe6b6e730b9a073ef699b9b84e205b08"
+}
