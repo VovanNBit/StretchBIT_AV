@@ -155,7 +155,7 @@ SSA bindings, bytes/имя/locals, Python исполняет guarded action list
 [регламент и принятие этапа5](../native/docs/NATIVE_DEVELOPMENT.md),
 [этап6/API/guards](../native/docs/NATIVE_ENGINE_INTEGRATION.md).
 
-Первая интеграция принята, этап6 открыт. В
+Этап6 принят и закрыт в ограниченном объёме. В исторической
 [итерации2](../native/iterations/2026-12-13-iteration2/README.md)
 mandatory floating return заменён точным return contract + address/stack
 observations verifier. Независимая группа дала6 новых применений/7 FP bindings;
@@ -167,4 +167,11 @@ x86 остаётся вне runtime из-за `__cdecl`→`__stdcall` drift; gua
 В локальном C++ verifier добавлено строгое bounded bit-vector равенство address
 expressions без SSA IDs; deposit проходит, прежние9 принятых сохранены.
 Plugin не заменён, partial prototype/evidence API требует отдельного matching
-build и данных. Остановка на приёмку этапа6, не начало7 и не автоматическое закрытие.
+build и данных. После этой остановки пользователь принял этап6.
+
+[Тестовый GUI этапа7](../native/iterations/2026-12-13-gui/README.md):
+baseline default, selector test-only, own reusable baseline/private disposable
+candidate, bounded SHA/address/mode/profile text cache, cancellable processes,
+stale generation guards и экспорт. Analysis/PYZ исключают четыре frozen oracle;
+принятый Release C++23 worker поставляется с notices. Main GUI не изменён,
+этап7 открыт и ждёт ручной приёмки.

@@ -1,0 +1,9 @@
+{
+  "schema": "native-stage7-archive-v1",
+  "archive": "StretchBIT-native-stage7-test.zip",
+  "sha256": "55a99f116377024e4bd0048929af4a665e785d7733c3ae11d13ebe3c0acd962c",
+  "bytes": 158736874,
+  "members": 647,
+  "all_crc_and_member_sha256_verified": true,
+  "compression": "ZIP_DEFLATED level 6"
+}

@@ -33,6 +33,9 @@
 21. [Source bridge audit и symbolic keys](native/iterations/2026-12-13-bridge/README.md) —
     RizinScope/TypeFactory/Ghidra, точная причина ABI drift, bounded C++ verifier;
     остановка на приёмку этапа6 без начала7.
+22. [Тестовый GUI этапа7](native/iterations/2026-12-13-gui/README.md) —
+    этап6 принят и закрыт; сравнение режимов, fallback/cancel/cache/export,
+    конечный корпус, frozen inventory и сборка для ручной приёмки. Этап7 открыт.
 
 Локальная память активного агента — игнорируемый OPENCODE.md в рабочем main.
 Эта база её дополняет, но не заменяет. Не добавлять секреты, персональные данные,

@@ -27,13 +27,14 @@
 
 Согласованы ровно семь основных этапов;1–5 приняты, этап5 закрыт после full pytest
 1411passed/2skipped и ASan137passed/1deselected. Этап6 — opt-in integration
-Rizin/rz-ghidra: первая интеграция принята, этап6 остаётся открытым.
+Rizin/rz-ghidra: этап6 принят пользователем в достигнутом объёме и закрыт.
 Итерация2 не требует floating return, но сохраняет return/memory contracts,
 leaf/x64 guards; x86 ABI drift не обходить. V3 symbolic keys проверяют bounded
 bit-vector DAG, не игнорируют IDs без доказательства. Source bridge audit завершён,
-остановка на приёмку этапа6. Этап7 без отдельной приёмки не начинать. Baseline/default GUI
-не менять. Полный список и подробный регламент — main `docs/NATIVE_DEVELOPMENT.md`,
-копия в [native/docs](native/docs/NATIVE_DEVELOPMENT.md).
+этап7 разрешён только в отдельной тестовой ветке. Main baseline/default GUI
+не менять до окончательной ручной приёмки; этап7 самостоятельно не закрывать.
+Полный список и актуальный регламент —
+[тестовый snapshot](native/iterations/2026-12-13-gui/README.md).
 C++23 — единственное активно развиваемое аналитическое ядро; Python — GUI,
 управление/отображение/экспорт и frozen test reference. Рабочие компоненты без
 C++-замены не удалять; существующие движки не переписывать без объективной причины.

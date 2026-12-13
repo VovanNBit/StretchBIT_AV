@@ -27,10 +27,10 @@
 - Этап5 принят, full pytest1411/ASan137 прошли; ограничения не заменять guesses.
   Этап6 разрешён только opt-in: реальные C/SSA изменения средствами Rizin/rz-ghidra,
   C++ planner/verifier и Python transport, baseline/default неизменны.
-  Смена только C header без real input binding отвергается. Этап7 не начинать.
+  Смена только C header без real input binding отвергается.
 - Разрешены NATIVE sync/backup OPENCODE и commit/push только docs/ai-reference.
   Main и посторонние старые audits не stage/commit/push.
-- Первая интеграция этапа6 принята, этап6 не закрыт. Итерация2:
+- Этап6 принят пользователем и закрыт в достигнутом объёме. Итерация2:
   floating-return filter не обязателен при сохранении точного engine return
   contract; memory/address observations — guard, не guessed pointee/layout.
   Leaf сохраняется после потери argument в blind callee-unlock пробе.
@@ -40,7 +40,13 @@
   Нужны matching plugin build и per-function evidence API; engine целиком
   переписывать не нужно. Непроверенный plugin patch не поставляется.
   V3 verifier использует строгий bounded bit-vector DAG; opaque/PHI/cycles
-  не приравниваются только по совпавшим IDs. Этап6 остановлен на приёмку, не закрыт.
+  не приравниваются только по совпавшим IDs.
+- Этап7 разрешён в отдельной test/native-stage7: selector default baseline,
+  fallback, SHA/mode-aware text cache, cancellable owned native processes,
+  экспорт/навигация и тестовая frozen сборка. Main GUI не менять и не commit/push.
+  Не использовать installed-state merges, installer/службы/реальные сканы
+  для подготовки сборки. После подготовки остановиться на ручную приёмку;
+  этап7 автоматически не закрывать. Новых engine features без практической причины нет.
 
 ## Контракты, которые нельзя потерять при рефакторинге
 

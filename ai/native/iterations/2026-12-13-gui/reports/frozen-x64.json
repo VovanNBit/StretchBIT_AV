@@ -1,0 +1,16 @@
+{
+  "frozen": true,
+  "worker": "analysis-worker.exe",
+  "results": {
+    "standard": {
+      "text": "\nvoid sym.cases.dll_deposit(undefined8 placeholder_0, int64_t arg2, int64_t arg3)\n{\n    double in_XMM0_Qa;\n    \n    *(double *)(arg2 + (int64_t)(int32_t)arg3 * 8) = in_XMM0_Qa + 0.25;\n    return;\n}\n\n// Диагностика Rizin (stderr всей сессии):\n// \u001b[2K\n",
+      "language": "c",
+      "note": "Стандартный режим Ghidra (rz-ghidra), rizin-standard-v1. Имена и типы восстановлены; unknown не является доказанным типом."
+    },
+    "improved": {
+      "text": "\nvoid sym.cases.dll_deposit(double param_1, int64_t param_2, int32_t param_3)\n{\n    *(double *)(param_2 + (int64_t)param_3 * 8) = param_1 + 0.25;\n    return;\n}\n\n// Диагностика Rizin (stderr всей сессии):\n// \u001b[2K\n",
+      "language": "c",
+      "note": "Улучшенный режим: verifier принял уточнение. Имена и типы восстановлены; unknown не является доказанным типом."
+    }
+  }
+}

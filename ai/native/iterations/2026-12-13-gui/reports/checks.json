@@ -1,0 +1,77 @@
+{
+  "schema": "native-stage7-checks-v1",
+  "stage6": "accepted-closed-limited-scope",
+  "stage7": "open-awaiting-manual-acceptance",
+  "preflight_stretchbit_processes": [],
+  "full_pytest": {
+    "runs": 1,
+    "passed": 1440,
+    "failed": 3,
+    "skipped": 34,
+    "seconds": 146.25,
+    "failure_cause": "Missing immutable YARA rule inputs in fresh worktree",
+    "clean_full_suite_claimed": false
+  },
+  "followups": [
+    {
+      "scope": "Initial GUI/controller + integration",
+      "passed": 44,
+      "failed": 5,
+      "seconds": 7.7,
+      "cause": "Controller passed str to Path-only SHA helper; fixed"
+    },
+    {
+      "scope": "GUI/controller after Path conversion",
+      "passed": 9,
+      "seconds": 1.16
+    },
+    {
+      "scope": "Restored YARA/native/PDB inputs, affected tests plus GUI",
+      "passed": 98,
+      "seconds": 24.32
+    },
+    {
+      "scope": "Owned baseline reuse + GUI/decompiler/integration",
+      "passed": 48,
+      "setup_errors": 28,
+      "seconds": 13.36,
+      "cause": "Sanitized worker manifest omitted status=complete; restored without weakening loader"
+    },
+    {
+      "scope": "Manifest fixed: integration/expression contract",
+      "passed": 55,
+      "seconds": 8.75
+    }
+  ],
+  "new_gui_test_cases": 12,
+  "frozen_smoke_cases": 2,
+  "ruff": "passed",
+  "CRLF_aware_diff_check": "passed",
+  "cpp_engine_sources_changed": false,
+  "ASan_rerun": false,
+  "guard_policy_unchanged": true,
+  "user_or_system_processes_stopped": false,
+  "normal_gui_services_drivers_scans_started": false,
+  "stage7_source_hashes": {
+    "analyzer/native_controller.py": "c203b9056fadd86bde1c9bb173f16598839248d0b146caef1e75ac4db4fa7dd7",
+    "analyzer/native_tasks.py": "01ed246c5e6d13fa8f17c2e616299fa0a66df1c17c41fbf713b0517dae32cd36",
+    "analyzer/native_stage7.py": "e3bd6c0e9952e499861ef395adeb01bc6c8953dc67df25b11c58eda333587a81",
+    "analyzer/decompview.py": "114b96a9f8407ee4e6f43373c27108c7a5c128fa1cbf751818d58391428389f9",
+    "analyzer/rizin.py": "8589bc2efc35344eb7c2f3bd82c6bcd2d0be9ef6401824901197d265f3ce44b0",
+    "analyzer/native_worker.py": "e19ea41eeb8e2033e411d50c47ec56f6f5665666ad957b117fe290668ecf7b1a",
+    "analyzer/native_integration.py": "d40b4505f3763d71b88bd30346688fc875a1fa902e4d9b1cba6498492dd64a39",
+    "bootstrap.py": "54b4773d9643499efe3de8cf88c6af92296369eaf03322e6c38ce7d71c3dd575",
+    "StretchBIT.spec": "e554492e0bde8702cd679c8e8413233b4a47cb0a68181dc54e004bcbe0bf413b",
+    "tests/test_native_gui.py": "b8f9632754f93c107c490c51eb1e25401948a0eeef48914716378682e8ef9d49",
+    "tools/build_native_stage7.py": "c1238b4df2f2c7388c9fc5a0bb3dd0b6983e840fc3441c6e0cd74c5f0f08a468",
+    "tools/native_stage7_evaluate.py": "4d76876a38db5a1b9d489200b68f4f9cdbb5a59e92908cb2fca70a38954d8a72",
+    "tools/native_stage7_performance.py": "e50ff41773d6cb417f852b99fd4adfbedb0153833755a02913213f300290fec5"
+  },
+  "accepted_cpp_source_files_sha_verified": 271,
+  "final_corpus_valid_cases": 98,
+  "quality_retried_invalid_input_cases_only": 35,
+  "performance_trials": 24,
+  "cached_selections": 720,
+  "handle_delta_all_trials": 0,
+  "native_children_after_disposal_all_trials": 0
+}

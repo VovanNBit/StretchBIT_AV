@@ -1,0 +1,144 @@
+{
+  "schema": "native-stage7-docs-snapshot-v1",
+  "date": "2026-12-13",
+  "main_head": "7fe5685",
+  "test_branch": "test/native-stage7",
+  "stage6": "accepted-closed-limited-scope",
+  "stage7": "open-awaiting-manual-acceptance",
+  "binaries_or_archives_in_docs_git": false,
+  "files": [
+    {
+      "source": "OPENCODE.md",
+      "destination": "iterations/2026-12-13-gui/OPENCODE.md",
+      "sha256": "bf716e1e4766e55d39f7bd680a46a111fc02925ac347d4413f08415185dab898",
+      "bytes": 24803,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "docs/NATIVE_DEVELOPMENT.md",
+      "destination": "iterations/2026-12-13-gui/docs/NATIVE_DEVELOPMENT.md",
+      "sha256": "eb3dbcaad679aa2d434e8106c28ba685838bcc4abfc67e37048916623ded92a9",
+      "bytes": 52573,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "docs/NATIVE_ENGINE_INTEGRATION.md",
+      "destination": "iterations/2026-12-13-gui/docs/NATIVE_ENGINE_INTEGRATION.md",
+      "sha256": "1567711fb2f6659dbb76c82a77fb89b03c0b6ec7bf9e1b5c79a26fe0598a2901",
+      "bytes": 9953,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "docs/NATIVE_ENGINE_INTEGRATION_ITERATION2.md",
+      "destination": "iterations/2026-12-13-gui/docs/NATIVE_ENGINE_INTEGRATION_ITERATION2.md",
+      "sha256": "94872b9334281173ea2fc4264054ebd3b6e1aa9eeb282fd9f8cc2789e5e36b9e",
+      "bytes": 11135,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "docs/NATIVE_ENGINE_BRIDGE_RESEARCH.md",
+      "destination": "iterations/2026-12-13-gui/docs/NATIVE_ENGINE_BRIDGE_RESEARCH.md",
+      "sha256": "ab5b8d05d768b9c7186aa36cc40e4419ef5fe9ae9c2697a0c79fa604c94dde5b",
+      "bytes": 11442,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "docs/NATIVE_GUI_ACCEPTANCE.md",
+      "destination": "iterations/2026-12-13-gui/docs/NATIVE_GUI_ACCEPTANCE.md",
+      "sha256": "45db2096da1e9d80c0d279bd636d4c8f6a0105a461665379914dd8e3ac2a8d62",
+      "bytes": 3731,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "docs/NATIVE_GUI_STAGE7.md",
+      "destination": "iterations/2026-12-13-gui/docs/NATIVE_GUI_STAGE7.md",
+      "sha256": "5442335aa825365346bfca861099841f2813e4b3165ca0d7e32401460290be0c",
+      "bytes": 11299,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/archive-validation.json",
+      "destination": "iterations/2026-12-13-gui/reports/archive-validation.json",
+      "sha256": "88dbd006e5e5f154b32c8159afc9815f4703818979ceb3afa8ff3a1cfbd09fd8",
+      "bytes": 309,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/checks.json",
+      "destination": "iterations/2026-12-13-gui/reports/checks.json",
+      "sha256": "f07e8b156b552186ef21ca048f2a24ab8a8c1d44bb7df6ac55b1411dce0ec5b4",
+      "bytes": 3232,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/corpus-incomplete-manifest.json",
+      "destination": "iterations/2026-12-13-gui/reports/corpus-incomplete-manifest.json",
+      "sha256": "3fd32ca9179b64320067ccd20aa907ea4990bed9bc4b9d11599f1c0a1b599b03",
+      "bytes": 184592,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/corpus.json",
+      "destination": "iterations/2026-12-13-gui/reports/corpus.json",
+      "sha256": "996c2538b2dcb836a7768d9646cecaabf5087b93ff46a57608a69accbc52adce",
+      "bytes": 242114,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/frozen-smoke.json",
+      "destination": "iterations/2026-12-13-gui/reports/frozen-smoke.json",
+      "sha256": "5e76fd7d3923a32fccaeeabf5411eb224660e1c36851608a1cca5959f030431d",
+      "bytes": 626,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/frozen-x64.json",
+      "destination": "iterations/2026-12-13-gui/reports/frozen-x64.json",
+      "sha256": "15301978966464f04dce3fab56d95b21d13d8dcf9677ea97520e8941fef02ea4",
+      "bytes": 1163,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/frozen-x86.json",
+      "destination": "iterations/2026-12-13-gui/reports/frozen-x86.json",
+      "sha256": "7acfbcc028e7090703163110201e976d5e3ed3345471ca8ea556333eda15c85d",
+      "bytes": 1201,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/packaging-before-session-reuse.json",
+      "destination": "iterations/2026-12-13-gui/reports/packaging-before-session-reuse.json",
+      "sha256": "7901b16ac63a59d74f79752d32a7699c3048b0490405da08c5c888a87b9bf7b2",
+      "bytes": 92479,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/packaging-initial.json",
+      "destination": "iterations/2026-12-13-gui/reports/packaging-initial.json",
+      "sha256": "acc632a876cb9bd688c72b9246336b3ad6e254841af8ef8fa0568b2158451cfb",
+      "bytes": 92479,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/packaging.json",
+      "destination": "iterations/2026-12-13-gui/reports/packaging.json",
+      "sha256": "fc0172330ca9fe7276025ccc4bd81665bfca82b0c2b566afdbe4c8ec6618ac18",
+      "bytes": 93353,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/performance.json",
+      "destination": "iterations/2026-12-13-gui/reports/performance.json",
+      "sha256": "9acb4334ed9b3381428f2991143b10b23b890ac81c06be90540f6c7f0cc25d58",
+      "bytes": 18233,
+      "kind": "exact-copy"
+    },
+    {
+      "source": "reports/native/stage7/source-snapshot.json",
+      "destination": "iterations/2026-12-13-gui/reports/source-snapshot.json",
+      "sha256": "62702e10f7b5581dd8af10448ceeda881ca77a993cc6b82d87138d37a8553a33",
+      "bytes": 72330,
+      "kind": "exact-copy"
+    }
+  ]
+}
