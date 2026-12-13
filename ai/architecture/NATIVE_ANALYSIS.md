@@ -1,10 +1,18 @@
 # Native-декомпиляция StretchBIT: baseline и наблюдение
 
-Обновлено 12.12.2026 по рабочему дереву `myav`, main HEAD `7fe5685` с
+Текущий план: семь основных этапов по main `docs/NATIVE_DEVELOPMENT.md`;
+1–5 приняты, этап5 закрыт после full pytest1411passed/2skipped и
+ASan137passed/1deselected. Этап6 начат: отдельный opt-in API улучшает C
+средствами Rizin/rz-ghidra, baseline/default GUI не меняются. Этап7 не начат.
+Нумерация «этап3 модели»
+ниже историческая, не дополнительный основной этап. C++23 — единственное
+активно развиваемое аналитическое ядро, Python-модель — frozen test reference.
+
+Обновлено 13.12.2026 по рабочему дереву `myav`, main HEAD `7fe5685` с
 незакоммиченными изменениями. Это состояние реализации, не утверждение, что код
 этапа 3 уже входит в указанный коммит. Исходники остаются только в main.
 
-## Состояние этапов
+## История этапов1–4 (текущее состояние5–6 ниже)
 
 1. Baseline `rizin-standard-v1`: прежний `aa`/`aaa` → `pdg`.
 2. Воспроизводимый стенд: MSVC x86/x64, `/Od`/`O1`/`O2`, с PDB/без PDB,
@@ -38,6 +46,11 @@ finite/source/PDB evaluators. Декомпиляция не изменяется
 oracle; общая semantic accuracy и native high-level type accuracy остаются `null`.
 
 ## Компоненты main
+
+Четыре Python-модуля ниже — frozen test oracle, не активно развиваемый runtime
+solver. Новая аналитика находится в `native/analysis/src/semantic_analysis.cpp`
+и `engine_refinement.cpp`; `analyzer/native_worker.py` — ограниченный IPC,
+`native_integration.py` — orchestration private Rizin session.
 
 - `analyzer/native_model.py`: единый граф объектов и фактов с происхождением,
   качественной достоверностью, ревизиями и проверкой целостности.
@@ -110,8 +123,11 @@ python tools/decompiler_bench.py compare-observations --before reports/native/ob
 при rebasing, произвольной перестройке SSA или отсутствии структурного якоря нет;
 неоднозначные блоки отмечаются, а не сливаются.
 
-Нет интерпретатора/SMT, полного C type parser, доказательства алиасов, распространения
-типов или точных исходных границ оптимизированных функций. `metric_readiness`
+Нет интерпретатора/SMT, полного C type parser, доказательства алиасов
+или точных исходных границ оптимизированных функций. Ограниченный C++23
+SSA/type/address solver и call may-access summaries реализованы в этапе5.
+Source width/sign/const/layout/callback prototypes и opaque effects остаются
+частично unknown. `metric_readiness`
 предоставляет адреса, графы, типовые утверждения, единицы, источники и покрытие.
 Общая точность типов/CFG/границ остаётся `null`; начальные независимые finite
 оценщики observer-этапа имеют отдельные ограниченные scope и метрики.
@@ -119,3 +135,22 @@ python tools/decompiler_bench.py compare-observations --before reports/native/ob
 Результаты: [отчёт этапа 3](../audits/NATIVE_STAGE3_2026-12-11.md).
 Отдельно: [ESIL](../audits/NATIVE_ESIL_2026-12-11.md),
 [существующий сбой AboutPage](../audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md).
+
+## Актуальный семантический checkpoint и интеграция
+
+Финальная семантика `ssa-address-provenance-v5`: types150/140/106 C/I/U из396,
+Ghidra136/206/54; count-aligned124/138/134, evidence-aligned136/138/122.
+Arity126/4/14 против Ghidra136/8/0 — точное число аргументов не улучшено.
+150/150 memory roots (24stack/126parameter),74constant/76symbolic,
+16 дополнительных CALL may-access summaries;34/52links и0 новых exact types
+через calls. Это observations парных tracks, не unique source declarations.
+
+Этап6 снимает только доказанно конфликтующие auto parameter bindings в private
+session. Сам rz-ghidra заново выводит FP-параметры; C++ проверяет реальные
+SSA bindings, bytes/имя/locals, Python исполняет guarded action list.
+`afs` header-only путь отвергнут. Не доказательство полной эквивалентности C.
+
+Точные копии документов/результатов:
+[NATIVE snapshot](../native/README.md),
+[регламент и принятие этапа5](../native/docs/NATIVE_DEVELOPMENT.md),
+[этап6/API/guards](../native/docs/NATIVE_ENGINE_INTEGRATION.md).

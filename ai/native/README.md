@@ -1,0 +1,50 @@
+# NATIVE snapshot — 13.12.2026
+
+Источник: main `7fe5685` + **незакоммиченное** рабочее дерево `myav`.
+Документационная ветка не содержит исходников приложения и не заменяет main.
+
+- [Полный регламент, история и принятие этапа5](docs/NATIVE_DEVELOPMENT.md).
+- [Этап6: API, реальные engine bindings, результаты и ограничения](docs/NATIVE_ENGINE_INTEGRATION.md).
+- [Backup рабочей памяти OPENCODE](OPENCODE.md), не дополнительный список задач.
+- [Manifest переноса](manifest.json): source/destination SHA-256, вид копии,
+  связи C-примеров с logical artifact paths.
+
+## Контрольные точки
+
+Этапы1–5 приняты; full pytest этапа5 **1411 passed / 2 skipped**,
+ASan **137 passed / 1 deselected**. Итоговые types **150/140/106 из396**,
+arity **126/4/14**, memory roots **150/150**; ограничения сохранены.
+
+Этап6 **экспериментальный, ожидает приёмки**: один no-PDB проход72 пар дал
+3 applied /69 abstained /0 errors,6 подтверждённых FP SSA bindings.
+Engine type score68/103/27→77/100/21 из198; arity68/4/0 без изменения.
+Профиль194 passed; ASan integration28 passed; после transport-only guards
+6 policy tests и3 live API checks. Baseline/default GUI не меняются.
+**Этап7 не начат. Main не коммитился и не отправлялся.**
+
+## Что перенесено
+
+- Все `docs/NATIVE*.md` — точные копии, включая исторические разделы.
+- Семантические finite reports всех итераций и принятие этапа5.
+- Итоговые comparison/quality summaries этапов1–4, storage/retention results.
+- Итог этапа6, checkpoint/source hashes и API checks — точные JSON.
+- Уникальные C-примеры применённых уточнений — по SHA в `examples/`;
+  O1/O2 побайтные совпадения не дублируются. Связи см. manifest.
+- Большие performance summaries представлены отдельными
+  `summary-public.json`: верхнеуровневые метрики/проверки без trials,
+  повторных case rows, environment/implementation/build command payloads.
+  Это **проекции**, не побайтные копии; manifest содержит SHA исходной сводки.
+  Новые benchmarks при переносе не запускались.
+
+Все summaries/manifests остаются plain JSON. Бинарники/PDB, model dumps,
+полные XML/transcript trees, старые ZIP и `.native-artifacts.json` всего main
+не копировались. Исходные logical artifact references внутри summaries относятся
+к `myav/reports/native` и читаются там через SHA/ZIP resolver, без extractall.
+Наличие такой ссылки не означает наличие соответствующего payload в этой ветке.
+Локальный `.gitattributes` запрещает newline-конверсию снимков; SHA проверяются
+также по staged Git blobs, а не только по файлам рабочего дерева.
+
+Markdown-ссылки между скопированными NATIVE-документами сохранены.
+Старая отсутствующая в main ссылка `known_issues/APPINFO_SUPERVISOR.md`
+снабжена локальным указателем на уже существовавший профильный аудит; новый
+посторонний аудит не создавался. Другие старые untracked audits не включены.

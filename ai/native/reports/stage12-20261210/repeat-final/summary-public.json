@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "native-measurement",
+  "stage": 2,
+  "mode": "baseline",
+  "build_id": "9b55f160b7eb0f938dce70674fe480040d8bb09429a4993454f77ada66613da5",
+  "profile": {
+    "id": "rizin-standard-v1",
+    "full_analysis_limit": 16777216,
+    "max_functions": 20000,
+    "settings": [
+      "scr.color=0",
+      "scr.interactive=false",
+      "bin.relocs.apply=true",
+      "pdb.autoload=0"
+    ],
+    "plugin_settings": [
+      "ghidra.verbose=true"
+    ]
+  },
+  "limits": {
+    "command_timeout": 30,
+    "analysis_timeout": 120,
+    "startup_timeout": 20,
+    "max_response": 16777216,
+    "max_stderr": 4194304
+  },
+  "oracle_sha256": "913317086dfeed314e999072f3a2a9769b7431b8c77fbe5b06e4c251e17cc5a6",
+  "metric_scope": "known exported entry recall and decompilation coverage, NOT semantic accuracy",
+  "execute_samples": false,
+  "measurement_id": "02c7c6de6b4960d31726d2219cdfdfb7bb51e97bb1d9e20a4858efb14710de19",
+  "status": "complete-with-diagnostics",
+  "cases_count": 12,
+  "snapshot_projection": {
+    "source": "reports/native/stage12-20261210/repeat-final/summary.json",
+    "source_sha256": "482ded064b003138218e483943b0c1c40b8557d18723e9b53611e4a018a4a6b2",
+    "excluded_top_level_keys": [
+      "build_directory",
+      "cases",
+      "environment"
+    ],
+    "note": "Public compact view; raw cases/trials/build commands remain in main"
+  }
+}

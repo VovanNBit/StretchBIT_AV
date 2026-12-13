@@ -1,0 +1,226 @@
+{
+  "method_unchanged": true,
+  "gate_metric": "incremental_private_peak_bytes",
+  "gate_max_ratio": 1.1,
+  "gate_ratio_after": 0.553369037240005,
+  "gate_passed": true,
+  "after_all_parity_checks": true,
+  "before": {
+    "performance": {
+      "python": {
+        "case_core_ms": {
+          "median": 871.2893000047188,
+          "p95": 1139.7822000435553,
+          "min": 614.9071999825537,
+          "max": 1311.4618000108749
+        },
+        "matrix_core_ms": {
+          "median": 10498.509600045509,
+          "p95": 10879.872599994997,
+          "min": 10130.180500156712,
+          "max": 10903.552100091474
+        },
+        "peak_working_set_bytes": {
+          "median": 62742528.0,
+          "p95": 70905856,
+          "min": 54239232,
+          "max": 71778304
+        },
+        "peak_pagefile_bytes": {
+          "median": 52350976.0,
+          "p95": 62111744,
+          "min": 43393024,
+          "max": 63229952
+        },
+        "incremental_private_peak_bytes": {
+          "median": 49461248.0,
+          "p95": 58363904,
+          "min": 40730624,
+          "max": 62410752
+        },
+        "aggregate_private_peak_bytes": {
+          "median": 144883712.0,
+          "p95": 154148864,
+          "min": 134807552,
+          "max": 158314496
+        }
+      },
+      "cpp": {
+        "case_core_ms": {
+          "median": 419.02015,
+          "p95": 519.8251,
+          "min": 283.2832,
+          "max": 800.6317
+        },
+        "matrix_core_ms": {
+          "median": 4856.614,
+          "p95": 5441.5944,
+          "min": 4640.9303,
+          "max": 5515.9748
+        },
+        "peak_working_set_bytes": {
+          "median": 55539712.0,
+          "p95": 67026944,
+          "min": 44490752,
+          "max": 67452928
+        },
+        "peak_pagefile_bytes": {
+          "median": 53639168.0,
+          "p95": 66007040,
+          "min": 42180608,
+          "max": 66473984
+        },
+        "incremental_private_peak_bytes": {
+          "median": 55662592.0,
+          "p95": 68374528,
+          "min": 42418176,
+          "max": 69709824
+        },
+        "aggregate_private_peak_bytes": {
+          "median": 152162304.0,
+          "p95": 164446208,
+          "min": 139091968,
+          "max": 165548032
+        }
+      }
+    },
+    "trials": 240,
+    "core_matrix_speedup": 2.161693229078018,
+    "incremental_private_regression_pct": 12.537783114570832,
+    "ipc_and_client_case_median_ms": 219.52219995662756,
+    "ipc": {
+      "0": {
+        "median": 0.3218500060029328,
+        "p95": 0.4856000014115125,
+        "min": 0.25759998243302107,
+        "max": 0.7793999975547194
+      },
+      "4096": {
+        "median": 0.35295000998303294,
+        "p95": 0.3722999827004969,
+        "min": 0.33599999733269215,
+        "max": 0.378099997760728
+      },
+      "262144": {
+        "median": 6.606299997656606,
+        "p95": 7.890500011853874,
+        "min": 3.7383000017143786,
+        "max": 8.269200014183298
+      }
+    }
+  },
+  "after": {
+    "performance": {
+      "python": {
+        "case_core_ms": {
+          "median": 551.1379999998098,
+          "p95": 798.2011000021885,
+          "min": 372.8354000049876,
+          "max": 969.1731000002619
+        },
+        "matrix_core_ms": {
+          "median": 6817.187800001193,
+          "p95": 7456.448900016767,
+          "min": 6496.71609998768,
+          "max": 7470.600299997386
+        },
+        "peak_working_set_bytes": {
+          "median": 62529536.0,
+          "p95": 70742016,
+          "min": 54095872,
+          "max": 71725056
+        },
+        "peak_pagefile_bytes": {
+          "median": 52209664.0,
+          "p95": 62005248,
+          "min": 43323392,
+          "max": 63041536
+        },
+        "incremental_private_peak_bytes": {
+          "median": 49330176.0,
+          "p95": 57155584,
+          "min": 40140800,
+          "max": 61394944
+        },
+        "aggregate_private_peak_bytes": {
+          "median": 146178048.0,
+          "p95": 154447872,
+          "min": 135909376,
+          "max": 157995008
+        }
+      },
+      "cpp": {
+        "case_core_ms": {
+          "median": 302.48805000000004,
+          "p95": 393.77410000000003,
+          "min": 205.4165,
+          "max": 432.4856
+        },
+        "matrix_core_ms": {
+          "median": 3597.05015,
+          "p95": 3846.3997,
+          "min": 3362.2202,
+          "max": 3874.3125999999997
+        },
+        "peak_working_set_bytes": {
+          "median": 27971584.0,
+          "p95": 33296384,
+          "min": 23310336,
+          "max": 33734656
+        },
+        "peak_pagefile_bytes": {
+          "median": 24193024.0,
+          "p95": 29671424,
+          "min": 19632128,
+          "max": 30085120
+        },
+        "incremental_private_peak_bytes": {
+          "median": 27297792.0,
+          "p95": 34402304,
+          "min": 20205568,
+          "max": 35995648
+        },
+        "aggregate_private_peak_bytes": {
+          "median": 124919808.0,
+          "p95": 132005888,
+          "min": 118423552,
+          "max": 133009408
+        }
+      }
+    },
+    "trials": 240,
+    "core_matrix_speedup": 1.8952162232159018,
+    "incremental_private_regression_pct": -44.6630962759995,
+    "ipc_and_client_case_median_ms": 150.67329999751354,
+    "ipc": {
+      "0": {
+        "median": 0.20759999824804254,
+        "p95": 0.29549999817390926,
+        "min": 0.14400000145542435,
+        "max": 0.31690000105299987
+      },
+      "4096": {
+        "median": 0.2738999992288882,
+        "p95": 0.5005999992135912,
+        "min": 0.17999999909079634,
+        "max": 0.5306999992171768
+      },
+      "262144": {
+        "median": 4.150300001128926,
+        "p95": 4.749799998535309,
+        "min": 3.565400002116803,
+        "max": 5.1461000002746005
+      }
+    }
+  },
+  "source_reports": {
+    "before": {
+      "path": "reports\\native\\cpp-stage1\\performance-final\\summary.json",
+      "sha256": "13199d4997749644464a0cf2a410d3948747cd8edf37af1a7630ba57faa1ac42"
+    },
+    "after": {
+      "path": "reports\\native\\cpp-optimization\\performance-final\\summary.json",
+      "sha256": "f15f9a1fb1197d3aebcfc716f86f0a2b50ff87d35838ce7ad60c6947db08a9e5"
+    }
+  }
+}

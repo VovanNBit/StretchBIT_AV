@@ -1,0 +1,545 @@
+{
+  "schema_version": 1,
+  "kind": "native-observation",
+  "stage": 3,
+  "build_id": "9b55f160b7eb0f938dce70674fe480040d8bb09429a4993454f77ada66613da5",
+  "measurement_id": "02c7c6de6b4960d31726d2219cdfdfb7bb51e97bb1d9e20a4858efb14710de19",
+  "mode": "offline-observe",
+  "engine_commands_added": 0,
+  "cases": [
+    {
+      "id": "x86-Od-none",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "bf5fa190a4481019aeefb76199b9e7b4b4b4f1c24cc54491f47f596e81f55fe8",
+      "binary_sha256": "9705c12626c36c69c13e4e6dd84826d45aa16ae2025be85b7ded6fa9485e414b",
+      "model_sha256": "26ef8123520935a73bf1451ff76e985b2002fe55865d1bc049463ec9f3bd5e2d",
+      "functions": 12,
+      "entities": {
+        "block": 70,
+        "correlation": 367,
+        "edge": 72,
+        "function": 12,
+        "instruction": 184,
+        "ir": 368,
+        "pcode-op": 119,
+        "pcode-value": 172,
+        "text-span": 591,
+        "type": 18,
+        "variable": 63,
+        "xref": 24
+      },
+      "facts": 5404,
+      "unknown_claims": 4,
+      "issues_by_kind": {},
+      "issues_by_code": {},
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 5404
+      },
+      "metric_readiness": {
+        "type_claims": 420,
+        "cfg_edges": 72,
+        "instruction_samples": 184,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x86-Od-pdb",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "bf5fa190a4481019aeefb76199b9e7b4b4b4f1c24cc54491f47f596e81f55fe8",
+      "binary_sha256": "9705c12626c36c69c13e4e6dd84826d45aa16ae2025be85b7ded6fa9485e414b",
+      "model_sha256": "415260508ec8df395d52941556875f901b18ecda5a5d017f3f177b4378c35429",
+      "functions": 12,
+      "entities": {
+        "block": 70,
+        "correlation": 367,
+        "edge": 72,
+        "function": 12,
+        "instruction": 184,
+        "ir": 368,
+        "pcode-op": 119,
+        "pcode-value": 172,
+        "text-span": 591,
+        "type": 18,
+        "variable": 63,
+        "xref": 24
+      },
+      "facts": 5404,
+      "unknown_claims": 4,
+      "issues_by_kind": {},
+      "issues_by_code": {},
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 5404
+      },
+      "metric_readiness": {
+        "type_claims": 420,
+        "cfg_edges": 72,
+        "instruction_samples": 184,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x86-O1-none",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "52ffbd37371d58e7f93d7b5c3c73e3d89afc4293c463235fbfef7e14dbb4835e",
+      "binary_sha256": "27a51868d49e70e68f0550caa4e1eecafe038b6c17737609ba201b66e2e58baa",
+      "model_sha256": "722b33b5f55982aeb3abb4f7e5ae260558c07906d3fc47caff9a3cdbc414e225",
+      "functions": 12,
+      "entities": {
+        "block": 56,
+        "correlation": 343,
+        "edge": 43,
+        "function": 12,
+        "instruction": 115,
+        "ir": 230,
+        "pcode-op": 124,
+        "pcode-value": 182,
+        "text-span": 569,
+        "type": 19,
+        "variable": 55,
+        "xref": 4
+      },
+      "facts": 4400,
+      "unknown_claims": 5,
+      "issues_by_kind": {
+        "discrepancy": 6
+      },
+      "issues_by_code": {
+        "function-extent-disagreement": 1,
+        "pcode-address-not-in-rizin-sample": 5
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 4400
+      },
+      "metric_readiness": {
+        "type_claims": 360,
+        "cfg_edges": 43,
+        "instruction_samples": 115,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x86-O1-pdb",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "52ffbd37371d58e7f93d7b5c3c73e3d89afc4293c463235fbfef7e14dbb4835e",
+      "binary_sha256": "27a51868d49e70e68f0550caa4e1eecafe038b6c17737609ba201b66e2e58baa",
+      "model_sha256": "1916b2d25522568a46b7ff4d781b4dbc75c258534ffcfff1814ff60aa337ad4b",
+      "functions": 12,
+      "entities": {
+        "block": 56,
+        "correlation": 343,
+        "edge": 43,
+        "function": 12,
+        "instruction": 115,
+        "ir": 230,
+        "pcode-op": 124,
+        "pcode-value": 182,
+        "text-span": 569,
+        "type": 19,
+        "variable": 55,
+        "xref": 4
+      },
+      "facts": 4400,
+      "unknown_claims": 5,
+      "issues_by_kind": {
+        "discrepancy": 6
+      },
+      "issues_by_code": {
+        "function-extent-disagreement": 1,
+        "pcode-address-not-in-rizin-sample": 5
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 4400
+      },
+      "metric_readiness": {
+        "type_claims": 360,
+        "cfg_edges": 43,
+        "instruction_samples": 115,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x86-O2-none",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "807edd4cda5d2fae05cc0bfe3d222a2dbb77305115d8057699445ad59a2f8fd2",
+      "binary_sha256": "0f2f40140f00d4d609b8dbd25861e9fb2ccfd23855eb3fed7f00771f4be02855",
+      "model_sha256": "1c14297c86a7284ef2ffece303e348ea91e0070826915ea45c9058a32e4e41f0",
+      "functions": 12,
+      "entities": {
+        "block": 73,
+        "correlation": 543,
+        "edge": 75,
+        "function": 12,
+        "instruction": 166,
+        "ir": 332,
+        "pcode-op": 209,
+        "pcode-value": 295,
+        "text-span": 890,
+        "type": 19,
+        "variable": 67,
+        "xref": 11
+      },
+      "facts": 6532,
+      "unknown_claims": 26,
+      "issues_by_kind": {
+        "discrepancy": 6
+      },
+      "issues_by_code": {
+        "function-extent-disagreement": 1,
+        "pcode-address-not-in-rizin-sample": 5
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 6532
+      },
+      "metric_readiness": {
+        "type_claims": 535,
+        "cfg_edges": 75,
+        "instruction_samples": 166,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x86-O2-pdb",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "807edd4cda5d2fae05cc0bfe3d222a2dbb77305115d8057699445ad59a2f8fd2",
+      "binary_sha256": "0f2f40140f00d4d609b8dbd25861e9fb2ccfd23855eb3fed7f00771f4be02855",
+      "model_sha256": "b0e76bdb40910c01360f24adfd264600fb4ba35668ccafa0be64022b1bab6ce7",
+      "functions": 12,
+      "entities": {
+        "block": 73,
+        "correlation": 543,
+        "edge": 75,
+        "function": 12,
+        "instruction": 166,
+        "ir": 332,
+        "pcode-op": 209,
+        "pcode-value": 295,
+        "text-span": 890,
+        "type": 19,
+        "variable": 67,
+        "xref": 11
+      },
+      "facts": 6532,
+      "unknown_claims": 26,
+      "issues_by_kind": {
+        "discrepancy": 6
+      },
+      "issues_by_code": {
+        "function-extent-disagreement": 1,
+        "pcode-address-not-in-rizin-sample": 5
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 6532
+      },
+      "metric_readiness": {
+        "type_claims": 535,
+        "cfg_edges": 75,
+        "instruction_samples": 166,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x64-Od-none",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "a28243fb5572cc28bce8f37f29d72d072a2166afaefe3dd246ea9695d52f05d1",
+      "binary_sha256": "42b58f5e584d7245338176e85745ec0a4951f3e31c3543db425b89d28b17a4cd",
+      "model_sha256": "f4901ed3e2d9175ad7942b97d5dbf2f8f6eeeed9c757308c327c2a4e5c13a3ed",
+      "functions": 12,
+      "entities": {
+        "block": 75,
+        "correlation": 422,
+        "edge": 69,
+        "function": 12,
+        "instruction": 173,
+        "ir": 346,
+        "pcode-op": 135,
+        "pcode-value": 205,
+        "text-span": 711,
+        "type": 18,
+        "variable": 109,
+        "xref": 18
+      },
+      "facts": 5892,
+      "unknown_claims": 3,
+      "issues_by_kind": {
+        "discrepancy": 19
+      },
+      "issues_by_code": {
+        "argument-location-disagreement": 19
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 5892
+      },
+      "metric_readiness": {
+        "type_claims": 484,
+        "cfg_edges": 69,
+        "instruction_samples": 173,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x64-Od-pdb",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "a28243fb5572cc28bce8f37f29d72d072a2166afaefe3dd246ea9695d52f05d1",
+      "binary_sha256": "42b58f5e584d7245338176e85745ec0a4951f3e31c3543db425b89d28b17a4cd",
+      "model_sha256": "b083310d7ae1f360aeaa368784f91c6e43d6a7ece64ebe0b98bf1a8850c39741",
+      "functions": 12,
+      "entities": {
+        "block": 75,
+        "correlation": 422,
+        "edge": 69,
+        "function": 12,
+        "instruction": 173,
+        "ir": 346,
+        "pcode-op": 135,
+        "pcode-value": 205,
+        "text-span": 711,
+        "type": 18,
+        "variable": 109,
+        "xref": 18
+      },
+      "facts": 5892,
+      "unknown_claims": 3,
+      "issues_by_kind": {
+        "discrepancy": 19
+      },
+      "issues_by_code": {
+        "argument-location-disagreement": 19
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 5892
+      },
+      "metric_readiness": {
+        "type_claims": 484,
+        "cfg_edges": 69,
+        "instruction_samples": 173,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x64-O1-none",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "a07f4a6129b64e5b5618787e303571fa963908544ce4a4e09c4855cea5d0a42a",
+      "binary_sha256": "df4a4da004dceaa83cc395a99e2c36e281247ab3952e14f14cabfc3297b356f4",
+      "model_sha256": "ec44d8632a4ed4ab60b3fca490d7a773606d9f18c004f51a87573ced59004cf5",
+      "functions": 12,
+      "entities": {
+        "block": 60,
+        "correlation": 372,
+        "edge": 51,
+        "function": 12,
+        "instruction": 97,
+        "ir": 194,
+        "pcode-op": 143,
+        "pcode-value": 215,
+        "text-span": 652,
+        "type": 19,
+        "variable": 56,
+        "xref": 5
+      },
+      "facts": 4526,
+      "unknown_claims": 3,
+      "issues_by_kind": {
+        "discrepancy": 33
+      },
+      "issues_by_code": {
+        "argument-location-disagreement": 18,
+        "function-extent-disagreement": 2,
+        "pcode-address-not-in-rizin-sample": 13
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 4526
+      },
+      "metric_readiness": {
+        "type_claims": 375,
+        "cfg_edges": 51,
+        "instruction_samples": 97,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x64-O1-pdb",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "a07f4a6129b64e5b5618787e303571fa963908544ce4a4e09c4855cea5d0a42a",
+      "binary_sha256": "df4a4da004dceaa83cc395a99e2c36e281247ab3952e14f14cabfc3297b356f4",
+      "model_sha256": "9926035d6d53c9c3ec81b76900c19e5f362a55186c1a2b258795ca96f8625d90",
+      "functions": 12,
+      "entities": {
+        "block": 60,
+        "correlation": 372,
+        "edge": 51,
+        "function": 12,
+        "instruction": 97,
+        "ir": 194,
+        "pcode-op": 143,
+        "pcode-value": 215,
+        "text-span": 652,
+        "type": 19,
+        "variable": 56,
+        "xref": 5
+      },
+      "facts": 4526,
+      "unknown_claims": 3,
+      "issues_by_kind": {
+        "discrepancy": 33
+      },
+      "issues_by_code": {
+        "argument-location-disagreement": 18,
+        "function-extent-disagreement": 2,
+        "pcode-address-not-in-rizin-sample": 13
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 4526
+      },
+      "metric_readiness": {
+        "type_claims": 375,
+        "cfg_edges": 51,
+        "instruction_samples": 97,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x64-O2-none",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "2a9545bdee8be83f782fb4382b4d1b6c8d5b7d63f0229a924df6fd7a150ebbf8",
+      "binary_sha256": "ce194b22fe657d3f8846d0e113b07e1549cc12fff4ed1c67ed7a6bb3e93c3b40",
+      "model_sha256": "9ccde6f9778fd9a6e1ccb2ec1a0b782169405010317a3ade5c3b3e1b167adb21",
+      "functions": 12,
+      "entities": {
+        "block": 77,
+        "correlation": 594,
+        "edge": 73,
+        "function": 12,
+        "instruction": 151,
+        "ir": 302,
+        "pcode-op": 241,
+        "pcode-value": 349,
+        "text-span": 1004,
+        "type": 19,
+        "variable": 70,
+        "xref": 4
+      },
+      "facts": 6854,
+      "unknown_claims": 25,
+      "issues_by_kind": {
+        "discrepancy": 33,
+        "incomplete": 1
+      },
+      "issues_by_code": {
+        "argument-location-disagreement": 18,
+        "function-extent-disagreement": 2,
+        "pcode-address-not-in-rizin-sample": 13,
+        "pcode-block-identity-ambiguous": 1
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 6854
+      },
+      "metric_readiness": {
+        "type_claims": 573,
+        "cfg_edges": 73,
+        "instruction_samples": 151,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    },
+    {
+      "id": "x64-O2-pdb",
+      "revision": "r0",
+      "schema": "native-observation-v1",
+      "semantic_sha256": "2a9545bdee8be83f782fb4382b4d1b6c8d5b7d63f0229a924df6fd7a150ebbf8",
+      "binary_sha256": "ce194b22fe657d3f8846d0e113b07e1549cc12fff4ed1c67ed7a6bb3e93c3b40",
+      "model_sha256": "9423d6d2a78e3f910f9ae20c54109ee98f98dedd727fe125077c53624e9cfbb0",
+      "functions": 12,
+      "entities": {
+        "block": 77,
+        "correlation": 594,
+        "edge": 73,
+        "function": 12,
+        "instruction": 151,
+        "ir": 302,
+        "pcode-op": 241,
+        "pcode-value": 349,
+        "text-span": 1004,
+        "type": 19,
+        "variable": 70,
+        "xref": 4
+      },
+      "facts": 6854,
+      "unknown_claims": 25,
+      "issues_by_kind": {
+        "discrepancy": 33,
+        "incomplete": 1
+      },
+      "issues_by_code": {
+        "argument-location-disagreement": 18,
+        "function-extent-disagreement": 2,
+        "pcode-address-not-in-rizin-sample": 13,
+        "pcode-block-identity-ambiguous": 1
+      },
+      "unassigned_aoj_artifacts": 0,
+      "history": {
+        "added": 6854
+      },
+      "metric_readiness": {
+        "type_claims": 573,
+        "cfg_edges": 73,
+        "instruction_samples": 151,
+        "type_accuracy": null,
+        "cfg_accuracy": null,
+        "boundary_accuracy": null
+      }
+    }
+  ],
+  "implementation": {
+    "analyzer/native_model.py": "3e56136148c722c581495f84cc32ef8b9f21ccf81305204b7a490c71140425ca",
+    "analyzer/native_normalize.py": "6972223e477aa18a8458b4690e3da31c3600042a3fa595a660b22c268da12df1",
+    "analyzer/native_pcode.py": "694d78adf4146eea46802fa6d81a88d428cb3a88275e8378afd5dcfd0016eef4",
+    "analyzer/native_correlate.py": "9c911e42ea7d40a941d7c7ff92bdea5c385acc85c71015da633205464ff038f7",
+    "bench/native_observe.py": "6841792a03dc3fe21129759ffb0622c82448a5937a0d3c8db12ba749c660598e",
+    "analyzer/native_profile.py": "869e4f977f9b6f8f4d8854a1ef6eb0eaca93d806c258eda3bf71d2f6d7c14e26"
+  },
+  "functions": 144,
+  "semantic_equivalence": null
+}

@@ -1,0 +1,4660 @@
+{
+  "scope": "Finite source contracts; no source/PDB oracle input to C++ pass, no C rewriting",
+  "oracle_sha256": "a9f9b6fe501790465faa2f87bc2c6abdfd8c45f168eb50380defb81652befcb4",
+  "cases": [
+    {
+      "id": "x86-Od-none",
+      "input_model_sha256": "26ef8123520935a73bf1451ff76e985b2002fe55865d1bc049463ec9f3bd5e2d",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 39,
+          "calls": 6,
+          "constraint_transfers": 862,
+          "interprocedural_changed_slots": 4,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 4,
+          "typed_values": 133
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 7,
+        "stack_observations": 59
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 20,
+            "unknown": 3,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 18,
+            "unknown": 5,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "pointee_or_qualifier": 1,
+            "signedness": 2,
+            "aggregate_or_pointee": 4,
+            "unknown_scalar": 2,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 12,
+            "unknown": 5,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8484848484848485
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 12,
+            "unknown": 5,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 5,
+            "signedness": 2,
+            "void_or_return_value": 3,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 13,
+            "unknown": 10,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.696969696969697
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 13,
+            "unknown": 10,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.696969696969697
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 10,
+            "void_or_return_value": 5,
+            "pointee_or_qualifier": 1,
+            "signedness": 2,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 13,
+            "unknown": 4,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 13,
+            "unknown": 4,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 4,
+            "signedness": 2,
+            "void_or_return_value": 3,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 11,
+            "unknown": 6,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8181818181818182
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 15,
+            "incorrect": 10,
+            "unknown": 8,
+            "accuracy": 0.45454545454545453,
+            "coverage": 0.7575757575757576
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 6,
+            "signedness": 3,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "metadata-supported-leaf-void": 1,
+        "constraint-supported": 26,
+        "unknown": 6
+      },
+      "utility": {
+        "typed_slots_with_rejected_candidates": 8,
+        "stack_accesses": 0,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 48,
+        "stack_regions_with_size": 66,
+        "parameter_memory_uses": 8,
+        "parameter_memory_constant_offsets": 7,
+        "address_constant_offsets": 7,
+        "address_memory_operations": 10,
+        "address_parameter": 8,
+        "address_stack": 0,
+        "address_symbolic_offsets": 1,
+        "address_unresolved": 2,
+        "address_widened_offsets": 0
+      },
+      "limitations": {
+        "unknown-stack-argument-width": 1,
+        "parameter-location-or-register-class-mismatch": 1
+      },
+      "examples": [
+        {
+          "slot": "update_record:arg0",
+          "expected": "struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "indirect_apply:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:arg0",
+          "expected": "fnptr(int32,int32)->int32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "callback_signature"
+        },
+        {
+          "slot": "inline_transform:arg0",
+          "expected": "uint32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "signedness"
+        },
+        {
+          "slot": "read_padded:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "read_padded:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 104,
+          "call-return-address-not-proven": 1,
+          "phi-unbound-input-or-missing-definition": 2,
+          "address-base-unresolved": 5,
+          "indirect-effect-address-barrier": 1,
+          "addition-without-address-root": 2,
+          "cast-preserves-address-bits-not-types": 7,
+          "unsupported-address-operation": 1,
+          "memory-address-unresolved": 2,
+          "unknown-stack-argument-width": 1,
+          "parameter-location-or-register-class-mismatch": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 5,
+              "rejected": []
+            },
+            "function": "function:1616a1b5f6682bace7ef6a4c255e166581b119142cb2827b4aad6d5f98d27bc2",
+            "reason": "type-unknown",
+            "subject": "variable:6bd96dfa06d1bbfd9daa8fea84c2249ac18e30c0f87fa42c19361460ed106aec"
+          },
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:1bb2a18dbad84b2299adffce28e3f15d8d4d26a1344725a5552401fec8d3a977",
+            "reason": "type-unknown",
+            "subject": "variable:9f61c8f4dffb0651739015ce9ffa3dd72ee08437bd131420451bd0f95c000f53"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:252c55c75d4b635ce64f7d4108f6c39c0ca95a705b98f94a37ac60004fde91da:return",
+            "reason": "type-unknown",
+            "subject": "function:252c55c75d4b635ce64f7d4108f6c39c0ca95a705b98f94a37ac60004fde91da:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:26b60c0516d0f2e02d55d097b451b3dbc04f5a3861e89b4551252fe14b47933d:return",
+            "reason": "type-unknown",
+            "subject": "function:26b60c0516d0f2e02d55d097b451b3dbc04f5a3861e89b4551252fe14b47933d:return"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x86-Od-pdb",
+      "input_model_sha256": "415260508ec8df395d52941556875f901b18ecda5a5d017f3f177b4378c35429",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 39,
+          "calls": 6,
+          "constraint_transfers": 862,
+          "interprocedural_changed_slots": 4,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 4,
+          "typed_values": 133
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 7,
+        "stack_observations": 59
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 20,
+            "unknown": 3,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 18,
+            "unknown": 5,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "pointee_or_qualifier": 1,
+            "signedness": 2,
+            "aggregate_or_pointee": 4,
+            "unknown_scalar": 2,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 12,
+            "unknown": 5,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8484848484848485
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 12,
+            "unknown": 5,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 5,
+            "signedness": 2,
+            "void_or_return_value": 3,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 13,
+            "unknown": 10,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.696969696969697
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 13,
+            "unknown": 10,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.696969696969697
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 10,
+            "void_or_return_value": 5,
+            "pointee_or_qualifier": 1,
+            "signedness": 2,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 13,
+            "unknown": 4,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 13,
+            "unknown": 4,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 4,
+            "signedness": 2,
+            "void_or_return_value": 3,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 11,
+            "unknown": 6,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8181818181818182
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 15,
+            "incorrect": 10,
+            "unknown": 8,
+            "accuracy": 0.45454545454545453,
+            "coverage": 0.7575757575757576
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 6,
+            "signedness": 3,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "metadata-supported-leaf-void": 1,
+        "constraint-supported": 26,
+        "unknown": 6
+      },
+      "utility": {
+        "typed_slots_with_rejected_candidates": 8,
+        "stack_accesses": 0,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 48,
+        "stack_regions_with_size": 66,
+        "parameter_memory_uses": 8,
+        "parameter_memory_constant_offsets": 7,
+        "address_constant_offsets": 7,
+        "address_memory_operations": 10,
+        "address_parameter": 8,
+        "address_stack": 0,
+        "address_symbolic_offsets": 1,
+        "address_unresolved": 2,
+        "address_widened_offsets": 0
+      },
+      "limitations": {
+        "unknown-stack-argument-width": 1,
+        "parameter-location-or-register-class-mismatch": 1
+      },
+      "examples": [
+        {
+          "slot": "update_record:arg0",
+          "expected": "struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "indirect_apply:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:arg0",
+          "expected": "fnptr(int32,int32)->int32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "callback_signature"
+        },
+        {
+          "slot": "inline_transform:arg0",
+          "expected": "uint32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "signedness"
+        },
+        {
+          "slot": "read_padded:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "read_padded:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 104,
+          "call-return-address-not-proven": 1,
+          "phi-unbound-input-or-missing-definition": 2,
+          "address-base-unresolved": 5,
+          "indirect-effect-address-barrier": 1,
+          "addition-without-address-root": 2,
+          "cast-preserves-address-bits-not-types": 7,
+          "unsupported-address-operation": 1,
+          "memory-address-unresolved": 2,
+          "unknown-stack-argument-width": 1,
+          "parameter-location-or-register-class-mismatch": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 5,
+              "rejected": []
+            },
+            "function": "function:1616a1b5f6682bace7ef6a4c255e166581b119142cb2827b4aad6d5f98d27bc2",
+            "reason": "type-unknown",
+            "subject": "variable:6bd96dfa06d1bbfd9daa8fea84c2249ac18e30c0f87fa42c19361460ed106aec"
+          },
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:1bb2a18dbad84b2299adffce28e3f15d8d4d26a1344725a5552401fec8d3a977",
+            "reason": "type-unknown",
+            "subject": "variable:9f61c8f4dffb0651739015ce9ffa3dd72ee08437bd131420451bd0f95c000f53"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:252c55c75d4b635ce64f7d4108f6c39c0ca95a705b98f94a37ac60004fde91da:return",
+            "reason": "type-unknown",
+            "subject": "function:252c55c75d4b635ce64f7d4108f6c39c0ca95a705b98f94a37ac60004fde91da:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:26b60c0516d0f2e02d55d097b451b3dbc04f5a3861e89b4551252fe14b47933d:return",
+            "reason": "type-unknown",
+            "subject": "function:26b60c0516d0f2e02d55d097b451b3dbc04f5a3861e89b4551252fe14b47933d:return"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x86-O1-none",
+      "input_model_sha256": "722b33b5f55982aeb3abb4f7e5ae260558c07906d3fc47caff9a3cdbc414e225",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 42,
+          "calls": 4,
+          "constraint_transfers": 795,
+          "interprocedural_changed_slots": 1,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 2,
+          "typed_values": 136
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 46
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 20,
+            "unknown": 3,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 20,
+            "unknown": 3,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "unknown_scalar": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 15,
+            "incorrect": 12,
+            "unknown": 6,
+            "accuracy": 0.45454545454545453,
+            "coverage": 0.8181818181818182
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 14,
+            "incorrect": 11,
+            "unknown": 8,
+            "accuracy": 0.42424242424242425,
+            "coverage": 0.7575757575757576
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 6,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 12,
+            "unknown": 11,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.6666666666666666
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 12,
+            "unknown": 11,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.6666666666666666
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 10,
+            "void_or_return_value": 5,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 15,
+            "incorrect": 13,
+            "unknown": 5,
+            "accuracy": 0.45454545454545453,
+            "coverage": 0.8484848484848485
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 14,
+            "incorrect": 12,
+            "unknown": 7,
+            "accuracy": 0.42424242424242425,
+            "coverage": 0.7878787878787878
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 5,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 10,
+            "unknown": 7,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.7878787878787878
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 10,
+            "unknown": 10,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.696969696969697
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 7,
+            "signedness": 3,
+            "floating_class_or_carrier": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "constraint-supported": 26,
+        "unknown": 7,
+        "conflict": 1,
+        "metadata-supported-leaf-void": 1
+      },
+      "utility": {
+        "typed_slots_with_rejected_candidates": 8,
+        "parameter_memory_uses": 9,
+        "parameter_memory_constant_offsets": 8,
+        "address_constant_offsets": 8,
+        "address_memory_operations": 11,
+        "address_parameter": 9,
+        "address_stack": 0,
+        "address_symbolic_offsets": 1,
+        "address_unresolved": 2,
+        "address_widened_offsets": 0,
+        "stack_accesses": 0,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 25,
+        "stack_regions_with_size": 49
+      },
+      "limitations": {
+        "unknown-stack-argument-width": 3,
+        "parameter-location-or-register-class-mismatch": 4
+      },
+      "examples": [
+        {
+          "slot": "read_padded:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "read_padded:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "recursive_sum:return",
+          "expected": "uint32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "signedness"
+        },
+        {
+          "slot": "recursive_sum:arg0",
+          "expected": "uint32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "signedness"
+        },
+        {
+          "slot": "sum_values:arg0",
+          "expected": "const int32*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "pointee_or_qualifier"
+        },
+        {
+          "slot": "sum_values:arg1",
+          "expected": "uint32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 103,
+          "type-conflict": 1,
+          "address-base-unresolved": 4,
+          "call-return-address-not-proven": 1,
+          "cast-preserves-address-bits-not-types": 7,
+          "unsupported-address-operation": 1,
+          "indirect-effect-address-barrier": 1,
+          "phi-unbound-input-or-missing-definition": 2,
+          "addition-without-address-root": 2,
+          "memory-address-unresolved": 2,
+          "unknown-stack-argument-width": 3,
+          "parameter-location-or-register-class-mismatch": 4
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:0bc7a7c5765a30aa8bfaaaea8c0e09b1138595777e2b450e33d4c640457fc789:return",
+            "reason": "type-unknown",
+            "subject": "function:0bc7a7c5765a30aa8bfaaaea8c0e09b1138595777e2b450e33d4c640457fc789:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:465e932ab0f55df2135aa3ff207e2741cbb87bff0f6875f34395c99f7ade4dbb:return",
+            "reason": "type-unknown",
+            "subject": "function:465e932ab0f55df2135aa3ff207e2741cbb87bff0f6875f34395c99f7ade4dbb:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:54deef6f049cde5f4fa2f3bae20ea706fe391eb347646c993ce33799d0ab76b7:return",
+            "reason": "type-unknown",
+            "subject": "function:54deef6f049cde5f4fa2f3bae20ea706fe391eb347646c993ce33799d0ab76b7:return"
+          },
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 5,
+              "rejected": []
+            },
+            "function": "function:6a18cec2111cb96cbcf2d87a99baa9864b78813f51ccd5d5b5d316286a9b5695",
+            "reason": "type-unknown",
+            "subject": "variable:0f6c4e386f023f841464914cc80e3ac1def716387d71b37cdb4182bc24edc176"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x86-O1-pdb",
+      "input_model_sha256": "1916b2d25522568a46b7ff4d781b4dbc75c258534ffcfff1814ff60aa337ad4b",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 42,
+          "calls": 4,
+          "constraint_transfers": 795,
+          "interprocedural_changed_slots": 1,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 2,
+          "typed_values": 136
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 46
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 20,
+            "unknown": 3,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 20,
+            "unknown": 3,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "unknown_scalar": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 15,
+            "incorrect": 12,
+            "unknown": 6,
+            "accuracy": 0.45454545454545453,
+            "coverage": 0.8181818181818182
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 14,
+            "incorrect": 11,
+            "unknown": 8,
+            "accuracy": 0.42424242424242425,
+            "coverage": 0.7575757575757576
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 6,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 12,
+            "unknown": 11,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.6666666666666666
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 12,
+            "unknown": 11,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.6666666666666666
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 10,
+            "void_or_return_value": 5,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 15,
+            "incorrect": 13,
+            "unknown": 5,
+            "accuracy": 0.45454545454545453,
+            "coverage": 0.8484848484848485
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 14,
+            "incorrect": 12,
+            "unknown": 7,
+            "accuracy": 0.42424242424242425,
+            "coverage": 0.7878787878787878
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 5,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 10,
+            "unknown": 7,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.7878787878787878
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 10,
+            "unknown": 10,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.696969696969697
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 7,
+            "signedness": 3,
+            "floating_class_or_carrier": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "constraint-supported": 26,
+        "unknown": 7,
+        "conflict": 1,
+        "metadata-supported-leaf-void": 1
+      },
+      "utility": {
+        "typed_slots_with_rejected_candidates": 8,
+        "parameter_memory_uses": 9,
+        "parameter_memory_constant_offsets": 8,
+        "address_constant_offsets": 8,
+        "address_memory_operations": 11,
+        "address_parameter": 9,
+        "address_stack": 0,
+        "address_symbolic_offsets": 1,
+        "address_unresolved": 2,
+        "address_widened_offsets": 0,
+        "stack_accesses": 0,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 25,
+        "stack_regions_with_size": 49
+      },
+      "limitations": {
+        "unknown-stack-argument-width": 3,
+        "parameter-location-or-register-class-mismatch": 4
+      },
+      "examples": [
+        {
+          "slot": "read_padded:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "read_padded:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "recursive_sum:return",
+          "expected": "uint32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "signedness"
+        },
+        {
+          "slot": "recursive_sum:arg0",
+          "expected": "uint32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "signedness"
+        },
+        {
+          "slot": "sum_values:arg0",
+          "expected": "const int32*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "pointee_or_qualifier"
+        },
+        {
+          "slot": "sum_values:arg1",
+          "expected": "uint32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 103,
+          "type-conflict": 1,
+          "address-base-unresolved": 4,
+          "call-return-address-not-proven": 1,
+          "cast-preserves-address-bits-not-types": 7,
+          "unsupported-address-operation": 1,
+          "indirect-effect-address-barrier": 1,
+          "phi-unbound-input-or-missing-definition": 2,
+          "addition-without-address-root": 2,
+          "memory-address-unresolved": 2,
+          "unknown-stack-argument-width": 3,
+          "parameter-location-or-register-class-mismatch": 4
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:0bc7a7c5765a30aa8bfaaaea8c0e09b1138595777e2b450e33d4c640457fc789:return",
+            "reason": "type-unknown",
+            "subject": "function:0bc7a7c5765a30aa8bfaaaea8c0e09b1138595777e2b450e33d4c640457fc789:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:465e932ab0f55df2135aa3ff207e2741cbb87bff0f6875f34395c99f7ade4dbb:return",
+            "reason": "type-unknown",
+            "subject": "function:465e932ab0f55df2135aa3ff207e2741cbb87bff0f6875f34395c99f7ade4dbb:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:54deef6f049cde5f4fa2f3bae20ea706fe391eb347646c993ce33799d0ab76b7:return",
+            "reason": "type-unknown",
+            "subject": "function:54deef6f049cde5f4fa2f3bae20ea706fe391eb347646c993ce33799d0ab76b7:return"
+          },
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 5,
+              "rejected": []
+            },
+            "function": "function:6a18cec2111cb96cbcf2d87a99baa9864b78813f51ccd5d5b5d316286a9b5695",
+            "reason": "type-unknown",
+            "subject": "variable:0f6c4e386f023f841464914cc80e3ac1def716387d71b37cdb4182bc24edc176"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x86-O2-none",
+      "input_model_sha256": "1c14297c86a7284ef2ffece303e348ea91e0070826915ea45c9058a32e4e41f0",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 67,
+          "calls": 4,
+          "constraint_transfers": 1584,
+          "interprocedural_changed_slots": 3,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 3,
+          "typed_values": 227
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 50
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 11,
+            "incorrect": 20,
+            "unknown": 2,
+            "accuracy": 0.3333333333333333,
+            "coverage": 0.9393939393939394
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 9,
+            "incorrect": 20,
+            "unknown": 4,
+            "accuracy": 0.2727272727272727,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "pointee_or_qualifier": 1,
+            "unknown_scalar": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 12,
+            "unknown": 5,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8484848484848485
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 11,
+            "unknown": 9,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.7272727272727273
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 5,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 12,
+            "unknown": 11,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.6666666666666666
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 9,
+            "incorrect": 1,
+            "unknown": 2,
+            "accuracy": 0.75,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 8,
+            "incorrect": 12,
+            "unknown": 13,
+            "accuracy": 0.24242424242424243,
+            "coverage": 0.6060606060606061
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 10,
+            "void_or_return_value": 5,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 13,
+            "unknown": 4,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 12,
+            "unknown": 8,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.7575757575757576
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 4,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 10,
+            "unknown": 7,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.7878787878787878
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 1,
+            "unknown": 1,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 10,
+            "unknown": 10,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.696969696969697
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 7,
+            "signedness": 3,
+            "floating_class_or_carrier": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "unknown": 8,
+        "constraint-supported": 26,
+        "metadata-supported-leaf-void": 1,
+        "conflict": 1
+      },
+      "utility": {
+        "stack_accesses": 0,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 25,
+        "stack_regions_with_size": 49,
+        "address_constant_offsets": 8,
+        "address_memory_operations": 21,
+        "address_parameter": 19,
+        "address_stack": 0,
+        "address_symbolic_offsets": 11,
+        "address_unresolved": 2,
+        "address_widened_offsets": 0,
+        "parameter_memory_uses": 19,
+        "parameter_memory_constant_offsets": 8,
+        "typed_slots_with_rejected_candidates": 8
+      },
+      "limitations": {
+        "unknown-stack-argument-width": 2,
+        "parameter-location-or-register-class-mismatch": 3
+      },
+      "examples": [
+        {
+          "slot": "tail_forward:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "tail_forward:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "indirect_apply:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:arg0",
+          "expected": "fnptr(int32,int32)->int32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "callback_signature"
+        },
+        {
+          "slot": "call_chain:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "call_chain:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 138,
+          "type-conflict": 1,
+          "address-base-unresolved": 4,
+          "unsupported-address-operation": 5,
+          "call-return-address-not-proven": 1,
+          "cast-preserves-address-bits-not-types": 11,
+          "phi-unbound-input-or-missing-definition": 2,
+          "addition-without-address-root": 2,
+          "indirect-effect-address-barrier": 1,
+          "memory-address-unresolved": 2,
+          "unknown-stack-argument-width": 2,
+          "parameter-location-or-register-class-mismatch": 3
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "int32"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:1c04a027f6a267206942a5d13ffc68cf15a3af11d1b586ccf030b116ed30c241",
+            "reason": "type-unknown",
+            "subject": "variable:5ea9d27c09854d385ff72fa870924559af062cb89cd4649bba39d46af49af357"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:21726f111472b9359844674e92080fb1eb8ac8ecd5da4140d7b62c57816f2b7f:return",
+            "reason": "type-unknown",
+            "subject": "function:21726f111472b9359844674e92080fb1eb8ac8ecd5da4140d7b62c57816f2b7f:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:26b78c1076dc36e2145c951a9f0b928454308662764893f52109be59b593867a:return",
+            "reason": "type-unknown",
+            "subject": "function:26b78c1076dc36e2145c951a9f0b928454308662764893f52109be59b593867a:return"
+          },
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 1,
+              "rejected": []
+            },
+            "function": "function:7cf5f1a249bc8dbe1fb6aa4d4571651210573a73e6e73e5b9b79026d62202327",
+            "reason": "type-unknown",
+            "subject": "variable:456d050ba907f5cb3a2ff32e5c743205e16e68c531c585536bee53ef226f516d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x86-O2-pdb",
+      "input_model_sha256": "b0e76bdb40910c01360f24adfd264600fb4ba35668ccafa0be64022b1bab6ce7",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 67,
+          "calls": 4,
+          "constraint_transfers": 1584,
+          "interprocedural_changed_slots": 3,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 3,
+          "typed_values": 227
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 50
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 11,
+            "incorrect": 20,
+            "unknown": 2,
+            "accuracy": 0.3333333333333333,
+            "coverage": 0.9393939393939394
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 9,
+            "incorrect": 20,
+            "unknown": 4,
+            "accuracy": 0.2727272727272727,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "pointee_or_qualifier": 1,
+            "unknown_scalar": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 12,
+            "unknown": 5,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8484848484848485
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 11,
+            "unknown": 9,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.7272727272727273
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 5,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 10,
+            "incorrect": 12,
+            "unknown": 11,
+            "accuracy": 0.30303030303030304,
+            "coverage": 0.6666666666666666
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 9,
+            "incorrect": 1,
+            "unknown": 2,
+            "accuracy": 0.75,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 8,
+            "incorrect": 12,
+            "unknown": 13,
+            "accuracy": 0.24242424242424243,
+            "coverage": 0.6060606060606061
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 10,
+            "void_or_return_value": 5,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "signedness": 2,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 13,
+            "unknown": 4,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 12,
+            "unknown": 8,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.7575757575757576
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 4,
+            "signedness": 3,
+            "void_or_return_value": 2,
+            "floating_class_or_carrier": 2,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 16,
+            "incorrect": 10,
+            "unknown": 7,
+            "accuracy": 0.48484848484848486,
+            "coverage": 0.7878787878787878
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 1,
+            "unknown": 1,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 13,
+            "incorrect": 10,
+            "unknown": 10,
+            "accuracy": 0.3939393939393939,
+            "coverage": 0.696969696969697
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 7,
+            "signedness": 3,
+            "floating_class_or_carrier": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "unknown": 8,
+        "constraint-supported": 26,
+        "metadata-supported-leaf-void": 1,
+        "conflict": 1
+      },
+      "utility": {
+        "stack_accesses": 0,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 25,
+        "stack_regions_with_size": 49,
+        "address_constant_offsets": 8,
+        "address_memory_operations": 21,
+        "address_parameter": 19,
+        "address_stack": 0,
+        "address_symbolic_offsets": 11,
+        "address_unresolved": 2,
+        "address_widened_offsets": 0,
+        "parameter_memory_uses": 19,
+        "parameter_memory_constant_offsets": 8,
+        "typed_slots_with_rejected_candidates": 8
+      },
+      "limitations": {
+        "unknown-stack-argument-width": 2,
+        "parameter-location-or-register-class-mismatch": 3
+      },
+      "examples": [
+        {
+          "slot": "tail_forward:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "tail_forward:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "indirect_apply:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:arg0",
+          "expected": "fnptr(int32,int32)->int32",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "callback_signature"
+        },
+        {
+          "slot": "call_chain:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "call_chain:arg0",
+          "expected": "const struct Record*",
+          "actual": "int32",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "aggregate_or_pointee"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 138,
+          "type-conflict": 1,
+          "address-base-unresolved": 4,
+          "unsupported-address-operation": 5,
+          "call-return-address-not-proven": 1,
+          "cast-preserves-address-bits-not-types": 11,
+          "phi-unbound-input-or-missing-definition": 2,
+          "addition-without-address-root": 2,
+          "indirect-effect-address-barrier": 1,
+          "memory-address-unresolved": 2,
+          "unknown-stack-argument-width": 2,
+          "parameter-location-or-register-class-mismatch": 3
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "int32"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:1c04a027f6a267206942a5d13ffc68cf15a3af11d1b586ccf030b116ed30c241",
+            "reason": "type-unknown",
+            "subject": "variable:5ea9d27c09854d385ff72fa870924559af062cb89cd4649bba39d46af49af357"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:21726f111472b9359844674e92080fb1eb8ac8ecd5da4140d7b62c57816f2b7f:return",
+            "reason": "type-unknown",
+            "subject": "function:21726f111472b9359844674e92080fb1eb8ac8ecd5da4140d7b62c57816f2b7f:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:26b78c1076dc36e2145c951a9f0b928454308662764893f52109be59b593867a:return",
+            "reason": "type-unknown",
+            "subject": "function:26b78c1076dc36e2145c951a9f0b928454308662764893f52109be59b593867a:return"
+          },
+          {
+            "detail": {
+              "candidates": [],
+              "carrier_bytes": [
+                4
+              ],
+              "classes": 1,
+              "rejected": []
+            },
+            "function": "function:7cf5f1a249bc8dbe1fb6aa4d4571651210573a73e6e73e5b9b79026d62202327",
+            "reason": "type-unknown",
+            "subject": "variable:456d050ba907f5cb3a2ff32e5c743205e16e68c531c585536bee53ef226f516d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x64-Od-none",
+      "input_model_sha256": "f4901ed3e2d9175ad7942b97d5dbf2f8f6eeeed9c757308c327c2a4e5c13a3ed",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 38,
+          "calls": 6,
+          "constraint_transfers": 849,
+          "interprocedural_changed_slots": 7,
+          "interprocedural_gained_types": 1,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 4,
+          "typed_values": 139
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 7,
+        "stack_observations": 57
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 30,
+            "unknown": 2,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.9393939393939394
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 27,
+            "unknown": 5,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "integer_width_or_class": 12,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1,
+            "unknown_scalar": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 23,
+            "unknown": 3,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 21,
+            "unknown": 5,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 3,
+            "signedness": 1,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 13,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 12,
+            "void_or_return_value": 4,
+            "pointee_or_qualifier": 1,
+            "integer_width_or_class": 10,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 23,
+            "unknown": 3,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 21,
+            "unknown": 5,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 3,
+            "signedness": 1,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 13,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 11,
+            "unknown": 15,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.5454545454545454
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 1,
+            "unknown": 1,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 11,
+            "unknown": 15,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.5454545454545454
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 15,
+            "signedness": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "integer_width_or_class": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "constraint-supported": 17,
+        "source-width-underdetermined": 9,
+        "unknown": 8,
+        "metadata-supported-leaf-void": 1,
+        "operation-supported": 1
+      },
+      "utility": {
+        "address_constant_offsets": 4,
+        "address_memory_operations": 7,
+        "address_parameter": 5,
+        "address_stack": 2,
+        "address_symbolic_offsets": 3,
+        "address_unresolved": 0,
+        "address_widened_offsets": 0,
+        "typed_slots_with_rejected_candidates": 8,
+        "parameter_memory_uses": 5,
+        "parameter_memory_constant_offsets": 4,
+        "stack_accesses": 2,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 23,
+        "stack_regions_with_size": 21
+      },
+      "limitations": {
+        "x64-unbound-xmm-input-versus-parameter-bank": 1
+      },
+      "examples": [
+        {
+          "slot": "sum_values:arg0",
+          "expected": "const int32*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "pointee_or_qualifier"
+        },
+        {
+          "slot": "sum_values:arg1",
+          "expected": "uint32",
+          "actual": null,
+          "state": "source-width-underdetermined",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:arg0",
+          "expected": "fnptr(int32,int32)->int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "callback_signature"
+        },
+        {
+          "slot": "indirect_apply:arg1",
+          "expected": "int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        },
+        {
+          "slot": "indirect_apply:arg2",
+          "expected": "int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-source-width-underdetermined": 18,
+          "type-unknown": 163,
+          "unsupported-address-operation": 9,
+          "indirect-effect-address-barrier": 3,
+          "cast-preserves-address-bits-not-types": 9,
+          "x64-unbound-xmm-input-versus-parameter-bank": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:42be93f0da2791fce749cdb6b0ed15ea7685276900a4bf524a778f5a50554f07",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:8ae40ece6c886010da4cff8aaa18a2ce9cb95d0cf597ba3d44f0642185eb6150"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:5df311c2b6cf90f70f61ef876ecd3307c2a501261f0fb7966ecb95aa06afbe3d",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:0f15ca5d764a1be0fb07f7c9679daf5d7151e0593580e4ad9c6ac18ba428c831"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:5eccb3465ec9ba4c1467118842294af6ce0335e1256dbdaef3c541f649fecc47:return",
+            "reason": "type-unknown",
+            "subject": "function:5eccb3465ec9ba4c1467118842294af6ce0335e1256dbdaef3c541f649fecc47:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:5eccb3465ec9ba4c1467118842294af6ce0335e1256dbdaef3c541f649fecc47",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:d59e142d5764f488549fa520d355904f61a7f6033adc8c09f4be6029a77bdea8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x64-Od-pdb",
+      "input_model_sha256": "b083310d7ae1f360aeaa368784f91c6e43d6a7ece64ebe0b98bf1a8850c39741",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 38,
+          "calls": 6,
+          "constraint_transfers": 849,
+          "interprocedural_changed_slots": 7,
+          "interprocedural_gained_types": 1,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 4,
+          "typed_values": 139
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 7,
+        "stack_observations": 57
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 30,
+            "unknown": 2,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.9393939393939394
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 27,
+            "unknown": 5,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "integer_width_or_class": 12,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1,
+            "unknown_scalar": 2
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 23,
+            "unknown": 3,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 21,
+            "unknown": 5,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 3,
+            "signedness": 1,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 13,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 12,
+            "void_or_return_value": 4,
+            "pointee_or_qualifier": 1,
+            "integer_width_or_class": 10,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 23,
+            "unknown": 3,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 1,
+            "unknown": 0,
+            "accuracy": 0.9166666666666666,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 21,
+            "unknown": 5,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8484848484848485
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 3,
+            "signedness": 1,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 13,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 11,
+            "unknown": 15,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.5454545454545454
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 1,
+            "unknown": 1,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 11,
+            "unknown": 15,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.5454545454545454
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 15,
+            "signedness": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "integer_width_or_class": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "constraint-supported": 17,
+        "source-width-underdetermined": 9,
+        "unknown": 8,
+        "metadata-supported-leaf-void": 1,
+        "operation-supported": 1
+      },
+      "utility": {
+        "address_constant_offsets": 4,
+        "address_memory_operations": 7,
+        "address_parameter": 5,
+        "address_stack": 2,
+        "address_symbolic_offsets": 3,
+        "address_unresolved": 0,
+        "address_widened_offsets": 0,
+        "typed_slots_with_rejected_candidates": 8,
+        "parameter_memory_uses": 5,
+        "parameter_memory_constant_offsets": 4,
+        "stack_accesses": 2,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 23,
+        "stack_regions_with_size": 21
+      },
+      "limitations": {
+        "x64-unbound-xmm-input-versus-parameter-bank": 1
+      },
+      "examples": [
+        {
+          "slot": "sum_values:arg0",
+          "expected": "const int32*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "pointee_or_qualifier"
+        },
+        {
+          "slot": "sum_values:arg1",
+          "expected": "uint32",
+          "actual": null,
+          "state": "source-width-underdetermined",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "indirect_apply:arg0",
+          "expected": "fnptr(int32,int32)->int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "callback_signature"
+        },
+        {
+          "slot": "indirect_apply:arg1",
+          "expected": "int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        },
+        {
+          "slot": "indirect_apply:arg2",
+          "expected": "int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-source-width-underdetermined": 18,
+          "type-unknown": 163,
+          "unsupported-address-operation": 9,
+          "indirect-effect-address-barrier": 3,
+          "cast-preserves-address-bits-not-types": 9,
+          "x64-unbound-xmm-input-versus-parameter-bank": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:42be93f0da2791fce749cdb6b0ed15ea7685276900a4bf524a778f5a50554f07",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:8ae40ece6c886010da4cff8aaa18a2ce9cb95d0cf597ba3d44f0642185eb6150"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:5df311c2b6cf90f70f61ef876ecd3307c2a501261f0fb7966ecb95aa06afbe3d",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:0f15ca5d764a1be0fb07f7c9679daf5d7151e0593580e4ad9c6ac18ba428c831"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:5eccb3465ec9ba4c1467118842294af6ce0335e1256dbdaef3c541f649fecc47:return",
+            "reason": "type-unknown",
+            "subject": "function:5eccb3465ec9ba4c1467118842294af6ce0335e1256dbdaef3c541f649fecc47:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:5eccb3465ec9ba4c1467118842294af6ce0335e1256dbdaef3c541f649fecc47",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:d59e142d5764f488549fa520d355904f61a7f6033adc8c09f4be6029a77bdea8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x64-O1-none",
+      "input_model_sha256": "ec44d8632a4ed4ab60b3fca490d7a773606d9f18c004f51a87573ced59004cf5",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 31,
+          "calls": 3,
+          "constraint_transfers": 956,
+          "interprocedural_changed_slots": 3,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 2,
+          "typed_values": 158
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 3
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 29,
+            "unknown": 3,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 28,
+            "unknown": 4,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "unknown_scalar": 3,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 12,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 7,
+            "unknown_scalar": 12,
+            "signedness": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "unknown": 5,
+        "constraint-supported": 19,
+        "operation-supported": 1,
+        "source-width-underdetermined": 7,
+        "metadata-supported-leaf-void": 1
+      },
+      "utility": {
+        "address_constant_offsets": 5,
+        "address_memory_operations": 8,
+        "address_parameter": 6,
+        "address_stack": 2,
+        "address_symbolic_offsets": 3,
+        "address_unresolved": 0,
+        "address_widened_offsets": 0,
+        "stack_accesses": 2,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 0,
+        "stack_regions_with_size": 2,
+        "parameter_memory_uses": 6,
+        "parameter_memory_constant_offsets": 5,
+        "typed_slots_with_rejected_candidates": 9
+      },
+      "limitations": {
+        "x64-unbound-xmm-input-versus-parameter-bank": 1
+      },
+      "examples": [
+        {
+          "slot": "tail_forward:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "tail_forward:arg0",
+          "expected": "const struct Record*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "call_chain:return",
+          "expected": "int32",
+          "actual": "uint64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        },
+        {
+          "slot": "call_chain:arg0",
+          "expected": "const struct Record*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "call_chain:arg1",
+          "expected": "int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        },
+        {
+          "slot": "weighted_value:arg0",
+          "expected": "float64",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 103,
+          "type-source-width-underdetermined": 14,
+          "unsupported-address-operation": 6,
+          "address-output-width-not-pointer-width": 1,
+          "cast-preserves-address-bits-not-types": 7,
+          "phi-unbound-input-or-missing-definition": 1,
+          "x64-unbound-xmm-input-versus-parameter-bank": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:24f353ad3bdbf4304e8183de9b27f296af2ab416c3fd88f018d80680bb39ad1c:return",
+            "reason": "type-unknown",
+            "subject": "function:24f353ad3bdbf4304e8183de9b27f296af2ab416c3fd88f018d80680bb39ad1c:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "uint64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:598596ba38b384b5a04dcce5b80db6d22ccb4cf6ef8e479d14c3ac72c92c5729",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:f35fb13dc8fa3890b9d9cc14c82d5ebf4d5de1567768d96c0abf3b618a678b3b"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:598596ba38b384b5a04dcce5b80db6d22ccb4cf6ef8e479d14c3ac72c92c5729",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:c8aceeaeb92294bc9e0c0afa7ac7b1c46f4a003c6e190f969fda8f6ed3858f33"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:5b3e662a36d3f1568cebd94d16bbda914b51f2c6f807dcdbe70424a9a9ed27f5",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:3d4beb4328c7b9eace7d52df02f9e81c7ec5d85f5e7a70af2ee1082a6ecf1190"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x64-O1-pdb",
+      "input_model_sha256": "9926035d6d53c9c3ec81b76900c19e5f362a55186c1a2b258795ca96f8625d90",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 31,
+          "calls": 3,
+          "constraint_transfers": 956,
+          "interprocedural_changed_slots": 3,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 2,
+          "typed_values": 158
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 3
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 29,
+            "unknown": 3,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 28,
+            "unknown": 4,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "unknown_scalar": 3,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 12,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 7,
+            "unknown_scalar": 12,
+            "signedness": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "unknown": 5,
+        "constraint-supported": 19,
+        "operation-supported": 1,
+        "source-width-underdetermined": 7,
+        "metadata-supported-leaf-void": 1
+      },
+      "utility": {
+        "address_constant_offsets": 5,
+        "address_memory_operations": 8,
+        "address_parameter": 6,
+        "address_stack": 2,
+        "address_symbolic_offsets": 3,
+        "address_unresolved": 0,
+        "address_widened_offsets": 0,
+        "stack_accesses": 2,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 0,
+        "stack_regions_with_size": 2,
+        "parameter_memory_uses": 6,
+        "parameter_memory_constant_offsets": 5,
+        "typed_slots_with_rejected_candidates": 9
+      },
+      "limitations": {
+        "x64-unbound-xmm-input-versus-parameter-bank": 1
+      },
+      "examples": [
+        {
+          "slot": "tail_forward:return",
+          "expected": "int32",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [
+            4
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "tail_forward:arg0",
+          "expected": "const struct Record*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "call_chain:return",
+          "expected": "int32",
+          "actual": "uint64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        },
+        {
+          "slot": "call_chain:arg0",
+          "expected": "const struct Record*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "call_chain:arg1",
+          "expected": "int32",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        },
+        {
+          "slot": "weighted_value:arg0",
+          "expected": "float64",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-unknown": 103,
+          "type-source-width-underdetermined": 14,
+          "unsupported-address-operation": 6,
+          "address-output-width-not-pointer-width": 1,
+          "cast-preserves-address-bits-not-types": 7,
+          "phi-unbound-input-or-missing-definition": 1,
+          "x64-unbound-xmm-input-versus-parameter-bank": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:24f353ad3bdbf4304e8183de9b27f296af2ab416c3fd88f018d80680bb39ad1c:return",
+            "reason": "type-unknown",
+            "subject": "function:24f353ad3bdbf4304e8183de9b27f296af2ab416c3fd88f018d80680bb39ad1c:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "uint64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:598596ba38b384b5a04dcce5b80db6d22ccb4cf6ef8e479d14c3ac72c92c5729",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:f35fb13dc8fa3890b9d9cc14c82d5ebf4d5de1567768d96c0abf3b618a678b3b"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:598596ba38b384b5a04dcce5b80db6d22ccb4cf6ef8e479d14c3ac72c92c5729",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:c8aceeaeb92294bc9e0c0afa7ac7b1c46f4a003c6e190f969fda8f6ed3858f33"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:5b3e662a36d3f1568cebd94d16bbda914b51f2c6f807dcdbe70424a9a9ed27f5",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:3d4beb4328c7b9eace7d52df02f9e81c7ec5d85f5e7a70af2ee1082a6ecf1190"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x64-O2-none",
+      "input_model_sha256": "9ccde6f9778fd9a6e1ccb2ec1a0b782169405010317a3ade5c3b3e1b167adb21",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 60,
+          "calls": 3,
+          "constraint_transfers": 1713,
+          "interprocedural_changed_slots": 3,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 2,
+          "typed_values": 261
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 7
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 29,
+            "unknown": 3,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 28,
+            "unknown": 4,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "unknown_scalar": 3,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 12,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 7,
+            "unknown_scalar": 12,
+            "signedness": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "constraint-supported": 19,
+        "operation-supported": 1,
+        "unknown": 5,
+        "source-width-underdetermined": 7,
+        "metadata-supported-leaf-void": 1
+      },
+      "utility": {
+        "address_constant_offsets": 5,
+        "address_memory_operations": 18,
+        "address_parameter": 16,
+        "address_stack": 2,
+        "address_symbolic_offsets": 13,
+        "address_unresolved": 0,
+        "address_widened_offsets": 0,
+        "typed_slots_with_rejected_candidates": 9,
+        "stack_accesses": 2,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 0,
+        "stack_regions_with_size": 2,
+        "parameter_memory_uses": 16,
+        "parameter_memory_constant_offsets": 5
+      },
+      "limitations": {
+        "x64-unbound-xmm-input-versus-parameter-bank": 1
+      },
+      "examples": [
+        {
+          "slot": "weighted_value:arg0",
+          "expected": "float64",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "weighted_value:arg1",
+          "expected": "float64",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "weighted_value:arg2",
+          "expected": "int32",
+          "actual": null,
+          "state": "source-width-underdetermined",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "update_record:arg0",
+          "expected": "struct Record*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "update_record:arg1",
+          "expected": "int32",
+          "actual": null,
+          "state": "source-width-underdetermined",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "choose_min:return",
+          "expected": "int32",
+          "actual": "uint64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-source-width-underdetermined": 14,
+          "type-unknown": 148,
+          "unsupported-address-operation": 10,
+          "cast-preserves-address-bits-not-types": 11,
+          "address-output-width-not-pointer-width": 1,
+          "phi-unsupported-address-operation": 1,
+          "phi-unbound-input-or-missing-definition": 1,
+          "x64-unbound-xmm-input-versus-parameter-bank": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "uint64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:0d602f57fc7f8dc9e14d63199ed8fbed49a1dcff8a2bc0676319cd70772c410f",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:069ed0fdcf7554d014a403f446952f0e49cc224a4cbd96d30964079625c082c9"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:1e2359ad5d6d5042d250c7bfd071249fa0dc22e3aa74cf664c4ee4e398b53659:return",
+            "reason": "type-unknown",
+            "subject": "function:1e2359ad5d6d5042d250c7bfd071249fa0dc22e3aa74cf664c4ee4e398b53659:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:1e2359ad5d6d5042d250c7bfd071249fa0dc22e3aa74cf664c4ee4e398b53659",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:f73eeaa467749264b0b69d13d89820e125f60e10a82f5eb815603aa7ca959c48"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:2b3e107ef33b2688d152de96b52f816d2db24bd21e35c4d1796e598f5fba499a",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:ddf9aa89311be605ba04b1b603af2952a92140bba25e31d47b3ca8c604a468b7"
+          }
+        ]
+      }
+    },
+    {
+      "id": "x64-O2-pdb",
+      "input_model_sha256": "9423d6d2a78e3f910f9ae20c54109ee98f98dedd727fe125077c53624e9cfbb0",
+      "base_unchanged": true,
+      "pass": {
+        "applied_to_decompiler": false,
+        "flow": {
+          "address_transfers": 60,
+          "calls": 3,
+          "constraint_transfers": 1713,
+          "interprocedural_changed_slots": 3,
+          "interprocedural_gained_types": 0,
+          "interprocedural_lost_types": 0,
+          "propagated_calls": 2,
+          "typed_values": 261
+        },
+        "functions": 12,
+        "scope": "ssa-abi-cfg-constraints",
+        "signature_conflicts": 8,
+        "stack_observations": 7
+      },
+      "views": {
+        "rizin": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 29,
+            "unknown": 3,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.9090909090909091
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 2,
+            "unknown": 0,
+            "accuracy": 0.8333333333333334,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 28,
+            "unknown": 4,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "void_or_return_value": 11,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "unknown_scalar": 3,
+            "callback_signature": 1,
+            "floating_class_or_carrier": 1
+          }
+        },
+        "ghidra": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "consensus": {
+          "types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 10,
+            "incorrect": 0,
+            "unknown": 2,
+            "accuracy": 0.8333333333333334,
+            "coverage": 0.8333333333333334
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 1,
+            "incorrect": 20,
+            "unknown": 12,
+            "accuracy": 0.030303030303030304,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "unknown_scalar": 12,
+            "void_or_return_value": 3,
+            "integer_width_or_class": 11,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "ghidra_extended": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 12,
+            "incorrect": 0,
+            "unknown": 0,
+            "accuracy": 1.0,
+            "coverage": 1.0
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 22,
+            "unknown": 4,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.8787878787878788
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 14,
+            "unknown_scalar": 4,
+            "signedness": 1,
+            "void_or_return_value": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        },
+        "constraints": {
+          "types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "argument_counts": {
+            "expected": 12,
+            "correct": 11,
+            "incorrect": 0,
+            "unknown": 1,
+            "accuracy": 0.9166666666666666,
+            "coverage": 0.9166666666666666
+          },
+          "aligned_types": {
+            "expected": 33,
+            "correct": 7,
+            "incorrect": 14,
+            "unknown": 12,
+            "accuracy": 0.21212121212121213,
+            "coverage": 0.6363636363636364
+          },
+          "mismatch_symptoms": {
+            "integer_width_or_class": 7,
+            "unknown_scalar": 12,
+            "signedness": 1,
+            "pointee_or_qualifier": 1,
+            "aggregate_or_pointee": 4,
+            "callback_signature": 1
+          }
+        }
+      },
+      "states": {
+        "constraint-supported": 19,
+        "operation-supported": 1,
+        "unknown": 5,
+        "source-width-underdetermined": 7,
+        "metadata-supported-leaf-void": 1
+      },
+      "utility": {
+        "address_constant_offsets": 5,
+        "address_memory_operations": 18,
+        "address_parameter": 16,
+        "address_stack": 2,
+        "address_symbolic_offsets": 13,
+        "address_unresolved": 0,
+        "address_widened_offsets": 0,
+        "typed_slots_with_rejected_candidates": 9,
+        "stack_accesses": 2,
+        "stack_constant_accesses": 0,
+        "stack_overlap_pairs": 0,
+        "stack_regions_with_size": 2,
+        "parameter_memory_uses": 16,
+        "parameter_memory_constant_offsets": 5
+      },
+      "limitations": {
+        "x64-unbound-xmm-input-versus-parameter-bank": 1
+      },
+      "examples": [
+        {
+          "slot": "weighted_value:arg0",
+          "expected": "float64",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "weighted_value:arg1",
+          "expected": "float64",
+          "actual": null,
+          "state": "unknown",
+          "carrier_bytes": [],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "weighted_value:arg2",
+          "expected": "int32",
+          "actual": null,
+          "state": "source-width-underdetermined",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "update_record:arg0",
+          "expected": "struct Record*",
+          "actual": "int64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "aggregate_or_pointee"
+        },
+        {
+          "slot": "update_record:arg1",
+          "expected": "int32",
+          "actual": null,
+          "state": "source-width-underdetermined",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "unknown_scalar"
+        },
+        {
+          "slot": "choose_min:return",
+          "expected": "int32",
+          "actual": "uint64",
+          "state": "constraint-supported",
+          "carrier_bytes": [
+            8
+          ],
+          "symptom": "integer_width_or_class"
+        }
+      ],
+      "trace": {
+        "reasons": {
+          "type-source-width-underdetermined": 14,
+          "type-unknown": 148,
+          "unsupported-address-operation": 10,
+          "cast-preserves-address-bits-not-types": 11,
+          "address-output-width-not-pointer-width": 1,
+          "phi-unsupported-address-operation": 1,
+          "phi-unbound-input-or-missing-definition": 1,
+          "x64-unbound-xmm-input-versus-parameter-bank": 1
+        },
+        "dropped_attempts": 0,
+        "examples": [
+          {
+            "detail": {
+              "candidates": [
+                "uint64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:0d602f57fc7f8dc9e14d63199ed8fbed49a1dcff8a2bc0676319cd70772c410f",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:069ed0fdcf7554d014a403f446952f0e49cc224a4cbd96d30964079625c082c9"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "void"
+              ],
+              "carrier_bytes": [],
+              "classes": 7,
+              "rejected": [
+                "void"
+              ]
+            },
+            "function": "function:1e2359ad5d6d5042d250c7bfd071249fa0dc22e3aa74cf664c4ee4e398b53659:return",
+            "reason": "type-unknown",
+            "subject": "function:1e2359ad5d6d5042d250c7bfd071249fa0dc22e3aa74cf664c4ee4e398b53659:return"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:1e2359ad5d6d5042d250c7bfd071249fa0dc22e3aa74cf664c4ee4e398b53659",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:f73eeaa467749264b0b69d13d89820e125f60e10a82f5eb815603aa7ca959c48"
+          },
+          {
+            "detail": {
+              "candidates": [
+                "int64"
+              ],
+              "carrier_bytes": [
+                8
+              ],
+              "classes": 7,
+              "rejected": []
+            },
+            "function": "function:2b3e107ef33b2688d152de96b52f816d2db24bd21e35c4d1796e598f5fba499a",
+            "reason": "type-source-width-underdetermined",
+            "subject": "variable:ddf9aa89311be605ba04b1b603af2952a92140bba25e31d47b3ca8c604a468b7"
+          }
+        ]
+      }
+    }
+  ],
+  "generic_semantic_accuracy": null,
+  "stage": 5,
+  "score_policy": {
+    "types": "Historical exact declared source spelling; physical carriers are not source types",
+    "aligned_types": "Same denominator; arguments unknown when engine arity disagrees with source",
+    "ghidra_extended": "Same engine data, extended representation vocabulary; not an analysis improvement",
+    "mismatch_symptoms": "Scorer symptoms, NOT automatic attribution to analyzer or input engine"
+  },
+  "worker_build_id": "de0cd825537131cb385aadd380750f810050266f1999b5b3d8f8c54eb56f1f8f",
+  "semantic_flow": "ssa-address-provenance-v3",
+  "totals": {
+    "rizin": {
+      "types": {
+        "expected": 396,
+        "correct": 68,
+        "incorrect": 296,
+        "unknown": 32
+      },
+      "argument_counts": {
+        "expected": 144,
+        "correct": 124,
+        "incorrect": 20,
+        "unknown": 0
+      },
+      "aligned_types": {
+        "expected": 396,
+        "correct": 64,
+        "incorrect": 282,
+        "unknown": 50
+      }
+    },
+    "ghidra": {
+      "types": {
+        "expected": 396,
+        "correct": 136,
+        "incorrect": 206,
+        "unknown": 54
+      },
+      "argument_counts": {
+        "expected": 144,
+        "correct": 136,
+        "incorrect": 8,
+        "unknown": 0
+      },
+      "aligned_types": {
+        "expected": 396,
+        "correct": 128,
+        "incorrect": 198,
+        "unknown": 70
+      }
+    },
+    "consensus": {
+      "types": {
+        "expected": 396,
+        "correct": 66,
+        "incorrect": 194,
+        "unknown": 136
+      },
+      "argument_counts": {
+        "expected": 144,
+        "correct": 120,
+        "incorrect": 2,
+        "unknown": 22
+      },
+      "aligned_types": {
+        "expected": 396,
+        "correct": 62,
+        "incorrect": 194,
+        "unknown": 140
+      }
+    },
+    "ghidra_extended": {
+      "types": {
+        "expected": 396,
+        "correct": 136,
+        "incorrect": 212,
+        "unknown": 48
+      },
+      "argument_counts": {
+        "expected": 144,
+        "correct": 136,
+        "incorrect": 8,
+        "unknown": 0
+      },
+      "aligned_types": {
+        "expected": 396,
+        "correct": 128,
+        "incorrect": 204,
+        "unknown": 64
+      }
+    },
+    "constraints": {
+      "types": {
+        "expected": 396,
+        "correct": 138,
+        "incorrect": 140,
+        "unknown": 118
+      },
+      "argument_counts": {
+        "expected": 144,
+        "correct": 126,
+        "incorrect": 4,
+        "unknown": 14
+      },
+      "aligned_types": {
+        "expected": 396,
+        "correct": 124,
+        "incorrect": 138,
+        "unknown": 134
+      }
+    }
+  },
+  "by_architecture": {
+    "x86": {
+      "rizin": {
+        "types": {
+          "expected": 198,
+          "correct": 62,
+          "incorrect": 120,
+          "unknown": 16
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 64,
+          "incorrect": 8,
+          "unknown": 0
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 58,
+          "incorrect": 116,
+          "unknown": 24
+        }
+      },
+      "ghidra": {
+        "types": {
+          "expected": 198,
+          "correct": 94,
+          "incorrect": 72,
+          "unknown": 32
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 66,
+          "incorrect": 6,
+          "unknown": 0
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 86,
+          "incorrect": 68,
+          "unknown": 44
+        }
+      },
+      "consensus": {
+        "types": {
+          "expected": 198,
+          "correct": 60,
+          "incorrect": 74,
+          "unknown": 64
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 60,
+          "incorrect": 2,
+          "unknown": 10
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 56,
+          "incorrect": 74,
+          "unknown": 68
+        }
+      },
+      "ghidra_extended": {
+        "types": {
+          "expected": 198,
+          "correct": 94,
+          "incorrect": 78,
+          "unknown": 26
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 66,
+          "incorrect": 6,
+          "unknown": 0
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 86,
+          "incorrect": 74,
+          "unknown": 38
+        }
+      },
+      "constraints": {
+        "types": {
+          "expected": 198,
+          "correct": 96,
+          "incorrect": 62,
+          "unknown": 40
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 62,
+          "incorrect": 2,
+          "unknown": 8
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 82,
+          "incorrect": 60,
+          "unknown": 56
+        }
+      }
+    },
+    "x64": {
+      "rizin": {
+        "types": {
+          "expected": 198,
+          "correct": 6,
+          "incorrect": 176,
+          "unknown": 16
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 60,
+          "incorrect": 12,
+          "unknown": 0
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 6,
+          "incorrect": 166,
+          "unknown": 26
+        }
+      },
+      "ghidra": {
+        "types": {
+          "expected": 198,
+          "correct": 42,
+          "incorrect": 134,
+          "unknown": 22
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 70,
+          "incorrect": 2,
+          "unknown": 0
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 42,
+          "incorrect": 130,
+          "unknown": 26
+        }
+      },
+      "consensus": {
+        "types": {
+          "expected": 198,
+          "correct": 6,
+          "incorrect": 120,
+          "unknown": 72
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 60,
+          "incorrect": 0,
+          "unknown": 12
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 6,
+          "incorrect": 120,
+          "unknown": 72
+        }
+      },
+      "ghidra_extended": {
+        "types": {
+          "expected": 198,
+          "correct": 42,
+          "incorrect": 134,
+          "unknown": 22
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 70,
+          "incorrect": 2,
+          "unknown": 0
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 42,
+          "incorrect": 130,
+          "unknown": 26
+        }
+      },
+      "constraints": {
+        "types": {
+          "expected": 198,
+          "correct": 42,
+          "incorrect": 78,
+          "unknown": 78
+        },
+        "argument_counts": {
+          "expected": 72,
+          "correct": 64,
+          "incorrect": 2,
+          "unknown": 6
+        },
+        "aligned_types": {
+          "expected": 198,
+          "correct": 42,
+          "incorrect": 78,
+          "unknown": 78
+        }
+      }
+    }
+  },
+  "utility": {
+    "typed_slots_with_rejected_candidates": 100,
+    "stack_accesses": 12,
+    "stack_constant_accesses": 0,
+    "stack_overlap_pairs": 242,
+    "stack_regions_with_size": 378,
+    "parameter_memory_uses": 126,
+    "parameter_memory_constant_offsets": 74,
+    "address_constant_offsets": 74,
+    "address_memory_operations": 150,
+    "address_parameter": 126,
+    "address_stack": 12,
+    "address_symbolic_offsets": 64,
+    "address_unresolved": 12,
+    "address_widened_offsets": 0
+  },
+  "limitations": {
+    "unknown-stack-argument-width": 12,
+    "parameter-location-or-register-class-mismatch": 16,
+    "x64-unbound-xmm-input-versus-parameter-bank": 6
+  },
+  "states": {
+    "metadata-supported-leaf-void": 12,
+    "constraint-supported": 266,
+    "unknown": 78,
+    "conflict": 4,
+    "source-width-underdetermined": 46,
+    "operation-supported": 6
+  },
+  "interprocedural_effect": {
+    "interprocedural_changed_slots": 42,
+    "interprocedural_gained_types": 2,
+    "interprocedural_lost_types": 0
+  }
+}

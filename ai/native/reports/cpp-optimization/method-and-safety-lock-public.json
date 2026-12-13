@@ -1,0 +1,28 @@
+{
+  "checks": {
+    "benchmark_byte_identical": true,
+    "native_token_job_dll_checks_identical": true,
+    "supervisor_token_checks_identical": true,
+    "supervisor_job_pipe_launch_identical": true,
+    "worker_limits_dataclass_identical": true,
+    "protocol_frame_result_constants_identical": true
+  },
+  "benchmark_sha256": "ad6ce0e2df08a254c3388138378b05e88e4163087e757814f0bc293f31aa835a",
+  "final_release": {
+    "standard": "C++23",
+    "build_id": "ca280ec9e89b6995cee10cdd50f2335568afeeceb641065f8383b68faf13aede",
+    "status": "complete",
+    "binary_sha256": "4ba156bbfa736fdcbd74f8a75910fc2d0eb4fb636d71d0b0717e4587ac480b75"
+  },
+  "final_asan": {
+    "standard": "C++23",
+    "build_id": "831b7eaa176ccd0a888226223baccdcc0adf6bdfc8b3e602b716e3227362dd4f",
+    "status": "complete",
+    "binary_sha256": "58421506636dcf5eece95a8565357d6afacaa7e44d983f75bc5a031390369f60"
+  },
+  "snapshot_projection": {
+    "source": "reports/native/cpp-optimization/method-and-safety-lock.json",
+    "source_sha256": "0e49cd3d90a7aef02fdb9e71f75dd40949f396c5908c1175f6e32add72c98a69",
+    "note": "Only safety checks and build identities; build command/source tree payload omitted"
+  }
+}

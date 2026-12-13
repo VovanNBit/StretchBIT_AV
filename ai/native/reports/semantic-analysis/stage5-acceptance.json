@@ -1,0 +1,74 @@
+{
+  "schema": "native-stage5-acceptance-v1",
+  "date": "2026-12-13",
+  "stage": 5,
+  "status": "accepted-checkpoint-passed",
+  "release": {
+    "path": "build/analysis-worker-semantic-final/analysis-worker.exe",
+    "sha256": "749457c1458bbbcb1a898568e67b58b6254c5511f7e6f0dbf7f9fbcdccd383e6",
+    "build_id": "3913f55e35702633f9cc0bbcfce06a943d3e11321b483d5a9604072fd75f6edb",
+    "manifest_sha256": "89e22e189e1493429bfa903e4baa17eee94b4996d74fab64bcd71b5158a43911"
+  },
+  "asan": {
+    "path": "build/analysis-worker-stage5-asan/analysis-worker.exe",
+    "sha256": "b8db963ab2e9375bf05b728bbeef636062f325f4678a931a6fb5d8bfb32a621b",
+    "build_id": "d5e88f252abe3dfc65ef2491e78adb16db819409087e611f9955c5c07d63dba9",
+    "manifest_sha256": "7fee08e7c86cf6eb0de76deb066cb839dfb6797484b0a7d304bc5781ce402796",
+    "passed": 137,
+    "deselected": 1,
+    "elapsed_seconds": 51.8,
+    "excluded": "job_memory_limit: artificial 32 MiB Job limit conflicts with ASan reserve; tested in Release full pytest"
+  },
+  "full_pytest": {
+    "passed": 1411,
+    "skipped": 2,
+    "elapsed_seconds": 163.83,
+    "stretchbit_running_before_start": false,
+    "command": "python -m pytest -q tests; STRETCHBIT_ANALYSIS_WORKER=stage5 Release"
+  },
+  "quality": {
+    "path": "reports/native/semantic-analysis/refinement-quality.json",
+    "sha256": "a6f66d1c0007fa519af080a2a7b4cf7a586e56f5aeb60ef3309c7da92b84126d",
+    "types": {
+      "expected": 396,
+      "correct": 150,
+      "incorrect": 140,
+      "unknown": 106
+    },
+    "arity": {
+      "expected": 144,
+      "correct": 126,
+      "incorrect": 4,
+      "unknown": 14
+    },
+    "utility": {
+      "typed_slots_with_rejected_candidates": 100,
+      "stack_accesses": 24,
+      "stack_constant_accesses": 0,
+      "stack_direct_accesses": 24,
+      "stack_summary_accesses": 0,
+      "stack_overlap_pairs": 242,
+      "stack_regions_with_size": 378,
+      "parameter_memory_uses": 142,
+      "parameter_memory_constant_offsets": 90,
+      "parameter_direct_memory_uses": 126,
+      "parameter_summary_memory_uses": 16,
+      "address_constant_offsets": 74,
+      "address_memory_operations": 150,
+      "address_parameter": 126,
+      "address_stack": 24,
+      "address_symbolic_offsets": 76,
+      "address_unresolved": 0,
+      "address_widened_offsets": 0,
+      "abi_slot_source_correct": 12
+    }
+  },
+  "limits": [
+    "No general source-type/C equivalence claim",
+    "No guessed source integer widths/sign/constness/layout/callback prototypes",
+    "Opaque return/indirect effects and alias/lifetime analysis remain incomplete"
+  ],
+  "baseline": "rizin-standard-v1 unchanged",
+  "stage6": "authorized experimental integration; stage7 requires acceptance",
+  "main_committed": false
+}

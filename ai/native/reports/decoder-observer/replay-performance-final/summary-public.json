@@ -1,0 +1,924 @@
+{
+  "kind": "native-cpp-replay-comparison",
+  "schema_version": 1,
+  "standard": "C++23",
+  "status": "complete",
+  "build_id": "9b55f160b7eb0f938dce70674fe480040d8bb09429a4993454f77ada66613da5",
+  "measurement_id": "02c7c6de6b4960d31726d2219cdfdfb7bb51e97bb1d9e20a4858efb14710de19",
+  "repeats": 20,
+  "warmups": 3,
+  "ipc": {
+    "0": {
+      "round_trip_ms": {
+        "median": 0.29195000024628825,
+        "p95": 0.3597000031732023,
+        "min": 0.24750000011408702,
+        "max": 0.4026000024168752
+      },
+      "samples": [
+        {
+          "compute_ms": 0.0023,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.03279999509686604,
+          "response_json_decode_ms": 0.017099999240599573,
+          "request_bytes": 67,
+          "response_bytes": 192,
+          "round_trip_ms": 0.4026000024168752
+        },
+        {
+          "compute_ms": 0.0029,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.035099998058285564,
+          "response_json_decode_ms": 0.02179999864893034,
+          "request_bytes": 67,
+          "response_bytes": 192,
+          "round_trip_ms": 0.3470999945420772
+        },
+        {
+          "compute_ms": 0.0023,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.03409999771974981,
+          "response_json_decode_ms": 0.019099999917671084,
+          "request_bytes": 67,
+          "response_bytes": 192,
+          "round_trip_ms": 0.28949999978067353
+        },
+        {
+          "compute_ms": 0.0018,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.028099995688535273,
+          "response_json_decode_ms": 0.011600001016631722,
+          "request_bytes": 67,
+          "response_bytes": 192,
+          "round_trip_ms": 0.25290000485256314
+        },
+        {
+          "compute_ms": 0.0018,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.029800001357216388,
+          "response_json_decode_ms": 0.016699996194802225,
+          "request_bytes": 67,
+          "response_bytes": 192,
+          "round_trip_ms": 0.2826999989338219
+        },
+        {
+          "compute_ms": 0.0016,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.028299997211433947,
+          "response_json_decode_ms": 0.015100005839485675,
+          "request_bytes": 67,
+          "response_bytes": 192,
+          "round_trip_ms": 0.287499999103602
+        },
+        {
+          "compute_ms": 0.0022,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.035099998058285564,
+          "response_json_decode_ms": 0.016800004232209176,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.26889999571722
+        },
+        {
+          "compute_ms": 0.0015,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.02970000059576705,
+          "response_json_decode_ms": 0.022700005501974374,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.2832999962265603
+        },
+        {
+          "compute_ms": 0.0019,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.032199997804127634,
+          "response_json_decode_ms": 0.024400003894697875,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.2666000000317581
+        },
+        {
+          "compute_ms": 0.0023,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.02830000448739156,
+          "response_json_decode_ms": 0.036799996451009065,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.35339999885763973
+        },
+        {
+          "compute_ms": 0.0018,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.030499999411404133,
+          "response_json_decode_ms": 0.028299997211433947,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.3375000014784746
+        },
+        {
+          "compute_ms": 0.0016,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.02649999805726111,
+          "response_json_decode_ms": 0.014999997802078724,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.24750000011408702
+        },
+        {
+          "compute_ms": 0.0022,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.031000003218650818,
+          "response_json_decode_ms": 0.0351999988197349,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.3479000006336719
+        },
+        {
+          "compute_ms": 0.0019,
+          "memory": {
+            "peak_pagefile_bytes": 888832,
+            "peak_working_set_bytes": 5283840,
+            "private_commit_bytes": 876544
+          },
+          "request_encode_ms": 0.033299998904112726,
+          "response_json_decode_ms": 0.023100001271814108,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.320099999953527
+        },
+        {
+          "compute_ms": 0.0017,
+          "memory": {
+            "peak_pagefile_bytes": 892928,
+            "peak_working_set_bytes": 5287936,
+            "private_commit_bytes": 884736
+          },
+          "request_encode_ms": 0.029499999072868377,
+          "response_json_decode_ms": 0.014800003555137664,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.28900000324938446
+        },
+        {
+          "compute_ms": 0.0016,
+          "memory": {
+            "peak_pagefile_bytes": 892928,
+            "peak_working_set_bytes": 5287936,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.02890000178012997,
+          "response_json_decode_ms": 0.022799998987466097,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.294400000711903
+        },
+        {
+          "compute_ms": 0.0012,
+          "memory": {
+            "peak_pagefile_bytes": 892928,
+            "peak_working_set_bytes": 5287936,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.028200003725942224,
+          "response_json_decode_ms": 0.03380000271135941,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.283499997749459
+        },
+        {
+          "compute_ms": 0.0015,
+          "memory": {
+            "peak_pagefile_bytes": 892928,
+            "peak_working_set_bytes": 5287936,
+            "private_commit_bytes": 880640
+          },
+          "request_encode_ms": 0.026399997295811772,
+          "response_json_decode_ms": 0.037999998312443495,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.3597000031732023
+        },
+        {
+          "compute_ms": 0.0017,
+          "memory": {
+            "peak_pagefile_bytes": 892928,
+            "peak_working_set_bytes": 5287936,
+            "private_commit_bytes": 884736
+          },
+          "request_encode_ms": 0.027000001864507794,
+          "response_json_decode_ms": 0.03340000694151968,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.35819999902741984
+        },
+        {
+          "compute_ms": 0.0021,
+          "memory": {
+            "peak_pagefile_bytes": 892928,
+            "peak_working_set_bytes": 5287936,
+            "private_commit_bytes": 884736
+          },
+          "request_encode_ms": 0.026900001103058457,
+          "response_json_decode_ms": 0.02890000178012997,
+          "request_bytes": 68,
+          "response_bytes": 193,
+          "round_trip_ms": 0.33769999572541565
+        }
+      ]
+    },
+    "4096": {
+      "round_trip_ms": {
+        "median": 0.42549999852781184,
+        "p95": 0.5306000020937063,
+        "min": 0.31030000536702573,
+        "max": 0.5641000025207177
+      },
+      "samples": [
+        {
+          "compute_ms": 0.0307,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.06260000373004004,
+          "response_json_decode_ms": 0.0301000036415644,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.5306000020937063
+        },
+        {
+          "compute_ms": 0.0301,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04720000288216397,
+          "response_json_decode_ms": 0.02439999661874026,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.38729999505449086
+        },
+        {
+          "compute_ms": 0.0289,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04350000381236896,
+          "response_json_decode_ms": 0.02340000355616212,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.3756000005523674
+        },
+        {
+          "compute_ms": 0.0295,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.036299999919719994,
+          "response_json_decode_ms": 0.02479999966453761,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.31030000536702573
+        },
+        {
+          "compute_ms": 0.031,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 909312
+          },
+          "request_encode_ms": 0.03670000296551734,
+          "response_json_decode_ms": 0.03999999898951501,
+          "request_bytes": 4164,
+          "response_bytes": 4288,
+          "round_trip_ms": 0.4774999979417771
+        },
+        {
+          "compute_ms": 0.031,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04730000364361331,
+          "response_json_decode_ms": 0.03650000144261867,
+          "request_bytes": 4164,
+          "response_bytes": 4288,
+          "round_trip_ms": 0.49279999802820385
+        },
+        {
+          "compute_ms": 0.031,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04690000059781596,
+          "response_json_decode_ms": 0.024499997380189598,
+          "request_bytes": 4164,
+          "response_bytes": 4288,
+          "round_trip_ms": 0.39209999522427097
+        },
+        {
+          "compute_ms": 0.0301,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.05299999611452222,
+          "response_json_decode_ms": 0.024499997380189598,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.39169999945443124
+        },
+        {
+          "compute_ms": 0.0304,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04589999298332259,
+          "response_json_decode_ms": 0.02059999678749591,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.36750000435858965
+        },
+        {
+          "compute_ms": 0.0298,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.0453000029665418,
+          "response_json_decode_ms": 0.034000004234258085,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.5641000025207177
+        },
+        {
+          "compute_ms": 0.0303,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 909312
+          },
+          "request_encode_ms": 0.05070000042906031,
+          "response_json_decode_ms": 0.03989999822806567,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.45169999793870375
+        },
+        {
+          "compute_ms": 0.0361,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04489999992074445,
+          "response_json_decode_ms": 0.03979999746661633,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.42219999886583537
+        },
+        {
+          "compute_ms": 0.0304,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.05289999535307288,
+          "response_json_decode_ms": 0.03970000398112461,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.4631000047083944
+        },
+        {
+          "compute_ms": 0.0295,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 909312
+          },
+          "request_encode_ms": 0.04460000491235405,
+          "response_json_decode_ms": 0.03730000025825575,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.44749999506166205
+        },
+        {
+          "compute_ms": 0.0311,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.04949999856762588,
+          "response_json_decode_ms": 0.06160000339150429,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.5247000008239411
+        },
+        {
+          "compute_ms": 0.0294,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.056599994422867894,
+          "response_json_decode_ms": 0.0284000052488409,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.4287999981897883
+        },
+        {
+          "compute_ms": 0.0369,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.03850000211969018,
+          "response_json_decode_ms": 0.0377000033040531,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.4365999993751757
+        },
+        {
+          "compute_ms": 0.0287,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 905216
+          },
+          "request_encode_ms": 0.03999999898951501,
+          "response_json_decode_ms": 0.026900001103058457,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.42039999971166253
+        },
+        {
+          "compute_ms": 0.0291,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 909312
+          },
+          "request_encode_ms": 0.03840000135824084,
+          "response_json_decode_ms": 0.023799999326001853,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.3906999991158955
+        },
+        {
+          "compute_ms": 0.0284,
+          "memory": {
+            "peak_pagefile_bytes": 917504,
+            "peak_working_set_bytes": 5312512,
+            "private_commit_bytes": 909312
+          },
+          "request_encode_ms": 0.04199999966658652,
+          "response_json_decode_ms": 0.034000004234258085,
+          "request_bytes": 4164,
+          "response_bytes": 4289,
+          "round_trip_ms": 0.4006000017398037
+        }
+      ]
+    },
+    "262144": {
+      "round_trip_ms": {
+        "median": 7.00775000223075,
+        "p95": 8.040400003665127,
+        "min": 6.393799994839355,
+        "max": 8.09319999825675
+      },
+      "samples": [
+        {
+          "compute_ms": 2.1865,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6651904,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8079000035650097,
+          "response_json_decode_ms": 0.24839999969117343,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.6943999991053715
+        },
+        {
+          "compute_ms": 2.2259,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6651904,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.785099997301586,
+          "response_json_decode_ms": 0.23769999825162813,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.382700001471676
+        },
+        {
+          "compute_ms": 2.0822,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6651904,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8189000000129454,
+          "response_json_decode_ms": 0.258700005360879,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.069300001603551
+        },
+        {
+          "compute_ms": 2.1936,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6651904,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.84709999646293,
+          "response_json_decode_ms": 0.2460999967297539,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.838599998445716
+        },
+        {
+          "compute_ms": 2.1154,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6651904,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8521000054315664,
+          "response_json_decode_ms": 0.3049000006285496,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 8.040400003665127
+        },
+        {
+          "compute_ms": 2.0099,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6651904,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8258000016212463,
+          "response_json_decode_ms": 0.3445999973337166,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.869299999380019
+        },
+        {
+          "compute_ms": 1.8854,
+          "memory": {
+            "peak_pagefile_bytes": 2887680,
+            "peak_working_set_bytes": 6701056,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.8548999976483174,
+          "response_json_decode_ms": 0.4278999986127019,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.143999995605554
+        },
+        {
+          "compute_ms": 2.1869,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6705152,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8384000029764138,
+          "response_json_decode_ms": 0.4250000056345016,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.1203000043169595
+        },
+        {
+          "compute_ms": 2.0753,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6709248,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.8977000034064986,
+          "response_json_decode_ms": 0.250899996899534,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.939699997019488
+        },
+        {
+          "compute_ms": 1.9264,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6709248,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8445999992545694,
+          "response_json_decode_ms": 0.2749999985098839,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.7123999979230575
+        },
+        {
+          "compute_ms": 2.2343,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6709248,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.818499996967148,
+          "response_json_decode_ms": 0.27799999952549115,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.94620000285795
+        },
+        {
+          "compute_ms": 2.1535,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.9099999952013604,
+          "response_json_decode_ms": 0.3316000002087094,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 8.09319999825675
+        },
+        {
+          "compute_ms": 2.1829,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.8423999970545992,
+          "response_json_decode_ms": 0.27090000367024913,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.9081999972695485
+        },
+        {
+          "compute_ms": 2.1171,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8479000025545247,
+          "response_json_decode_ms": 0.41340000461786985,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.3334999979124404
+        },
+        {
+          "compute_ms": 2.0785,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.8606000046711415,
+          "response_json_decode_ms": 0.2806999982567504,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.322400000703055
+        },
+        {
+          "compute_ms": 1.953,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.8614999969722703,
+          "response_json_decode_ms": 0.35940000088885427,
+          "request_bytes": 262212,
+          "response_bytes": 262338,
+          "round_trip_ms": 6.4581000042380765
+        },
+        {
+          "compute_ms": 2.0516,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.818799999251496,
+          "response_json_decode_ms": 0.2931000053649768,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.175899998401292
+        },
+        {
+          "compute_ms": 2.1886,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8555999957025051,
+          "response_json_decode_ms": 0.24370000028284267,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.613099998503458
+        },
+        {
+          "compute_ms": 1.9889,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2154496
+          },
+          "request_encode_ms": 0.8710000038263388,
+          "response_json_decode_ms": 0.24760000087553635,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 7.10129999788478
+        },
+        {
+          "compute_ms": 2.0459,
+          "memory": {
+            "peak_pagefile_bytes": 2895872,
+            "peak_working_set_bytes": 6713344,
+            "private_commit_bytes": 2158592
+          },
+          "request_encode_ms": 0.8328999974764884,
+          "response_json_decode_ms": 0.23779999901307747,
+          "request_bytes": 262212,
+          "response_bytes": 262339,
+          "round_trip_ms": 6.393799994839355
+        }
+      ]
+    }
+  },
+  "semantic_accuracy": null,
+  "created_utc": "2026-12-11T18:12:45.530800+00:00",
+  "baseline_checks": {
+    "analyzer/rizin.py": true,
+    "analyzer/native_profile.py": true,
+    "engine_bundle": true
+  },
+  "baseline_modified": false,
+  "performance": {
+    "python": {
+      "case_core_ms": {
+        "median": 800.8016499989026,
+        "p95": 1084.0266000086558,
+        "min": 410.761300008744,
+        "max": 1161.8042000045534
+      },
+      "matrix_core_ms": {
+        "median": 9776.46369998547,
+        "p95": 10300.735199984047,
+        "min": 8641.696800012141,
+        "max": 10743.58899998333
+      },
+      "peak_working_set_bytes": {
+        "median": 63035392.0,
+        "p95": 70946816,
+        "min": 54771712,
+        "max": 72175616
+      },
+      "peak_pagefile_bytes": {
+        "median": 52180992.0,
+        "p95": 61472768,
+        "min": 43294720,
+        "max": 63029248
+      },
+      "incremental_private_peak_bytes": {
+        "median": 49528832.0,
+        "p95": 57643008,
+        "min": 40402944,
+        "max": 63111168
+      },
+      "aggregate_private_peak_bytes": {
+        "median": 148908032.0,
+        "p95": 157118464,
+        "min": 138076160,
+        "max": 161050624
+      }
+    },
+    "cpp": {
+      "case_core_ms": {
+        "median": 355.69625,
+        "p95": 499.4887,
+        "min": 202.2287,
+        "max": 564.8244
+      },
+      "matrix_core_ms": {
+        "median": 4438.21125,
+        "p95": 5044.0708,
+        "min": 3465.6988,
+        "max": 5324.0233
+      },
+      "peak_working_set_bytes": {
+        "median": 28622848.0,
+        "p95": 33873920,
+        "min": 23973888,
+        "max": 34242560
+      },
+      "peak_pagefile_bytes": {
+        "median": 24414208.0,
+        "p95": 29745152,
+        "min": 19726336,
+        "max": 30011392
+      },
+      "incremental_private_peak_bytes": {
+        "median": 27709440.0,
+        "p95": 34926592,
+        "min": 20967424,
+        "max": 36368384
+      },
+      "aggregate_private_peak_bytes": {
+        "median": 127178752.0,
+        "p95": 133693440,
+        "min": 120725504,
+        "max": 135041024
+      }
+    }
+  },
+  "functions": 144,
+  "facts": 67216,
+  "implementation_unchanged": true,
+  "cases_count": 12,
+  "trials_count": 240,
+  "snapshot_projection": {
+    "source": "reports/native/decoder-observer/replay-performance-final/summary.json",
+    "source_sha256": "41862a4c6c4e8e520de221409bca19307b7c179a2683eac0b581c66ce4ec6563",
+    "excluded_top_level_keys": [
+      "cases",
+      "environment",
+      "implementation",
+      "trials"
+    ],
+    "note": "Public compact view; raw cases/trials/build commands remain in main"
+  }
+}

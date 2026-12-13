@@ -1,0 +1,4 @@
+# Точные снимки: сохранять исходные байты/SHA независимо от core.autocrlf.
+* -text whitespace=cr-at-eol
+# Дословный stdout движка содержит пустые строки с отступами и CRCRLF.
+examples/*.c whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
