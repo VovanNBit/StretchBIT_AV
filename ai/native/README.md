@@ -4,6 +4,7 @@
 Документационная ветка не содержит исходников приложения и не заменяет main.
 
 Актуальное продолжение:
+[один компактный отчёт для разбора нейросетью](reviews/2026-12-13-stage7.md);
 [GUI-сравнение и тестовая сборка этапа7](iterations/2026-12-13-gui/README.md);
 [source bridge audit и строгие symbolic keys](iterations/2026-12-13-bridge/README.md);
 [принятая итерация2](iterations/2026-12-13-iteration2/README.md).
