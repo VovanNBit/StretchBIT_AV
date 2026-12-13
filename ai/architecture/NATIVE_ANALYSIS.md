@@ -161,3 +161,10 @@ mandatory floating return заменён точным return contract + address/
 observations verifier. Независимая группа дала6 новых применений/7 FP bindings;
 3 прежние регрессии сохранены. Leaf остаётся: blind callee unlock теряет аргумент.
 x86 остаётся вне runtime из-за `__cdecl`→`__stdcall` drift; guards не обходятся.
+
+[Исследование исходного моста](../native/iterations/2026-12-13-bridge/README.md)
+установило implicit model lock и разрыв обычного function/callable transfer.
+В локальном C++ verifier добавлено строгое bounded bit-vector равенство address
+expressions без SSA IDs; deposit проходит, прежние9 принятых сохранены.
+Plugin не заменён, partial prototype/evidence API требует отдельного matching
+build и данных. Остановка на приёмку этапа6, не начало7 и не автоматическое закрытие.

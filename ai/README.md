@@ -30,6 +30,9 @@
     реальные FP parameter bindings, guards, результаты и ограничения.
 20. [Этап6, итерация2](native/iterations/2026-12-13-iteration2/README.md) —
     независимые функции, return/address guards, обоснование leaf/x64 и overhead.
+21. [Source bridge audit и symbolic keys](native/iterations/2026-12-13-bridge/README.md) —
+    RizinScope/TypeFactory/Ghidra, точная причина ABI drift, bounded C++ verifier;
+    остановка на приёмку этапа6 без начала7.
 
 Локальная память активного агента — игнорируемый OPENCODE.md в рабочем main.
 Эта база её дополняет, но не заменяет. Не добавлять секреты, персональные данные,

@@ -35,6 +35,12 @@
   contract; memory/address observations — guard, не guessed pointee/layout.
   Leaf сохраняется после потери argument в blind callee-unlock пробе.
   x86 ABI drift (`cdecl`→`stdcall`) запрещает автоматическое применение.
+- Source bridge audit: model-lock можно отделить от input/arity locks,
+  но unconditional locking auto CC и setPieces(partial prototype) запрещены.
+  Нужны matching plugin build и per-function evidence API; engine целиком
+  переписывать не нужно. Непроверенный plugin patch не поставляется.
+  V3 verifier использует строгий bounded bit-vector DAG; opaque/PHI/cycles
+  не приравниваются только по совпавшим IDs. Этап6 остановлен на приёмку, не закрыт.
 
 ## Контракты, которые нельзя потерять при рефакторинге
 

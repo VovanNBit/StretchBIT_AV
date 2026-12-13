@@ -1,0 +1,151 @@
+{
+  "schema": "native-bridge-audit-v1",
+  "reference_sources_only": true,
+  "exact_installed_binary_commit_unknown": true,
+  "x86_model_drift": {
+    "cause": "RizinScope emits model but no modellock; FuncProto::decode locks model indirectly via type-locked inputs; when bindings vanish ActionPrototypeTypes selects unlocked eval_current model, whose Windows resolver excludes __cdecl and defaults to __stdcall",
+    "references": {
+      "src/RizinScope.cpp": [
+        [
+          161,
+          168
+        ],
+        [
+          202,
+          236
+        ],
+        [
+          323,
+          348
+        ],
+        [
+          381,
+          412
+        ]
+      ],
+      "ghidra/fspec.cc": [
+        [
+          3906,
+          3935
+        ],
+        [
+          4704,
+          4707
+        ],
+        [
+          4776,
+          4777
+        ],
+        [
+          4828,
+          4830
+        ]
+      ],
+      "ghidra/coreaction.cc": [
+        [
+          4660,
+          4670
+        ]
+      ],
+      "installed/x86win.cspec": [
+        [
+          37,
+          76
+        ],
+        [
+          196,
+          201
+        ]
+      ]
+    },
+    "candidate_fix": "A separate experimental bridge may set only model lock for a verified per-function CC, leaving input count/output inference unlocked. Never use voidlock or unconditional locking of auto-guessed fcn->cc.",
+    "plugin_fix_implemented": false
+  },
+  "callee_transfer": {
+    "regular_function": "registerFunction builds args from fcn->vars and always emits undefined return; no complete callable prototype transfer in this path",
+    "callable_type": "RizinTypeFactory CALLABLE builds PrototypePieces from types and CC, not per-parameter custom storage; firstVarArgSlot=-1",
+    "engine_primitives": "Ghidra FuncProto setParam/setOutput supports ParameterPieces storage; setPieces locks full inputs/output/model and is unsuitable for partial unknown-arity facts",
+    "references": {
+      "src/RizinScope.cpp": [
+        [
+          98,
+          105
+        ],
+        [
+          200,
+          236
+        ],
+        [
+          351,
+          412
+        ],
+        [
+          633,
+          647
+        ]
+      ],
+      "src/RizinTypeFactory.cpp": [
+        [
+          260,
+          308
+        ]
+      ],
+      "ghidra/fspec.cc": [
+        [
+          3840,
+          3851
+        ]
+      ],
+      "ghidra/fspec.hh": [
+        [
+          1531,
+          1537
+        ]
+      ]
+    }
+  },
+  "stack_memory_types": {
+    "possible": "A guarded owned per-function evidence layer could populate storage/type/use ranges before action pipeline, using existing Ghidra APIs, not a second solver",
+    "limits": [
+      "No public API for current C++ constraint/evidence injection",
+      "Scope typelocks supplied variable types and has argument safety/overlap guards",
+      "No inferred layout/lifetime from access footprint",
+      "Pinned TypeFactory struct importer packs fields sequentially and uses alignment=1; do not manufacture structs from observed offsets"
+    ],
+    "references": {
+      "src/RizinScope.cpp": [
+        [
+          170,
+          198
+        ],
+        [
+          253,
+          348
+        ]
+      ],
+      "src/RizinTypeFactory.cpp": [
+        [
+          24,
+          75
+        ],
+        [
+          245,
+          258
+        ]
+      ],
+      "src/core_ghidra.cpp": [
+        [
+          201,
+          232
+        ]
+      ]
+    }
+  },
+  "boundary": {
+    "no_plugin_rebuild": "Bundled installation lacks Rizin SDK/headers/CMake package; compatible Rizin+Ghidra plugin build/test/isolated loader and provenance-aware per-function API required",
+    "baseline_replaced": false,
+    "x86_leaf_guards_relaxed": false,
+    "performance_optimization": false
+  },
+  "safe_local_work": "Bounded exact integer bit-vector expression DAG fingerprints in C++ verifier; input byte slices, constants, pure operators only; preserve signedness, widths, access site and root; unsupported effects/PHI/cycles/resource overflow abstain"
+}
