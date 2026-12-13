@@ -1,0 +1,74 @@
+{
+  "schema": "native-integration-independent-build-v1",
+  "execute_samples": false,
+  "source": "bench/native_cases/integration_independent.c",
+  "source_sha256": "688f23a513ed78a32c67a1eb5e7d9495773382293de7f2ded66d2a1515921b1a",
+  "variants": [
+    {
+      "arch": "x64",
+      "optimization": "O1",
+      "binary": "x64/cases.dll",
+      "sha256": "a95c7d32f29382df3c1ef2a602f863a67d863a4fd85b15e0b3500508ebbacbe2",
+      "compiler_sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+      "linker_sha256": "5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276",
+      "flags": [
+        [
+          "/nologo",
+          "/c",
+          "/TC",
+          "/W4",
+          "/WX",
+          "/GS-",
+          "/Zl",
+          "/O1",
+          "/Focases.obj"
+        ],
+        [
+          "/NOLOGO",
+          "/DLL",
+          "/NOENTRY",
+          "/NODEFAULTLIB",
+          "/INCREMENTAL:NO",
+          "/OPT:NOICF",
+          "/Brepro",
+          "/OUT:cases.dll",
+          "/MAP:cases.map",
+          "cases.obj"
+        ]
+      ]
+    },
+    {
+      "arch": "x86",
+      "optimization": "O1",
+      "binary": "x86/cases.dll",
+      "sha256": "0d208d667a860102706d84b847719c4a4762f169e4e28e362dc6c7768cd2cf18",
+      "compiler_sha256": "8747851e3afb79a932371cd1ef967997428c76af22bc76391ef5c05ef8322846",
+      "linker_sha256": "f01fe450c14b0319bba24a42e85a7f5edb51448edb0ee3d221f1b6b61051b07b",
+      "flags": [
+        [
+          "/nologo",
+          "/c",
+          "/TC",
+          "/W4",
+          "/WX",
+          "/GS-",
+          "/Zl",
+          "/O1",
+          "/Focases.obj"
+        ],
+        [
+          "/NOLOGO",
+          "/DLL",
+          "/NOENTRY",
+          "/NODEFAULTLIB",
+          "/INCREMENTAL:NO",
+          "/OPT:NOICF",
+          "/Brepro",
+          "/OUT:cases.dll",
+          "/MAP:cases.map",
+          "cases.obj"
+        ]
+      ]
+    }
+  ]
+}

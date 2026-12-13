@@ -27,7 +27,9 @@
 
 Согласованы ровно семь основных этапов;1–5 приняты, этап5 закрыт после full pytest
 1411passed/2skipped и ASan137passed/1deselected. Этап6 — opt-in integration
-Rizin/rz-ghidra, этап7 без отдельной приёмки не начинать. Baseline/default GUI
+Rizin/rz-ghidra: первая интеграция принята, этап6 остаётся открытым.
+Итерация2 не требует floating return, но сохраняет return/memory contracts,
+leaf/x64 guards; x86 ABI drift не обходить. Этап7 без отдельной приёмки не начинать. Baseline/default GUI
 не менять. Полный список и подробный регламент — main `docs/NATIVE_DEVELOPMENT.md`,
 копия в [native/docs](native/docs/NATIVE_DEVELOPMENT.md).
 C++23 — единственное активно развиваемое аналитическое ядро; Python — GUI,

@@ -28,6 +28,8 @@
     точные выбранные копии из main, SHA/provenance, без model/archive tree dumps.
 19. [Экспериментальная engine integration, этап6](native/docs/NATIVE_ENGINE_INTEGRATION.md) —
     реальные FP parameter bindings, guards, результаты и ограничения.
+20. [Этап6, итерация2](native/iterations/2026-12-13-iteration2/README.md) —
+    независимые функции, return/address guards, обоснование leaf/x64 и overhead.
 
 Локальная память активного агента — игнорируемый OPENCODE.md в рабочем main.
 Эта база её дополняет, но не заменяет. Не добавлять секреты, персональные данные,

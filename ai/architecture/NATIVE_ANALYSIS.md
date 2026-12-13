@@ -154,3 +154,10 @@ SSA bindings, bytes/имя/locals, Python исполняет guarded action list
 [NATIVE snapshot](../native/README.md),
 [регламент и принятие этапа5](../native/docs/NATIVE_DEVELOPMENT.md),
 [этап6/API/guards](../native/docs/NATIVE_ENGINE_INTEGRATION.md).
+
+Первая интеграция принята, этап6 открыт. В
+[итерации2](../native/iterations/2026-12-13-iteration2/README.md)
+mandatory floating return заменён точным return contract + address/stack
+observations verifier. Независимая группа дала6 новых применений/7 FP bindings;
+3 прежние регрессии сохранены. Leaf остаётся: blind callee unlock теряет аргумент.
+x86 остаётся вне runtime из-за `__cdecl`→`__stdcall` drift; guards не обходятся.

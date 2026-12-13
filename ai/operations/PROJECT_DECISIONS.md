@@ -30,6 +30,11 @@
   Смена только C header без real input binding отвергается. Этап7 не начинать.
 - Разрешены NATIVE sync/backup OPENCODE и commit/push только docs/ai-reference.
   Main и посторонние старые audits не stage/commit/push.
+- Первая интеграция этапа6 принята, этап6 не закрыт. Итерация2:
+  floating-return filter не обязателен при сохранении точного engine return
+  contract; memory/address observations — guard, не guessed pointee/layout.
+  Leaf сохраняется после потери argument в blind callee-unlock пробе.
+  x86 ABI drift (`cdecl`→`stdcall`) запрещает автоматическое применение.
 
 ## Контракты, которые нельзя потерять при рефакторинге
 
