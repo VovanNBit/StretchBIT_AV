@@ -22,6 +22,13 @@ from ui.widgets import make_tree
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 1
 COLORS = {"threat": "#d9534f", "suspicious": "#d68910"}
+KIND_TEXT = {"threat": "Угроза", "check": "Проверить", "tool": "Инструмент"}
+
+
+def finding_kind(record: dict) -> str:
+    from scanner.engine import reason_kind
+    # Старые записи остаются читаемыми. Отображение не разрешает никаких операций.
+    return reason_kind(record["text"], record["level"])
 
 
 SHOWN_TEXT = 300   # символов «Что найдено» в строке таблицы
@@ -40,13 +47,13 @@ class ProtectJournalPage(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         hint = QLabel(
             "Всё, что нашла защита и проверки дисков. Сильные угрозы защита изолирует "
-            "автоматически. Для файла на месте можно выбрать «В белый список» без карантина "
+            "автоматически. Для файла на месте можно выбрать «Разрешить» без карантина "
             "(несколько строк — с Ctrl или Shift). Восстановленный файл также попадает в белый список; отменить это "
             "можно во вкладке «Действия». Двойной щелчок — описание.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self.tree = make_tree(["Время", "Файл", "Что найдено", "Источник", "Состояние"],
-                              [140, 260, 380, 130, 160])
+        self.tree = make_tree(["Время", "Файл", "Что найдено", "Источник", "Состояние", "Оценка"],
+                              [140, 260, 380, 130, 160, 110])
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.itemDoubleClicked.connect(lambda item, col: self.describe(item))
@@ -54,7 +61,7 @@ class ProtectJournalPage(QWidget):
 
         row = QHBoxLayout()
         for text, handler in (("В карантин", self.quarantine_selected),
-                              ("В белый список", self.whitelist_selected),
+                              ("Разрешить", self.whitelist_selected),
                               ("Удалить", self.delete_selected),
                               ("Восстановить из карантина", self.restore_selected),
                               ("Убрать из списка", self.dismiss_selected),
@@ -84,14 +91,17 @@ class ProtectJournalPage(QWidget):
                 r["text"][:SHOWN_TEXT].rstrip(", ") + "…")
             item = QTreeWidgetItem([r["time"].replace("T", " "), name, text + count,
                                     r.get("source", ""),
-                                    threatlog.STATUS_TEXT.get(r["status"], r["status"])])
+                                    threatlog.STATUS_TEXT.get(r["status"], r["status"]),
+                                    KIND_TEXT.get(finding_kind(r), "Проверить")])
             item.setData(0, ID_ROLE, r["id"])
             item.setToolTip(1, path)
             item.setToolTip(2, r["text"][:TIP_TEXT])
             if r["status"] in threatlog.OPEN:
-                item.setForeground(2, QBrush(QColor(COLORS.get(r["level"], "#d68910"))))
+                color = COLORS["threat" if finding_kind(r) == "threat" else "suspicious"]
+                item.setForeground(2, QBrush(QColor(color)))
+                item.setForeground(5, item.foreground(2))
             else:
-                for col in range(5):
+                for col in range(6):
                     item.setForeground(col, QBrush(QColor("gray")))
             self.tree.addTopLevelItem(item)
 
@@ -113,7 +123,7 @@ class ProtectJournalPage(QWidget):
         menu.addSeparator()
         n = lambda items: f" ({len(items)})" if len(items) > 1 else ""  # noqa: E731
         menu.addAction("В карантин" + n(found), self.quarantine_selected).setEnabled(bool(found))
-        menu.addAction("В белый список" + n(found),
+        menu.addAction("Разрешить" + n(found),
                        self.whitelist_selected).setEnabled(bool(found))
         menu.addAction("Удалить" + n(found + quarantined),
                        self.delete_selected).setEnabled(bool(found or quarantined))
@@ -141,7 +151,7 @@ class ProtectJournalPage(QWidget):
         from ui.details import show_details
         path = r.get("path") or ""
         rows = [("Файл", path), ("Что найдено", r["text"]),
-                ("Уровень", "угроза" if r["level"] == "threat" else "подозрительно"),
+                 ("Оценка", KIND_TEXT.get(finding_kind(r), "Проверить")),
                 ("Источник", r.get("source", "")),
                 ("Состояние", threatlog.STATUS_TEXT.get(r["status"], r["status"])),
                 ("Найдено впервые", (r.get("first") or r["time"]).replace("T", " ")),
@@ -160,7 +170,7 @@ class ProtectJournalPage(QWidget):
 
         if r["status"] == threatlog.FOUND and threatlog.exists(path):
             actions.append(("В карантин", then_close(self._quarantine)))
-            actions.append(("В белый список", then_close(self._whitelist)))
+            actions.append(("Разрешить", then_close(self._whitelist)))
         if r["status"] == threatlog.QUARANTINED:
             actions.append(("Восстановить", then_close(self._restore)))
         if r["status"] in threatlog.OPEN:

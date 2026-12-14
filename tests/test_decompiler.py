@@ -101,14 +101,15 @@ def test_threat_rolls_up_to_folders():
     assert folder.level == "threat" and bad.level == "threat"
 
 
-def test_rizin_noise_removed():
+def test_rizin_warnings_are_preserved():
     from analyzer import rizin
     raw = ("\r\n// WARNING: [rz-ghidra] Detected overlap for variable var_8h\r\n"
            "// WARNING: Variable defined which should be unmapped: var_10h\r\n\r\n\r\n"
            "// WARNING: Removing unreachable block\r\nvoid main(void)\r\n{\r\n}\r\n")
-    text, removed = rizin.clean(raw)
-    assert removed == 2 and "Detected overlap" not in text
-    assert "Removing unreachable block" in text and "\r" not in text   # важное остаётся
+    text, warnings = rizin.clean(raw)
+    assert warnings == 3 and "Detected overlap" in text
+    assert "should be unmapped" in text
+    assert "Removing unreachable block" in text and "\r" not in text
 
 
 @pytest.mark.skipif(not __import__("analyzer.rizin", fromlist=["available"]).available()

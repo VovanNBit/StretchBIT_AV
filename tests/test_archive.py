@@ -43,12 +43,14 @@ def test_hash_of_member_is_found_by_check_file(tmp_path):
     assert engine.check_file(z, {"0" * 64}, None, use_cache=False) is None
 
 
-def test_yara_on_members_ignores_weak_rules(tmp_path, monkeypatch):
+def test_yara_on_members_keeps_weak_visible_without_hiding_strong(tmp_path, monkeypatch):
     z = _zip(tmp_path / "pack.zip", {"evil.exe": EVIL})
     strong = SimpleNamespace(rule="Trojan_X", namespace="mal", meta={"score": 90})
     weak = SimpleNamespace(rule="SUSP_Thing", namespace="gen", meta={"score": 40})
     monkeypatch.setattr(archive, "match_details", lambda rules, p, data=None: [weak])
-    assert archive.inspect(z, None, object())[0] is None
+    reason = archive.inspect(z, None, object())[0]
+    assert reason.startswith(engine.CHECK_PREFIX) and "SUSP_Thing" in reason
+    assert not engine.automatic_action(reason)
     monkeypatch.setattr(archive, "match_details", lambda rules, p, data=None: [weak, strong])
     assert archive.inspect(z, None, object())[0] == "YARA: Trojan_X (в архиве: evil.exe)"
 

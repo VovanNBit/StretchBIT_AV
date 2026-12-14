@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yara
 import datadirs
+from scanner.yara_policy import POLICY_VERSION
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 LOG_FILE = datadirs.LOGS / "yara_errors.log"
@@ -272,7 +273,7 @@ def load_rules(rules_dir, use_cache: bool = True, skip: str = "", purpose: str =
     files = rule_files(dirs, skip)
     if not files:
         return None, []
-    fingerprint = _fingerprint(files) + FILTER_VERSION
+    fingerprint = _fingerprint(files) + FILTER_VERSION + "|policy:" + POLICY_VERSION
     paths = _cache_paths(dirs, skip, purpose)
     if use_cache and paths is not None:
         bin_path, meta_path = paths
@@ -364,6 +365,7 @@ def match_details(rules, path: Path, timeout: int = 30, raw: bool = False,
     """То же, но объекты совпадений yara (rule, namespace, meta).
     data — уже прочитанное содержимое файла: тогда он не читается с диска ещё раз."""
     from scanner import overrides
+    from scanner.yara_policy import file_context
     try:
         if data is not None:
             matches = rules.match(data=data, timeout=timeout, externals=_externals(path))
@@ -378,8 +380,9 @@ def match_details(rules, path: Path, timeout: int = 30, raw: bool = False,
             matches = rules.match(str(path), timeout=timeout, externals=_externals(path))
     except (yara.Error, OSError):  # TimeoutError тоже наследуется от yara.Error
         return []
+    matches = file_context(matches, path, data)
     if raw:
-        return list(matches)
+        return matches
     return [m for m in matches if not overrides.rule_disabled(m.rule)]
 
 

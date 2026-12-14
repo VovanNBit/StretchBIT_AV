@@ -194,6 +194,7 @@ class ProtectionMixin:
         self.decoys_btn.clicked.connect(self._open_decoys)
         self.protect_log = page.protect_log
         self.protect_log.customContextMenuRequested.connect(self._protect_log_menu)
+        page.open_journal.connect(lambda: self.show_log("Журнал защиты"))
         self._refresh_decoys_info()
         self._full_cancel: threading.Event | None = None
         self._full_mode = "full"
@@ -890,6 +891,9 @@ class ProtectionMixin:
                 color = {"threat": "red", "error": "darkorange"}.get(kind, "gray")
                 shown = text.replace("\t", " — ") if kind == "threat" else text
                 item = QListWidgetItem(f"{ev.get('time', '')}  {shown}")
+                if kind == "scanned":
+                    from ui.protection_page import SCANNED_ROLE
+                    item.setData(SCANNED_ROLE, True)
                 if kind == "scanned" and text.startswith("OK: "):
                     item.setData(ID_ROLE, text[4:])  # чистый файл: правый клик тоже работает
                 elif kind == "threat":
@@ -1098,23 +1102,32 @@ class ProtectionMixin:
             return
         path = ""
         if kind == "threat":
+            from scanner.engine import reason_kind, reason_level
             path, reason, action = (text.split("\t") + ["", ""])[:3]
-            activity.record("threat", f"{path}: {reason}", action=action)
+            level = reason_level(reason)
+            label = {"threat": "Угроза", "check": "Проверить", "tool": "Инструмент"}[
+                reason_kind(reason, level)]
+            activity.record(level, f"{path}: {reason}", action=action)
             if not getattr(self.monitor, "remote", False):  # служба записала находку сама
-                threatlog.add(path, "threat", reason, "Защита файлов")
+                threatlog.add(path, level, reason, "Защита файлов")
             self.protect_journal.refresh()
             text = f"[!] {path} ({reason}): {action}"
             self.refresh_quarantine()
             self.statusBar().showMessage(text)
-            self.add_event(f"Угроза: {os.path.basename(path)} ({reason})", "threat")
+            self.add_event(f"{label}: {os.path.basename(path)} ({reason})", level)
+            kind = level  # транспортное «threat» означает находку, не её уровень
         elif kind == "scanned" and text.startswith("OK: "):
             path = text[4:]  # проверенный (чистый) файл: правый клик — сканер/Проводник
 
         item = QListWidgetItem(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}")
+        if kind == "scanned":
+            from ui.protection_page import SCANNED_ROLE
+            item.setData(SCANNED_ROLE, True)
         if path:
             item.setData(ID_ROLE, path)
             item.setToolTip("Правый клик: в карантин, открыть в сканере, показать в проводнике")
-        color = {"threat": "red", "error": "darkorange", "scanned": "gray"}.get(kind)
+        color = {"threat": "red", "suspicious": "darkorange",
+                 "error": "darkorange", "scanned": "gray"}.get(kind)
         if color:
             item.setForeground(QBrush(QColor(color)))
         self.add_protect_item(item, threat=kind == "threat")

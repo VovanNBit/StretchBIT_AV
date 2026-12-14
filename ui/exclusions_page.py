@@ -1,79 +1,140 @@
-from PySide6.QtCore import Qt
+"""Исключения по источникам: доверенные хэши, находки и сетевые запреты."""
+import os
+
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from scanner import exclusions
+from recovery import journal
+from scanner import exclusions, whitelist
 
 CATEGORY_ROLE = Qt.ItemDataRole.UserRole + 1
 KEY_ROLE = Qt.ItemDataRole.UserRole + 2
+TABS = ("Белый список", "Hosts", "Запреты", "Автозапуск", "Проверка системы",
+        "Драйверы", "Программы", "Мониторинг сети", "Прочее")
+EXCLUSION_TABS = {
+    "autoruns": "Автозапуск", "checks": "Проверка системы",
+    "drivers": "Драйверы", "programs": "Программы", "network": "Мониторинг сети",
+}
+
+
+def tab_for(item: dict) -> str:
+    """Исторические исключения hosts хранятся в общей категории checks."""
+    if item["category"] == "checks" and (
+            item["key"].lower().startswith("hosts|")
+            or "hosts" in item["title"].lower()):
+        return "Hosts"
+    return EXCLUSION_TABS.get(item["category"], "Прочее")
 
 
 class ExclusionsPage(QWidget):
+    action_requested = Signal(str)  # перейти к записи журнала; откат делает JournalPage
+
     def __init__(self, show_title: bool = True):
         super().__init__()
         layout = QVBoxLayout(self)
-        margin = (16, 12, 16, 12) if show_title else (4, 4, 4, 4)
-        layout.setContentsMargins(*margin)
-        if show_title:  # на общей странице «Журнал действий» заголовок свой
+        layout.setContentsMargins(*(16, 12, 16, 12) if show_title else (4, 4, 4, 4))
+        if show_title:
             title = QLabel("Исключения")
             title.setStyleSheet("font-size: 20pt; font-weight: 600;")
             layout.addWidget(title)
         hint = QLabel(
-            "Записи автозапуска, находки проверки системы и драйверы, которым вы доверяете: "
-            "они не показываются при проверках. Исключение автозапуска и проверки системы "
-            "перестаёт действовать, если запись или файл изменились, и хранится только на этом "
-            "компьютере; исключения драйверов (по хэшу) входят в релиз программы. Убранное из "
-            "исключений появится при следующей проверке.")
+            "Выберите источник исключения. Удаление из белого списка возобновляет проверку "
+            "файла; удаление исключения возвращает находку при следующей проверке. "
+            "Сетевые запреты отменяются в журнале действий.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Раздел", "Что", "Подробности", "Добавлено"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Ctrl, Shift
-        header = self.tree.header()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
-        for i, width in enumerate((140, 380, 480, 160)):
-            self.tree.setColumnWidth(i, width)
-        layout.addWidget(self.tree, 1)
-
-        row = QHBoxLayout()
-        remove = QPushButton("Убрать из исключений")
-        remove.clicked.connect(self.remove_selected)
-        refresh = QPushButton("Обновить")
-        refresh.clicked.connect(self.refresh)
-        row.addWidget(remove)
-        row.addWidget(refresh)
-        row.addStretch()
-        layout.addLayout(row)
+        self.tabs = QTabWidget()
+        self.trees: dict[str, QTreeWidget] = {}
+        for name in TABS:
+            page = QWidget()
+            column = QVBoxLayout(page)
+            tree = QTreeWidget()
+            tree.setHeaderLabels(["Что", "Подробности", "Добавлено"])
+            tree.setRootIsDecorated(False)
+            tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+            header = tree.header()
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            header.setStretchLastSection(True)
+            tree.setColumnWidth(0, 340)
+            tree.setColumnWidth(1, 480)
+            column.addWidget(tree, 1)
+            self.trees[name] = tree
+            row = QHBoxLayout()
+            action = QPushButton("К действию" if name == "Запреты" else "Убрать из исключений")
+            action.clicked.connect(self.remove_selected)
+            row.addWidget(action)
+            refresh = QPushButton("Обновить")
+            refresh.clicked.connect(self.refresh)
+            row.addWidget(refresh)
+            row.addStretch()
+            column.addLayout(row)
+            self.tabs.addTab(page, name)
+        layout.addWidget(self.tabs, 1)
+        self.tabs.currentChanged.connect(lambda _: self._sync_tree())
+        self._sync_tree()
         self.refresh()
 
+    def _sync_tree(self) -> None:
+        self.tree = self.trees[self.tabs.tabText(self.tabs.currentIndex())]
+
     def refresh(self) -> None:
-        self.tree.clear()
+        for tree in self.trees.values():
+            tree.clear()
+        for sha, info in whitelist.load_whitelist().items():
+            row = QTreeWidgetItem([os.path.basename(info.get("path", "")) or sha,
+                                   f"{info.get('path', '')}\nSHA-256: {sha}",
+                                   info.get("added_at", "").replace("T", " ")])
+            row.setData(0, KEY_ROLE, sha)
+            self.trees["Белый список"].addTopLevelItem(row)
         for item in exclusions.items():
-            row = QTreeWidgetItem([exclusions.CATEGORY_TEXT.get(item["category"], item["category"]),
-                                   item["title"], item["detail"], item["added"].replace("T", " ")])
+            row = QTreeWidgetItem([item["title"], item["detail"],
+                                   item["added"].replace("T", " ")])
             row.setData(0, CATEGORY_ROLE, item["category"])
             row.setData(0, KEY_ROLE, item["key"])
-            for col in range(4):
+            for col in range(3):
                 row.setToolTip(col, item["detail"] or item["title"])
-            self.tree.addTopLevelItem(row)
+            self.trees[tab_for(item)].addTopLevelItem(row)
+        for record in reversed(journal.read_all()):
+            if record.get("op") != "firewall_remove" or record.get("undone") or record.get("notice"):
+                continue
+            row = QTreeWidgetItem([record["title"], "Отмена через журнал действий",
+                                   record.get("time", "").replace("T", " ")])
+            row.setData(0, KEY_ROLE, record["id"])
+            self.trees["Запреты"].addTopLevelItem(row)
 
     def remove_selected(self) -> None:
         selected = self.tree.selectedItems()
         if not selected:
             QMessageBox.information(self, "Исключения", "Сначала выберите строку в списке")
             return
-        lines = "\n".join(f"• {item.text(1)}" for item in selected[:10])
+        tab = self.tabs.tabText(self.tabs.currentIndex())
+        if tab == "Запреты":
+            # Не обходить проверку подписи и маршрутизацию системного отката JournalPage.
+            if len(selected) != 1:
+                QMessageBox.information(self, "Исключения",
+                                        "Для отмены запрета выберите одну запись")
+                return
+            self.action_requested.emit(selected[0].data(0, KEY_ROLE))
+            return
+        lines = "\n".join(f"• {item.text(0)}" for item in selected[:10])
         if len(selected) > 10:
             lines += f"\n...и ещё {len(selected) - 10}"
-        answer = QMessageBox.question(
-            self, "Исключения", f"Убрать из исключений ({len(selected)})?\n\n{lines}\n\n"
-            "При следующей проверке записи снова будут показаны.")
-        if answer == QMessageBox.StandardButton.Yes:
+        message = (f"Убрать из белого списка ({len(selected)})?\n\n{lines}\n\n"
+                   "Эти файлы снова будут проверяться." if tab == "Белый список" else
+                   f"Убрать из исключений ({len(selected)})?\n\n{lines}\n\n"
+                   "При следующей проверке находки снова будут показаны.")
+        if QMessageBox.question(self, "Исключения", message) != QMessageBox.StandardButton.Yes:
+            return
+        try:
             for item in selected:
-                exclusions.remove(item.data(0, CATEGORY_ROLE), item.data(0, KEY_ROLE))
-            self.refresh()
+                if tab == "Белый список":
+                    whitelist.remove_from_whitelist(item.data(0, KEY_ROLE))
+                else:
+                    exclusions.remove(item.data(0, CATEGORY_ROLE), item.data(0, KEY_ROLE))
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Исключения", str(error))
+        self.refresh()

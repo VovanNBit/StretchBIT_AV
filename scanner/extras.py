@@ -186,7 +186,7 @@ def scan_memory(on_found, cancel: threading.Event, say=lambda text: None,
         data = toolviews.process_batch(cancel=cancel, say=say)
         for row in data["items"]:
             result = by_signature(MemResult(**row["result"]), row["exe"])
-            if result.status in ("match", "signed", "check"):
+            if result.status in ("match", "signed", "check", "tool"):
                 on_found(row["exe"] or "", "threat" if result.status == "match" else "suspicious",
                          f"память процесса {row['name']} (PID {row['pid']}): {result.text()}")
         if data["incomplete"] and not cancel.is_set():
@@ -238,7 +238,7 @@ def scan_memory(on_found, cancel: threading.Event, say=lambda text: None,
             done += 1
             if done % 20 == 0:
                 say(f"Память процессов: {done}/{len(procs)}")
-            if res.status in ("match", "signed", "check"):
+            if res.status in ("match", "signed", "check", "tool"):
                 level = "threat" if res.status == "match" else "suspicious"
                 on_found(p.exe or "", level,
                          f"память процесса {p.name} (PID {p.pid}): {res.text()}")

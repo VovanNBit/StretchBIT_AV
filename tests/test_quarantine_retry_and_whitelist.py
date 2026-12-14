@@ -104,7 +104,8 @@ def test_direct_whitelist_without_quarantine(qapp, tmp_path, monkeypatch, confir
     monkeypatch.setattr(QMessageBox, "question", lambda *a: (
         QMessageBox.StandardButton.Yes if confirm else QMessageBox.StandardButton.No))
     page = ProtectJournalPage()
-    assert "В белый список" in [b.text() for b in page.findChildren(QPushButton)]
+    assert "Разрешить" in [b.text() for b in page.findChildren(QPushButton)]
+    assert "В белый список" not in [b.text() for b in page.findChildren(QPushButton)]
     page.tree.topLevelItem(0).setSelected(True)
     page.whitelist_selected()
     assert path.read_bytes() == data

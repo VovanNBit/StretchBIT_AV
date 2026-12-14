@@ -46,6 +46,19 @@ class JournalMixin:
         if tab == "Действия":
             access.opened(self.journal_page, "btnUndoJournal")
 
+    def show_exclusion_action(self, record_id: str) -> None:
+        """Перейти к запрету, оставляя проверку и отмену за журналом действий."""
+        self.show_log("Действия")
+        from recovery.journal_page import ID_ROLE
+        tree = self.journal_page.tree
+        for index in range(tree.topLevelItemCount()):
+            item = tree.topLevelItem(index)
+            if item.data(0, ID_ROLE) == record_id:
+                tree.clearSelection()
+                item.setSelected(True)
+                tree.scrollToItem(item)
+                break
+
     def _on_protect_journal_changed(self):
         self.journal_page.refresh()
         self.refresh_whitelist()
@@ -105,6 +118,8 @@ class JournalMixin:
                  userdata.SECURE_SETTINGS_FILE: "Защищённые настройки (защита, запреты, "
                                                 "пути к программам VPN)"}
         try:
+            for path in files:
+                trustseal.read(path)
             trustseal.finish_first_run(files)
             changed = trustseal.pending()
         except Exception as e:  # noqa: BLE001 — проверка не должна мешать запуску
@@ -113,29 +128,42 @@ class JournalMixin:
         for path, title in files.items():
             if str(path) not in changed:
                 continue
-            activity.record("trust", f"{title}: файл изменён не программой", file=str(path))
-            self.add_event(f"{title}: файл изменён не программой", "warning")
+            try:
+                candidate = trustseal.candidate_digest(path)
+            except OSError as error:
+                QMessageBox.warning(self, "Проверка конфигурации", str(error))
+                continue
+            activity.record("trust", f"{title}: отличается от защищённой копии", file=str(path))
+            self.add_event(f"{title}: отличается от защищённой копии", "warning")
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Warning)
             box.setWindowTitle(appinfo.APP_NAME)
-            box.setText(f"«{title}» изменён не программой")
+            box.setText(f"«{title}»: обнаружены неподтверждённые изменения")
             box.setInformativeText(
-                "Файл в папке конфигурации изменила другая программа или его правили "
-                "вручную. Так вредоносная программа может вписать себя в исключения.\n\n"
+                "Файл отличается от защищённой копии. Причиной может быть другая программа, "
+                "ручная правка или предыдущее сохранение без доступа к ядру. "
+                "Так вредоносная программа тоже может вписать себя в исключения.\n\n"
                 "Пока вы не решите, действует прежнее содержимое.\n\n"
                 "«Вернуть прежнее» — отменить чужие изменения (рекомендуется).\n"
-                "«Принять» — если вы сами меняли этот файл.")
+                "«Принять» — если вы сами меняли этот файл. Сохранение подтверждения "
+                "требует доступного обновлённого ядра и может запросить пароль/UAC; "
+                "само окно программы повышаться не будет.")
             back = box.addButton("Вернуть прежнее", QMessageBox.ButtonRole.AcceptRole)
             keep = box.addButton("Принять", QMessageBox.ButtonRole.DestructiveRole)
             box.addButton("Решить позже", QMessageBox.ButtonRole.RejectRole)
             box.setDefaultButton(back)
             box.exec()
-            if box.clickedButton() is back:
-                trustseal.reject(path)
-                activity.record("trust", f"{title}: чужие изменения отменены")
-            elif box.clickedButton() is keep:
-                trustseal.accept(path)
-                activity.record("trust", f"{title}: изменения приняты пользователем")
+            try:
+                if box.clickedButton() is back:
+                    trustseal.reject(path)
+                    activity.record("trust", f"{title}: чужие изменения отменены")
+                elif box.clickedButton() is keep:
+                    trustseal.accept(path, expected_sha256=candidate)
+                    activity.record("trust", f"{title}: изменения приняты пользователем")
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, "Подтверждение не сохранено",
+                                    f"{error}\n\nИзменённый файл не принят. Предупреждение "
+                                    "останется до успешного сохранения или возврата прежнего.")
         if changed:
             self.refresh_dashboard()
 

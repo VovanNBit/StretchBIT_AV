@@ -63,7 +63,7 @@ def validate(args: dict) -> tuple[str, str]:
     if not isinstance(action, str) or action not in ACTIONS:
         raise ValueError("Неизвестная операция инструмента")
     keys = {"action", "ref"} if action in REFERENCED else {"action", "description"}
-    if action in ("files.inspect", "scope.directory"):
+    if action in ("files.inspect", "scope.directory", "trust.inspect"):
         keys = {"action", "handle"}
         if type(args.get("handle")) is not int or not 0 < args["handle"] < 2 ** 64:
             raise ValueError("Требуется дескриптор файла исходного клиента")

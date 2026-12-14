@@ -475,10 +475,11 @@ class ServiceCore:
             path, reason, _action = (text.split("\t") + ["", ""])[:3]
             try:
                 from recovery import threatlog
-                threatlog.add(path, "threat", reason, "Защита файлов")
+                from scanner.engine import reason_level
+                threatlog.add(path, reason_level(reason), reason, "Защита файлов")
             except OSError:
                 self.log.exception("Журнал защиты: запись не удалась")
-            self.log.warning("Угроза: %s (%s)", path, reason)
+            self.log.warning("Находка: %s (%s)", path, reason)
         elif kind == "status":
             self._status = text
         elif kind == "stopped" and run == self._run and self._monitor is not None:
@@ -977,6 +978,10 @@ class ServiceCore:
         with self._lock:
             from service.passwordauth import TOOL_ACTIONS
             if args.get("action") in TOOL_ACTIONS and self.password_auth.valid(client, "tools"):
+                from types import SimpleNamespace
+                client = SimpleNamespace(sid=client.sid, session=client.session, pid=client.pid,
+                                         elevated=True)
+            elif args.get("action") == "trust.accept" and self.password_auth.valid(client, "settings"):
                 from types import SimpleNamespace
                 client = SimpleNamespace(sid=client.sid, session=client.session, pid=client.pid,
                                          elevated=True)

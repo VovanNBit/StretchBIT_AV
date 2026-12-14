@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "scope": "exported roots only; not a complete function-boundary oracle",
+  "functions": [
+    {"name": "choose_min", "prototype": "int choose_min(int a, int b)", "features": ["branch", "signed"]},
+    {"name": "sum_values", "prototype": "int sum_values(const int *values, unsigned count)", "features": ["loop", "array", "pointer"]},
+    {"name": "read_padded", "prototype": "int read_padded(const struct Record *record)", "features": ["struct", "padding"]},
+    {"name": "update_record", "prototype": "void update_record(struct Record *record, int value)", "features": ["struct", "write", "int64"]},
+    {"name": "dispatch", "prototype": "int dispatch(int operation, int value)", "features": ["switch", "arithmetic"]},
+    {"name": "recursive_sum", "prototype": "unsigned recursive_sum(unsigned count)", "features": ["recursion", "unsigned"]},
+    {"name": "call_chain", "prototype": "int call_chain(const struct Record *record, int limit)", "features": ["calls", "pointer"]},
+    {"name": "tail_forward", "prototype": "int tail_forward(const struct Record *record)", "features": ["tail-call-candidate"]},
+    {"name": "stack_mix", "prototype": "int stack_mix(int seed)", "features": ["stack", "volatile", "loop"]},
+    {"name": "inline_transform", "prototype": "unsigned inline_transform(unsigned value)", "features": ["inlining-candidate", "bitwise"]},
+    {"name": "indirect_apply", "prototype": "int indirect_apply(int (*callback)(int, int), int a, int b)", "features": ["indirect-call"]},
+    {"name": "weighted_value", "prototype": "double weighted_value(double a, double b, int scale)", "features": ["floating-point", "mixed-arguments"]}
+  ],
+  "layouts": {
+    "Record": {
+      "abi": "MSVC default packing, x86/x64",
+      "size": 16,
+      "members": {"tag": 0, "value": 4, "total": 8}
+    }
+  },
+  "semantic_cases": [
+    {"function": "choose_min", "arguments": [4, -2], "expected": -2},
+    {"function": "sum_values", "arguments": [[2, -3, 5], 3], "expected": 4},
+    {"function": "dispatch", "arguments": [7, 4], "expected": 12},
+    {"function": "recursive_sum", "arguments": [5], "expected": 15},
+    {"function": "stack_mix", "arguments": [2], "expected": 152},
+    {"function": "weighted_value", "arguments": [1.5, 2.5, 3], "expected": 12.0}
+  ]
+}

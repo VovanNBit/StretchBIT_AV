@@ -14,58 +14,22 @@ Suspicious, правила с низкой оценкой). Совпадение
 программой (DLL sideloading) — известный приём вредоносов.
 """
 import os
-import re
 import threading
 from pathlib import Path
 
 import pefile
 
 from scanner.signature import VALID, inspect_signature
+from scanner.yara_policy import (  # noqa: F401 — прежний API для потребителей и тестов
+    CONFIRM, STRONG, WEAK, rule_tier, weak_match,
+)
 
 PE_EXTS = (".exe", ".dll", ".sys", ".ocx", ".cpl", ".drv", ".scr", ".efi")
 MAX_SIBLINGS = 300            # в папках вроде System32 строки не ищем: слишком много файлов
 MAX_READ = 32 * 1024 * 1024   # сколько байт файла просматривается в поиске имён
-WEAK_SCORE = 70               # оценка правила (meta score) ниже этой — слабое срабатывание
-WEAK_RE = re.compile(r"pua|hktl|hacktool|susp|riskware|generic|grayware|potentially",
-                     re.IGNORECASE)
 
 _lock = threading.Lock()
 _signed: dict[tuple[str, int, int], bool] = {}  # (путь, размер, mtime) -> подпись действительна
-
-
-STRONG, WEAK, CONFIRM = "strong", "weak", "confirm"
-HUNTING_RE = re.compile(r"hunting|(^|_)hunt(_|$)", re.IGNORECASE)
-
-
-def rule_tier(match) -> str:
-    """Очередь правила YARA (15.11.2026):
-    • confirm — вторая очередь: список «confirm» в overrides (правила с ложными
-      срабатываниями) и поисковые (category hunting). Дают «проверить», без автодействия;
-    • weak — инструменты и нежелательное (PUA, HackTool, category TOOL, score < 70): в
-      одиночку — «подозрительно», не угроза (настоящий LaZagne так не пропадёт);
-    • strong — правила на вредоносы: угроза."""
-    from scanner import overrides
-    if overrides.rule_confirm(match.rule):
-        return CONFIRM
-    meta = getattr(match, "meta", None) or {}
-    category = str(meta.get("category", ""))
-    if HUNTING_RE.search(f"{match.rule} {category}"):
-        return CONFIRM
-    if weak_match(match) or category.upper() == "TOOL":
-        return WEAK
-    return STRONG
-
-
-def weak_match(match) -> bool:
-    """Слабое ли срабатывание правила YARA: класс «потенциально нежелательное» или
-    низкая оценка в метаданных. Такое снимается связью с подписанной программой."""
-    meta = getattr(match, "meta", None) or {}
-    score = meta.get("score")
-    if isinstance(score, int) and score < WEAK_SCORE:
-        return True
-    text = " ".join(str(x) for x in (match.rule, match.namespace,
-                                     meta.get("category", ""), meta.get("threat_name", "")))
-    return bool(WEAK_RE.search(text))
 
 
 def _is_signed(path: Path) -> bool:

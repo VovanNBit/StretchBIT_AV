@@ -1,0 +1,26 @@
+{
+  "schema": "x86-decoder-oracle-v1",
+  "scope": "Manually annotated finite x86 byte fixtures, not decoder consensus or general semantic accuracy",
+  "cases": [
+    {"name": "movdqu-f3-r8-rax", "bits": 64, "hex": "f3410f6f0480", "lengths": [6], "mnemonics": ["movdqu"], "repeat": false, "mandatory_prefix": 243, "memory": {"base": "r8", "index": "rax", "scale": 4, "bits": 128}, "forbidden_writes": ["rcx", "ecx"]},
+    {"name": "movdqu-f3-r8-rcx", "bits": 64, "hex": "f3410f6f0488", "lengths": [6], "mnemonics": ["movdqu"], "repeat": false, "memory": {"base": "r8", "index": "rcx", "scale": 4, "bits": 128}, "forbidden_writes": ["rcx", "ecx"]},
+    {"name": "movdqa-66", "bits": 64, "hex": "66410f6f0480", "lengths": [6], "mnemonics": ["movdqa"], "repeat": false},
+    {"name": "movdqu-x86", "bits": 32, "hex": "f30f6f0488", "lengths": [5], "mnemonics": ["movdqu"], "repeat": false, "memory": {"base": "eax", "index": "ecx", "scale": 4, "bits": 128}, "forbidden_writes": ["ecx"]},
+    {"name": "rep-movsb", "bits": 64, "hex": "f3a4", "lengths": [2], "mnemonics": ["movsb"], "repeat": true},
+    {"name": "repe-cmpsb", "bits": 64, "hex": "f3a6", "lengths": [2], "mnemonics": ["cmpsb"], "repeat": true},
+    {"name": "repne-scasb", "bits": 64, "hex": "f2ae", "lengths": [2], "mnemonics": ["scasb"], "repeat": true},
+    {"name": "pause-not-rep", "bits": 64, "hex": "f390", "lengths": [2], "mnemonics": ["pause"], "repeat": false},
+    {"name": "redundant-rex-push", "bits": 64, "hex": "4053", "lengths": [2], "mnemonics": ["push"]},
+    {"name": "rip-relative-load", "bits": 64, "hex": "488b0501000000", "lengths": [7], "mnemonics": ["mov"], "memory": {"base": "rip", "index": null, "displacement": 1, "bits": 64}},
+    {"name": "fs-absolute-load", "bits": 64, "hex": "64488b042530000000", "lengths": [9], "mnemonics": ["mov"], "memory": {"base": null, "index": null, "segment": "fs", "displacement": 48, "bits": 64}},
+    {"name": "address-size-override", "bits": 64, "hex": "67488b00", "lengths": [4], "mnemonics": ["mov"], "memory": {"base": "eax", "bits": 64}},
+    {"name": "lock-add", "bits": 64, "hex": "f048830001", "lengths": [5], "mnemonics": ["add"], "lock": true},
+    {"name": "conditional-cfg", "bits": 64, "hex": "750290c3c3", "lengths": [2, 1, 1, 1], "mnemonics": ["jnz", "nop", "ret", "ret"], "targets": {"0": 4}, "cfg_edges": [[0, 4], [0, 2], [2, 3]], "function_extent": [0, 5]},
+    {"name": "conditional-alias-cfg", "bits": 64, "hex": "740290c3c3", "lengths": [2, 1, 1, 1], "mnemonics": ["jz", "nop", "ret", "ret"], "targets": {"0": 4}, "cfg_edges": [[0, 4], [0, 2], [2, 3]], "function_extent": [0, 5]},
+    {"name": "direct-call", "bits": 64, "hex": "e80500000090c3", "lengths": [5, 1, 1], "mnemonics": ["call", "nop", "ret"], "targets": {"0": 10}, "cfg_edges": [[0, 5], [5, 6]], "function_extent": [0, 7]},
+    {"name": "indirect-call-unknown-target", "bits": 64, "hex": "ff10c3", "lengths": [2, 1], "mnemonics": ["call", "ret"], "cfg_edges": [[0, 2]], "function_extent": [0, 3]},
+    {"name": "back-edge-x86", "bits": 32, "hex": "ebfe", "lengths": [2], "mnemonics": ["jmp"], "targets": {"0": 0}, "cfg_edges": [[0, 0]], "function_extent": [0, 2]},
+    {"name": "truncated-opcode", "bits": 64, "hex": "0f", "lengths": [], "expect_unknown": true},
+    {"name": "overlong-prefix-run", "bits": 64, "hex": "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f390", "lengths": [], "expect_unknown": true}
+  ]
+}

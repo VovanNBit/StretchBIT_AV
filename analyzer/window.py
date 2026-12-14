@@ -321,10 +321,22 @@ class FileView(QWidget):
         elif not r.rules_ok:
             add("Правила YARA", "Правила не загружены", "Проверьте signatures/rules/", MARK)
         else:
-            item = add("Правила YARA", f"Сработало: {len(r.yara)}" if r.yara else "Нет совпадений",
-                       "", BAD if r.yara else OK)
+            count = len(r.yara) + len(r.yara_confirm)
+            strong = set(r.yara) - set(r.yara_weak)
+            item = add("Правила YARA", f"Сработало: {count}" if count else "Нет совпадений",
+                       "", BAD if strong else WARN if count else OK)
             for rule in r.yara:
-                item.addChild(QTreeWidgetItem([rule]))
+                label = "Инструмент" if rule in r.yara_tools else (
+                    "Проверить" if rule in r.yara_weak else "Угроза")
+                child = QTreeWidgetItem([rule, label, r.yara_context.get(rule, "")])
+                _paint(child, WARN if rule in r.yara_weak else BAD, 3)
+                item.addChild(child)
+            for rule in r.yara_confirm:
+                child = QTreeWidgetItem([
+                    rule, "Инструмент" if rule in r.yara_tools else "Проверить",
+                    r.yara_context.get(rule, "Вторая очередь: не угроза сама по себе")])
+                _paint(child, WARN, 3)
+                item.addChild(child)
             item.setExpanded(True)
 
         heur = r.heuristics

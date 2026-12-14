@@ -19,6 +19,7 @@ import yara
 
 from scanner import overrides
 from scanner.yara_engine import load_rules
+from scanner.yara_policy import CONFIRM, STRONG, TOOL, RuleMatch, matches_kind, rule_tier
 
 def _load_native_reader() -> Callable[..., list] | None:
     """read_regions из нативного модуля scanner/_native (C++) или None, если он не собран."""
@@ -102,13 +103,14 @@ def kernel_process(pid: int, ppid: int, exe: str) -> bool:
 
 @dataclass
 class MemResult:
-    status: str  # clean | match | signed | check | denied | timeout | error | kernel | own
+    status: str  # clean | match | signed | check | tool | denied | timeout | error | kernel | own
     # signed: совпадение в процессе с действительной подписью — скорее ложное
     matches: list[str] = field(default_factory=list)
     message: str = ""
     scanned: int = 0  # байт проверено
     cached: bool = False      # не сканировался: системный процесс не изменился (memcache)
     checked_at: float = 0.0   # когда проверен на самом деле (для cached)
+    tiers: dict[str, str] = field(default_factory=dict)  # без строк/дампов памяти
 
     def text(self) -> str:
         if self.status == "clean" and self.cached:
@@ -120,7 +122,11 @@ class MemResult:
         if self.status == "signed":
             return "Проверить (программа подписана): " + ", ".join(self.matches)
         if self.status == "check":
-            return "Проверить (вторая очередь YARA): " + ", ".join(self.matches)
+            label = "вторая очередь YARA" if self.tiers and all(
+                tier == CONFIRM for tier in self.tiers.values()) else "YARA"
+            return f"Проверить ({label}): " + ", ".join(self.matches)
+        if self.status == "tool":
+            return "Инструмент: " + ", ".join(self.matches)
         if self.status == "timeout":
             return "Таймаут" + (": " + ", ".join(self.matches) if self.matches else "")
         if self.status == "denied":
@@ -214,7 +220,7 @@ def scan_process(rules, pid: int, timeout: int = SCAN_TIMEOUT, full: bool = Fals
     if full:
         return _scan_full(rules, pid, timeout)
     deadline = time.monotonic() + timeout
-    found: list[str] = []
+    found: dict[tuple[str, str], object] = {}  # до оценки сохраняем meta и namespace
     scanned, start, first = 0, 0, True
     while True:  # порциями: в памяти одновременно не больше PORTION байт чужого процесса
         try:
@@ -229,37 +235,48 @@ def scan_process(rules, pid: int, timeout: int = SCAN_TIMEOUT, full: bool = Fals
         for block in _batches(regions):
             left = deadline - time.monotonic()
             if left <= 0:
-                return MemResult("timeout", found, scanned=scanned)
+                return MemResult("timeout", [m.rule for m in found.values()], scanned=scanned)
             try:
                 # fast: каждая строка ищется до первого совпадения, этого достаточно
                 matches = rules.match(data=block, timeout=max(1, int(left)), fast=True)
             except yara.TimeoutError:
-                return MemResult("timeout", found, scanned=scanned)
+                return MemResult("timeout", [m.rule for m in found.values()], scanned=scanned)
             except yara.Error as e:
-                return MemResult("error", found, message=str(e), scanned=scanned)
+                return MemResult("error", [m.rule for m in found.values()],
+                                 message=str(e), scanned=scanned)
             scanned += len(block)
             for m in matches:
-                if m.rule not in found and not overrides.rule_disabled(m.rule):
-                    found.append(m.rule)
+                if not overrides.rule_disabled(m.rule):
+                    namespace = getattr(m, "namespace", "")
+                    found[(namespace, m.rule)] = RuleMatch(m.rule, namespace,
+                                                          dict(getattr(m, "meta", None) or {}))
         del regions
         if not start or scanned >= MAX_TOTAL:
             break
-    return MemResult(match_status(found), found, scanned=scanned)
+    return match_result(list(found.values()), scanned=scanned)
 
 
-def match_status(found: list[str]) -> str:
-    """clean | match | check: совпали только правила второй очереди (overrides «confirm»:
-    WinDivert, правила с ложными срабатываниями) — «проверить», не угроза; вместе с правилом
-    первой очереди — угроза (15.11.2026)."""
+def match_status(found: list) -> str:
+    """Те же rule_tier и тип находки, что для файлов. Нужны совпадения с meta, не имена."""
     if not found:
         return "clean"
-    return "check" if all(overrides.rule_confirm(r) for r in found) else "match"
+    if any(rule_tier(m) == STRONG for m in found):
+        return "match"
+    return "tool" if matches_kind(found) == TOOL else "check"
+
+
+def match_result(matches: list, scanned: int = 0) -> MemResult:
+    """Оба режима памяти: исключения, очереди и тип вычисляются до потери метаданных."""
+    active = [m for m in matches if not overrides.rule_disabled(m.rule)]
+    return MemResult(match_status(active), list(dict.fromkeys(m.rule for m in active)),
+                     scanned=scanned, tiers={f"{getattr(m, 'namespace', '')}:{m.rule}":
+                                              rule_tier(m) for m in active})
 
 
 def by_signature(res: MemResult, exe: str) -> MemResult:
     """Подпись программы процесса: совпадение у подписанной — «проверить» (signed), только
     вторая очередь у подписанной — не учитывается (чисто)."""
-    if res.status not in ("match", "check") or not exe:
+    if res.status not in ("match", "check", "tool") or not exe:
         return res
     from scanner.signature import VALID, inspect_signature
     try:
@@ -267,7 +284,10 @@ def by_signature(res: MemResult, exe: str) -> MemResult:
     except OSError:
         return res
     if valid:
-        res.status = "clean" if res.status == "check" else "signed"
+        # Подпись снимает только явно вторую очередь, не слабое правило/инструмент.
+        second = bool(res.tiers) and all(tier == CONFIRM for tier in res.tiers.values())
+        res.status = "clean" if res.status == "check" and second else (
+            "signed" if res.status == "match" else res.status)
     return res
 
 
@@ -281,7 +301,4 @@ def _scan_full(rules, pid: int, timeout: int) -> MemResult:
         return MemResult("denied", message=str(e))  # нет прав, защищённый или завершённый процесс
     except Exception as e:
         return MemResult("error", message=str(e))
-    names = overrides.active_rules([m.rule for m in matches])
-    if names:
-        return MemResult("match", names)
-    return MemResult("clean")
+    return match_result(list(matches))

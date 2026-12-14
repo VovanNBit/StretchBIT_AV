@@ -68,6 +68,8 @@ def add(path: str, level: str, text: str, source: str = "", story: str = "",
     между пользователями; находки защиты — без sid)."""
     if _remote is not None:
         return _remote.add(path, level, text, source, story, pid, sid)
+    from scanner.engine import reason_kind
+    kind = reason_kind(text, level)
     key = os.path.normcase(path) if path else text
     with _lock:
         records = _read()
@@ -76,12 +78,13 @@ def add(path: str, level: str, text: str, source: str = "", story: str = "",
                     and r.get("sid", "") == sid):
                 r["time"], r["count"] = _now(), r.get("count", 1) + 1
                 r["scope"] = "user" if sid else "machine"
+                r["level"], r["kind"] = level, kind
                 if story:
                     r["story"], r["pid"] = story, pid
                 _write(records)
                 return r["id"]
         record = {"id": uuid.uuid4().hex, "time": _now(), "first": _now(), "count": 1,
-                  "key": key, "path": path, "level": level, "text": text,
+                  "key": key, "path": path, "level": level, "kind": kind, "text": text,
                   "source": source, "status": FOUND, "qid": "",
                   "scope": "user" if sid else "machine"}
         if sid:

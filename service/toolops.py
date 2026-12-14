@@ -7,17 +7,18 @@ from pathlib import Path
 
 from service.toolcatalog import Catalog
 from service import toolautoruns, toolbatch, toolextensions, tooljournal, toolnetwork, toolprocesses, toolscanfiles
-from service import toollegacy, toolusb, toolvss, toolwalk
+from service import toollegacy, tooltrust, toolusb, toolvss, toolwalk
 
 OPERATIONS = frozenset({"drivers.list", "drivers.disable", "checks.scan", "checks.fix", "checks.unlock",
                         *toolprocesses.OPERATIONS, *toolautoruns.OPERATIONS, *toolextensions.OPERATIONS,
                         *toolbatch.OPERATIONS, *toolscanfiles.OPERATIONS, *toolnetwork.OPERATIONS,
                         *tooljournal.OPERATIONS, *toolwalk.OPERATIONS, *toolusb.OPERATIONS, *toolvss.OPERATIONS,
-                        *toollegacy.OPERATIONS})
+                        *toollegacy.OPERATIONS, *tooltrust.OPERATIONS})
 REFERENCED = frozenset({"drivers.disable", "checks.fix", "checks.unlock",
                         *toolprocesses.REFERENCED, *toolautoruns.REFERENCED, *toolextensions.REFERENCED,
                         *toolbatch.REFERENCED, *toolscanfiles.REFERENCED, *tooljournal.REFERENCED,
-                        *toolwalk.REFERENCED, *toolusb.REFERENCED, *toolvss.REFERENCED, *toollegacy.REFERENCED})
+                        *toolwalk.REFERENCED, *toolusb.REFERENCED, *toolvss.REFERENCED,
+                        *toollegacy.REFERENCED, *tooltrust.REFERENCED})
 
 
 def _digest(value) -> str:
@@ -150,6 +151,8 @@ class Operations:
         journal.UNDO_HANDLERS["tool.vss"] = toolvss.undo
 
     def run(self, job):
+        if job.action in tooltrust.OPERATIONS:
+            return tooltrust.run(self, job)
         if job.action in toollegacy.OPERATIONS:
             return toollegacy.run(self, job)
         if job.action in toolvss.OPERATIONS:

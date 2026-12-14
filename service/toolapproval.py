@@ -61,6 +61,8 @@ class Approvals:
 
     @staticmethod
     def kind(action):
+        if action == "trust.accept":
+            return "trust-file"
         if action == "journal.legacy_undo":
             return "legacy-batch"
         if action == "vss.restore":
@@ -89,6 +91,11 @@ class Approvals:
             selection = self.broker.operations.catalog.get(
                 ticket.owner, self.kind(ticket.request["action"]), ticket.request["ref"])
             item = selection.value
+            if self.kind(ticket.request["action"]) == "trust-file":
+                return {"action": ticket.request["action"],
+                        "target": f"Принять {item['path']}\nSHA-256: {item['sha256']}\n"
+                                  "Изменения могут ослабить защиту. Подтверждается только этот снимок.",
+                        "requester": ticket.owner[0], "session": ticket.owner[1], "state": ticket.state}
             if self.kind(ticket.request["action"]) == "legacy-batch":
                 return {"action": ticket.request["action"],
                         "target": f"Совместимые подписанные старые действия: {len(item['items'])}.\n" +

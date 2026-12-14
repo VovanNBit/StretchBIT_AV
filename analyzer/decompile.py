@@ -88,14 +88,17 @@ def native_functions(node: Node) -> tuple[list[Node], str]:
 def native_function(node: Node) -> tuple[str, str, str]:
     from analyzer import rizin
     s = rizin.session(node.owner)
-    text, removed = s.decompile(int(node.ref, 16))
-    note = "Декомпилятор Ghidra (rz-ghidra). Имена вида fcn.*, var_*, uVar — восстановленные: " \
+    result = s.decompile_result(int(node.ref, 16))
+    text = result.code
+    note = "Стандартная декомпиляция Ghidra (rz-ghidra), baseline rizin-standard-v1. " \
+           "Имена вида fcn.*, var_*, uVar — восстановленные: " \
            "настоящих имён в программе нет."
-    if removed:
-        note += f" Убрано служебных предупреждений о стеке: {removed}."
+    if result.warnings:
+        note += f" Предупреждений: {len(result.warnings)}; показаны без удаления."
     if not text.strip():
-        return s.disassemble(int(node.ref, 16)), "asm", "Декомпиляция не удалась: дизассемблер"
-    return text, "c", note
+        return rizin.with_diagnostics(s.disassemble(int(node.ref, 16)), result.diagnostics), \
+            "asm", "Декомпиляция не удалась: дизассемблер; диагностика сохранена."
+    return result.display(), "c", note
 
 
 def _python(path: Path) -> tuple[str, str, str]:

@@ -82,6 +82,8 @@ def classify(reason: str | None) -> tuple[str, str]:
         return "clean", "Чисто"
     if reason.startswith("Heuristic"):
         return "suspicious", "Подозрительно: " + reason.removeprefix("Heuristic: ")
+    if reason.startswith("YARA (инструмент): "):
+        return "suspicious", "Инструмент: YARA: " + reason.removeprefix("YARA (инструмент): ")
     if reason.startswith("YARA (слабое): "):  # engine.WEAK_PREFIX: инструмент, нежелательное
         return "suspicious", "Подозрительно: YARA: " + reason.removeprefix("YARA (слабое): ")
     if reason.startswith("YARA (проверить): "):  # engine.CHECK_PREFIX: только вторая очередь

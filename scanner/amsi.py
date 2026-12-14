@@ -106,6 +106,7 @@ def scan_content(data: bytes, name: str = "", signatures=None, rules=None) -> Ve
         return Verdict("clean")
     from scanner.relations import CONFIRM, STRONG, rule_tier
     from scanner.yara_engine import match_details
+    from scanner.yara_policy import TOOL, matches_kind
     path = Path(name or "script.ps1")
     matches = match_details(rules, path, timeout=YARA_TIMEOUT, data=data)
     utf8 = text.encode("utf-8", "replace")
@@ -113,11 +114,15 @@ def scan_content(data: bytes, name: str = "", signatures=None, rules=None) -> Ve
         names = {m.rule for m in matches}
         matches += [m for m in match_details(rules, path, timeout=YARA_TIMEOUT, data=utf8)
                     if m.rule not in names]
-    tiers = {m.rule: rule_tier(m) for m in matches}
-    strong = [m.rule for m in matches if tiers[m.rule] == STRONG]
+    tiers = {id(m): rule_tier(m) for m in matches}
+    strong = [m.rule for m in matches if tiers[id(m)] == STRONG]
     if strong:
         return Verdict("threat", "правила YARA: " + ", ".join(strong[:5]))
-    weak = [m.rule for m in matches if tiers[m.rule] != CONFIRM]
+    weak = [m.rule for m in matches if tiers[id(m)] != CONFIRM]
+    relevant = [m for m in matches if tiers[id(m)] != CONFIRM] or matches
+    if matches and matches_kind(relevant) == TOOL:
+        return Verdict("suspicious", "Инструмент: правила YARA: "
+                       + ", ".join(m.rule for m in relevant[:5]))
     if weak:
         return Verdict("suspicious", "правила YARA (слабые): " + ", ".join(weak[:5]))
     if matches:  # только вторая очередь: у скрипта подписи нет — «проверить», не блокировать

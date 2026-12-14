@@ -225,6 +225,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.debug_page = DebugPage(self, self.debug_gate)
         self.journal_page = JournalPage(show_title=False)
         self.exclusions_page = ExclusionsPage(show_title=False)
+        self.exclusions_page.action_requested.connect(self.show_exclusion_action)
         self.settings_page = SettingsPage()
         self.about_page = AboutPage()
         self.release_found.connect(self._on_release_found)

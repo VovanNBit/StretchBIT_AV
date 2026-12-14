@@ -14,6 +14,7 @@ from scanner.signature import SignatureInfo, check_revocation, inspect_signature
 from scanner import overrides
 from scanner.engine import revocation_enabled
 from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner, weak_match
+from scanner.yara_policy import TOOL, match_kind, matches_kind
 from scanner.yara_engine import MAX_FILE_SIZE, match_details
 
 from analyzer.code import CodeView, build_code_view
@@ -284,6 +285,10 @@ class FileReport:
     rules_ok: bool
     yara_skipped: bool
     yara: list[str]
+    yara_weak: list[str]
+    yara_confirm: list[str]
+    yara_tools: list[str]
+    yara_context: dict[str, str]
     heuristics: PEReport
     threshold: int
     pe: PEDetails | None
@@ -328,16 +333,17 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
     yara_skipped = stat.st_size > MAX_FILE_SIZE
     stage("yara")
     matches = [] if (rules is None or yara_skipped) else match_details(rules, path)
-    tiers = {m.rule: rule_tier(m) for m in matches}
-    confirm = [m.rule for m in matches if tiers[m.rule] == CONFIRM]
-    yara_names = [m.rule for m in matches if tiers[m.rule] != CONFIRM]  # первая очередь
+    tiers = {id(m): rule_tier(m) for m in matches}
+    confirm = [m.rule for m in matches if tiers[id(m)] == CONFIRM]
+    yara_names = [m.rule for m in matches if tiers[id(m)] != CONFIRM]  # первая очередь
     stage("heuristics")
     heuristics = analyze_pe(path)
     threshold = get_threshold()
     partner = None  # подписанный файл из той же папки, частью которого выглядит этот
-    first = [m for m in matches if tiers[m.rule] != CONFIRM]
+    first = [m for m in matches if tiers[id(m)] != CONFIRM]
+    strong_names = {m.rule for m in first if tiers[id(m)] == STRONG}
     if signature.status != "valid" and (
-            (first and all(weak_match(m) or tiers[m.rule] == WEAK for m in first))
+            (first and all(weak_match(m) or tiers[id(m)] == WEAK for m in first))
             or (not first and (heuristics.score >= threshold or confirm))):
         partner = signed_partner(path)
     stage("structure")
@@ -356,26 +362,28 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
                    f"нежелательное», но файл — часть подписанной программы ({partner[1]}): "
                    "угрозой не считается")
         level = "info"
-    elif yara_names and (confirm or any(tiers[n] == STRONG for n in yara_names)):
+    elif strong_names:
         also = f" (подтверждают: {', '.join(confirm)})" if confirm else ""
         verdict, level = "Угроза: сработали правила YARA: " + ", ".join(yara_names) + also, \
             "threat"
-    elif yara_names:  # только слабые: инструменты, нежелательные программы
-        verdict = ("Подозрительно: правила YARA класса «инструмент или нежелательная "
-                   "программа»: " + ", ".join(yara_names))
+    elif yara_names:  # только слабые: не разрешают автодействие даже вместе с confirm
+        prefix = "Инструмент" if matches_kind(first) == TOOL else "Проверить"
+        verdict = (prefix + ": правила YARA: " + ", ".join(yara_names)
+                   + ". Совпадение само по себе не доказывает вредоносное использование.")
         level = "suspicious"
     elif confirm and heuristics.score >= threshold and signature.status != "valid" \
             and not partner:
-        verdict = (f"Угроза: эвристика PE ({heuristics.score} баллов) подтверждена правилами "
+        verdict = (f"Проверить: эвристика PE ({heuristics.score} баллов) совпала с правилами "
                    "YARA второй очереди: " + ", ".join(confirm))
-        level = "threat"
+        level = "suspicious"
     elif confirm and signature.status != "valid":
         # первая очередь ничего не нашла (или её сняла подпись соседней программы): вторая —
         # «проверить»; библиотека подписанной программы — тоже: подмену подпись соседа не
         # исключает
         whose = (f" Файл — библиотека подписанной программы ({partner[1]}): подозрение ниже, "
                  "но замену библиотеки это не исключает." if partner else "")
-        verdict = ("Проверить: совпали только правила YARA второй очереди (" + ", ".join(confirm)
+        prefix = "Инструмент" if matches_kind(matches) == TOOL else "Проверить"
+        verdict = (prefix + ": совпали только правила YARA второй очереди (" + ", ".join(confirm)
                    + "), а у самого файла подписи нет или она недействительна. Это не угроза: "
                    "такие правила дают ложные срабатывания и сами по себе находку не делают."
                    + whose)
@@ -414,5 +422,9 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
         md5=md5, sha1=sha1, sha256=sha256, entropy=entropy(head),
         signature=signature, whitelisted=whitelisted, hash_match=hash_match,
         hash_db_size=len(signatures), rules_ok=rules is not None, yara_skipped=yara_skipped,
-        yara=yara_names, heuristics=heuristics, threshold=threshold, pe=pe,
+        yara=yara_names, yara_weak=[m.rule for m in first
+                                   if tiers[id(m)] == WEAK and m.rule not in strong_names],
+        yara_confirm=confirm, yara_tools=[m.rule for m in matches if match_kind(m) == TOOL],
+        yara_context={m.rule: m.context_note for m in matches if getattr(m, "context_note", "")},
+        heuristics=heuristics, threshold=threshold, pe=pe,
         strings=extract_strings(head[:STRINGS_LIMIT]), verdict=verdict, level=level, code=code)

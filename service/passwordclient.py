@@ -48,6 +48,15 @@ def authorize_tools():
     return True
 
 
+def authorize_settings():
+    if not call("status")["custom"]:
+        return False  # Дефолтный пароль: точечный UAC над снимком, не всем GUI.
+    from ui.passworddialogs import request_authorization
+    if not request_authorization("settings"):
+        raise PermissionError("Принятие конфигурации не подтверждено паролем")
+    return True
+
+
 def approve_main(argv):
     """Регистрация/точечный UAC: только защищённый helper, до личных настроек."""
     import ctypes

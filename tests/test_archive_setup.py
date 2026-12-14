@@ -256,7 +256,7 @@ def test_archive_metadata_is_not_created_in_installer_source(tmp_path, monkeypat
     assert deployment.read_manifest(folder)["files"]["StretchBIT.exe"]
 
 
-def test_rar_is_real_external_rar_not_renamed_zip(tmp_path, monkeypatch):
+def test_archive_is_zip_without_rar_dependency(tmp_path, monkeypatch):
     root = tmp_path / "project"
     (root / "docs").mkdir(parents=True)
     for name in ("EULA.txt", "PRIVACY.txt"):
@@ -265,23 +265,9 @@ def test_rar_is_real_external_rar_not_renamed_zip(tmp_path, monkeypatch):
     folder = root / "dist" / "StretchBIT"
     package(folder)
     monkeypatch.setattr(build_release, "ROOT", root)
-    monkeypatch.setattr(build_release, "find_rar", lambda: tmp_path / "Rar.exe")
-    calls = []
-    def run(args, **kwargs):
-        calls.append((args, kwargs))
-        Path(args[-2]).write_bytes(b"RAR-test")
-        return subprocess.CompletedProcess(args, 0)
-    monkeypatch.setattr(build_release.subprocess, "run", run)
-    result = build_release.make_rar(folder)
-    assert result.suffix == ".rar" and result.read_bytes() == b"RAR-test"
-    assert "-ma5" in calls[0][0] and "-r" in calls[0][0]
-    assert calls[0][1]["cwd"] == folder.parent
-
-
-def test_missing_rar_has_clear_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(build_release, "find_rar", lambda: None)
-    with pytest.raises(SystemExit, match="Rar.exe"):
-        build_release.make_rar(tmp_path)
+    result = build_release.make_zip(folder)
+    assert result.suffix == ".zip" and result.is_file()
+    assert not hasattr(build_release, "make_rar")
 
 
 def stage_package(sandbox):

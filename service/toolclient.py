@@ -26,7 +26,7 @@ def available(action: str | None = None) -> bool:
 
 
 def run(action: str, *, description=None, ref=None, refs=None, full=None, community=None, output=None,
-        on_start=None, cancel=None, handle=None, wait_busy=0, ids=None, targets=None):
+        on_start=None, cancel=None, handle=None, wait_busy=0, ids=None, targets=None, allow_approval=True):
     import launcher
     from service import client
     # Отдельный канал для длинной операции: не держать lock канала GUI до её окончания.
@@ -93,6 +93,8 @@ def run(action: str, *, description=None, ref=None, refs=None, full=None, commun
                 completed = True
                 if state["error"]:
                     if state.get("error_kind") == "NeedAdmin":
+                        if not allow_approval:
+                            raise PermissionError("Для сохранения конфигурации нет действующего подтверждения")
                         if action in NO_UAC_ACTIONS:
                             raise PermissionError(
                                 "Ядро запросило устаревшее подтверждение для этой операции. "
@@ -103,9 +105,11 @@ def run(action: str, *, description=None, ref=None, refs=None, full=None, commun
                                                   "выполнение остановлено")
                         if cancel is not None and cancel.is_set():
                             raise OSError("Проверка отменена до подтверждения администратора")
-                        from service.passwordclient import authorize_tools
+                        from service.passwordclient import authorize_settings, authorize_tools
                         from service.passwordauth import TOOL_ACTIONS
-                        if action in TOOL_ACTIONS and authorize_tools():
+                        authorized = (authorize_settings() if action == "trust.accept" else
+                                      authorize_tools() if action in TOOL_ACTIONS else False)
+                        if authorized:
                             if cancel is not None and cancel.is_set():
                                 raise PermissionError("Операция отменена до запуска")
                             connection.call("tool.release", job=key)

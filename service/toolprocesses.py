@@ -104,5 +104,6 @@ def run(operations, job):
             result = memscan.scan_process(rules, pid, full=job.request.get("full", False))
             # Только имена правил/статус, не совпавшие строки или дамп процесса.
             result.matches = result.matches[:256]
+            result.tiers = dict(list(result.tiers.items())[:256])
             return asdict(result)
     raise ValueError("Неизвестная операция процесса")

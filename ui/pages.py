@@ -752,8 +752,6 @@ class AboutPage(_UiPage):
         author = f"<b>Автор:</b> {appinfo.AUTHOR}"
         if appinfo.ORGANIZATION:
             author += f"<br>{appinfo.ORGANIZATION}"
-        if appinfo.SUPERVISOR:
-            author += f"<br><b>Руководитель:</b> {appinfo.SUPERVISOR}"
         author += f"<br><b>Год:</b> {appinfo.YEAR}"
         child(ui, QLabel, "lblAuthor").setText(author)
 

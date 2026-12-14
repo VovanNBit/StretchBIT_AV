@@ -5,9 +5,8 @@
 Теперь при любой проверке (защита файлов, папки, диски) для ZIP-архивов и всего, что
 устроено как ZIP (.jar, .docx/.xlsm, .apk...), смотрятся вложенные файлы:
   * хэши вложенных программ и скриптов сверяются с базами (в главном процессе — базы там);
-  * по ним же идут правила YARA; считаются только правила вредоносов: «слабые» (PUA,
-    HackTool, низкая оценка) без проверки подписи дали бы ложные срабатывания, а подпись у
-    файла в архиве не проверить.
+  * по ним же идут правила YARA; сильные дают угрозу, инструменты и слабые признаки —
+    только проверку. Подпись вложенного файла здесь не подтверждается.
 
 Смотрятся не все вложенные файлы, а те, что могут выполниться: программы (по началу «MZ»),
 скрипты и ярлыки (по расширению), макросы Office (vbaProject.bin). Картинки, XML и классы
@@ -94,32 +93,42 @@ def inspect(path: Path, data: bytes | None, rules) -> tuple[str | None, list[tup
     if not is_archive(data, path):
         return None, []
     hashes = []
+    review = None
     for name, body in members(path, data):
         hashes.append((name, hashlib.sha256(body).hexdigest(),
                        hashlib.md5(body, usedforsecurity=False).hexdigest(), len(body)))
         if rules is not None:
-            strong = [m for m in match_details(rules, Path(name), data=body)
+            matches = match_details(rules, Path(name), data=body)
+            strong = [m for m in matches
                       if rule_tier(m) == STRONG]
             if strong:
                 return ("YARA: " + ", ".join(m.rule for m in strong) +
                         f" (в архиве: {name})"), hashes
-    return None, hashes
+            if matches and review is None:
+                from scanner.engine import CHECK_PREFIX, TOOL_PREFIX
+                from scanner.yara_policy import TOOL, matches_kind
+                prefix = TOOL_PREFIX if matches_kind(matches) == TOOL else CHECK_PREFIX
+                review = prefix + ", ".join(m.rule for m in matches) + f" (в архиве: {name})"
+    return review, hashes
 
 
 def pack(reason: str | None, path: Path, data: bytes | None, rules):
     """Ответ рабочего процесса: причина как есть, либо ("members", причина, хэши), если у
     чистого на вид архива есть вложенные файлы для сверки с базами хэшей."""
-    if reason is not None:
+    from scanner.engine import automatic_action
+    if reason is not None and automatic_action(reason):
         return reason
     try:
         found, hashes = inspect(path, data, rules)
     except Exception:  # noqa: BLE001 — сбой разбора архива не отменяет проверку самого файла
         from diag.log import swallowed
         swallowed("archive: разбор вложенных файлов")
-        return None
-    if found or not hashes:
+        return reason
+    if found and automatic_action(found):
         return found
-    return MEMBERS, None, hashes
+    if not hashes:
+        return reason or found
+    return MEMBERS, reason or found, hashes
 
 
 def resolve(analyzed, signatures, hash_verdict):
@@ -128,10 +137,11 @@ def resolve(analyzed, signatures, hash_verdict):
     if not (isinstance(analyzed, tuple) and analyzed and analyzed[0] == MEMBERS):
         return analyzed
     _, reason, hashes = analyzed
-    if reason:
+    from scanner.engine import automatic_action
+    if reason and automatic_action(reason):
         return reason
     for name, sha256, md5, size in hashes:
         verdict = hash_verdict(size, sha256, md5, signatures)
         if verdict:
             return f"{verdict} (в архиве: {name})"
-    return None
+    return reason

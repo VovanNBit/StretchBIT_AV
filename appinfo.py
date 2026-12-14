@@ -3,8 +3,7 @@ SHORT_NAME = "SBIT"
 VERSION = "1.3.0"
 YEAR = 2026
 AUTHOR = "VovanNBit"
-ORGANIZATION = ""                           # TODO: школа или университет
-SUPERVISOR = ""                             # TODO: Удалить данную вкладку
+ORGANIZATION = ""
 REPO_URL = "https://github.com/VovanNBit/StretchBIT_AV"
 RELEASES_URL = REPO_URL + "/releases"
 

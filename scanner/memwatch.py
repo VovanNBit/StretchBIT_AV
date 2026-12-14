@@ -275,12 +275,12 @@ class MemWatch:
         """True — найдено совпадение правил."""
         self.scans += 1
         result = self._scan(proc["pid"])
-        if result is None or result.status not in ("match", "signed", "check"):
+        if result is None or result.status not in ("match", "signed", "check", "tool"):
             return False
         level = "threat" if result.status == "match" else "suspicious"
         info = {"pid": proc["pid"], "name": proc["name"], "exe": proc.get("exe", ""),
                 "level": level, "matches": list(result.matches), "reason": reason,
-                "text": f"память: {', '.join(result.matches)} — {reason}"}
+                 "text": f"память: {result.text()} — {reason}"}
         if creator is not None:
             info.update(creator_pid=creator["pid"], creator_name=creator["name"],
                         creator_exe=creator.get("exe", ""))

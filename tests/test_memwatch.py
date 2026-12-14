@@ -24,6 +24,9 @@ def test_parse_thread_start():
 class Hit:
     status, matches = "match", ["Injected_Code"]
 
+    def text(self):
+        return "Найдено: " + ", ".join(self.matches)
+
 
 class Clean:
     status, matches = "clean", []

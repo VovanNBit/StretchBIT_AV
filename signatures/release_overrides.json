@@ -1,8 +1,88 @@
 {
   "confirm": {
+    "Multi_Trojan_Mythic_4beb7e17": {
+      "source": "elastic",
+      "note": "семь текстовых имён полей протокола совпадают в безвредном исходнике Mythic.yar; без контекста не разрешает изоляцию"
+    },
+    "Adfind": {
+      "source": "bartblaze",
+      "note": "одного примера команды adfind - достаточно для совпадения; инструмент не является самостоятельной угрозой"
+    },
+    "Gmer": {
+      "source": "bartblaze",
+      "note": "отдельная строка ресурса или журнала легальной диагностической утилиты встречается в документации"
+    },
+    "CreateMiniDump": {
+      "source": "bartblaze",
+      "note": "отдельной строки сообщения достаточно; документация и журналы не доказывают выполнение инструмента"
+    },
+    "Responder": {
+      "source": "bartblaze",
+      "note": "any of them включает отдельные сообщения журнала; совпадение не доказывает запуск инструмента"
+    },
+    "Windows_Trojan_Jupyter_56152e31": {
+      "source": "elastic",
+      "note": "одно упоминание пути solarmarker.dat срабатывает на безвредной заметке об индикаторе"
+    },
+    "EXPL_Shitrix_Exploit_Code_Jan20_1": {
+      "source": "signature-base",
+      "note": "одного пути Citrix достаточно для совпадения в документации; требуется контекст эксплуатации"
+    },
+    "APT_MAL_Win_BlueLight_B": {
+      "source": "signature-base",
+      "note": "ветка $magic совпадает по одной строке формата журнала без контекста исполняемого файла"
+    },
+    "PowerShell_Case_Anomaly": {
+      "source": "signature-base",
+      "note": "необычный регистр слова PowerShell сам по себе не доказывает вредоносность текста или скрипта"
+    },
+    "Multi_AttackSimulation_Blindspot_d93f54c5": {
+      "source": "elastic",
+      "note": "одна строка пути именованного канала инструмента симуляции; severity 1, не самостоятельная угроза"
+    },
     "ASPack_ASPACK": {
       "added_at": "2026-11-24T20:17:09",
       "note": "строки утилиты ASPack: не доказательство вредоносности упакованного файла",
+      "source": "signature-base"
+    },
+    "Methodology_Contains_Shortcut_OtherURIhandlers": {
+      "note": "редкая схема URL не является доказательством вредоносности ярлыка",
+      "source": "signature-base"
+    },
+    "Methodology_Shortcut_HotKey": {
+      "note": "горячая клавиша допустима в обычном интернет-ярлыке",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_BaseURLSyntax": {
+      "note": "базовый file URL может использоваться законной программой",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_Evasion": {
+      "note": "нестандартная запись ключа без проверки назначения не доказывает угрозу",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_IconRemote_SMBorLocal": {
+      "note": "сетевой или локальный путь к иконке сам по себе не доказывает угрозу",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_Local_URL": {
+      "note": "локальный file URL может быть обычным ярлыком",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_SMB_URL": {
+      "note": "сетевой URL требует контекста, а не самостоятельного вердикта",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_WebDAV": {
+      "note": "сетевой путь в ярлыке не доказывает вредоносность",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_WorkingDirRemote_HTTP": {
+      "note": "сетевой рабочий каталог требует проверки контекста",
+      "source": "signature-base"
+    },
+    "Methodology_Suspicious_Shortcut_WorkingDirRemote_SMB": {
+      "note": "сетевой рабочий каталог требует проверки контекста",
       "source": "signature-base"
     },
     "ASPack_Chinese": {
@@ -509,5 +589,10 @@
       "source": "threatfox.txt"
     }
   },
-  "rules": {}
+  "rules": {
+    "Methodology_Suspicious_Shortcut_IconNotFromExeOrDLLOrICO": {
+      "note": "иконки законных ярлыков бывают в файлах других форматов; тип расширения не является индикатором угрозы",
+      "source": "signature-base"
+    }
+  }
 }

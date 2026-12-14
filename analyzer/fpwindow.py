@@ -26,7 +26,8 @@ COLUMNS = [("Файл", 260), ("Слой", 80), ("Что сработало", 30
            ("Угроза сейчас", 110)]
 LOG_DAYS = 30  # «Найти по журналам»: за сколько дней
 HIT_ROLE = Qt.ItemDataRole.UserRole
-COLORS = {"active": (231, 76, 60), "suppressed": (127, 140, 141)}
+COLORS = {"active": (231, 76, 60), "confirm": (214, 137, 16),
+          "suppressed": (127, 140, 141)}
 
 
 class _Bridge(QObject):
@@ -288,11 +289,14 @@ class FalsePositiveWindow(QMainWindow):
         for hit in hits:
             item = QTreeWidgetItem([
                 os.path.basename(hit.path), LAYER_TEXT.get(hit.layer, hit.layer),
-                elide(hit.value, 80), hit.source, "да" if hit.active else "нет"])
+                elide(hit.value, 80), hit.source,
+                ("инструмент" if hit.kind == "tool" else "проверить") if hit.review
+                else "да" if hit.active else "нет"])
             item.setData(0, HIT_ROLE, hit)
             item.setToolTip(0, hit.path)
             item.setToolTip(2, f"{hit.value}\n{hit.detail}".strip())
-            color = QColor(*COLORS["active" if hit.active else "suppressed"])
+            color = QColor(*COLORS["confirm" if hit.review else
+                                   "active" if hit.active else "suppressed"])
             for col in range(len(COLUMNS)):
                 item.setForeground(col, QBrush(color))
             self.tree.addTopLevelItem(item)

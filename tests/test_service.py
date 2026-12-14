@@ -215,6 +215,18 @@ def test_monitor_threat_goes_to_threatlog(core, tmp_path):
     assert found and found[0]["source"] == "Защита файлов"
 
 
+@pytest.mark.parametrize("reason,kind", [
+    ("YARA (проверить): BroadRule", "check"),
+    ("YARA (инструмент): ToolRule", "tool"),
+    ("YARA (слабое): LowPriorityRule", "check"),
+])
+def test_monitor_preserves_non_threat_verdict_in_service(core, tmp_path, reason, kind):
+    core._on_monitor(0, "threat", f"{tmp_path / 'fixture.txt'}\t{reason}\tобнаружен")
+    found = core.handle(user(), "threats.list", {})
+    assert found and found[0]["level"] == "suspicious"
+    assert found[0]["kind"] == kind
+
+
 def test_quarantine_stream_roundtrip(stores):
     import io
     import quarantine

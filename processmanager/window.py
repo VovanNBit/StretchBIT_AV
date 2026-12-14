@@ -828,7 +828,7 @@ class ProcessWindow(QMainWindow):
             self._fill(item, p)
             if res.status == "match":
                 self._scan_matches.append(f"{p.name} (PID {p.pid}): {', '.join(res.matches)}")
-            elif res.status in ("signed", "check"):
+            elif res.status in ("signed", "check", "tool"):
                 self._scan_signed.append(f"{p.name} (PID {p.pid}): {', '.join(res.matches)}")
 
     def on_mem_done(self, cancelled: bool):
@@ -836,7 +836,7 @@ class ProcessWindow(QMainWindow):
         prefix = "Остановлено. " if cancelled else "Готово. "
         self.statusBar().showMessage(
             f"{prefix}Совпадений в памяти: {len(self._scan_matches)}"
-            f" (у подписанных программ: {len(self._scan_signed)}). "
+            f" (инструменты и на проверку: {len(self._scan_signed)}). "
             + (f"Системных процессов без изменений, не сканировались: {self._scan_cached}. "
                 if self._scan_cached else "") +
             f"Недоступно или с ошибкой: {self._scan_unavailable}. " +
@@ -845,6 +845,6 @@ class ProcessWindow(QMainWindow):
         if self._scan_matches:
             text = "Найдены совпадения:\n\n" + "\n".join(self._scan_matches[:15])
             if self._scan_signed:
-                text += ("\n\nЕщё совпадения у подписанных программ (скорее ложные, "
-                         "подробности в столбце памяти): " + str(len(self._scan_signed)))
+                text += ("\n\nЕщё инструменты и совпадения на проверку "
+                         "(подробности в столбце памяти): " + str(len(self._scan_signed)))
             QMessageBox.warning(self, "Сканирование памяти", text)

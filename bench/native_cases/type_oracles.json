@@ -1,0 +1,18 @@
+{
+  "schema": "controlled-source-types-v1",
+  "scope": "Declared source contracts for exported roots in corpus.c; not inferred types or executed semantics",
+  "functions": {
+    "choose_min": {"return": "int32", "arguments": ["int32", "int32"]},
+    "sum_values": {"return": "int32", "arguments": ["const int32*", "uint32"]},
+    "read_padded": {"return": "int32", "arguments": ["const struct Record*"]},
+    "update_record": {"return": "void", "arguments": ["struct Record*", "int32"]},
+    "dispatch": {"return": "int32", "arguments": ["int32", "int32"]},
+    "recursive_sum": {"return": "uint32", "arguments": ["uint32"]},
+    "call_chain": {"return": "int32", "arguments": ["const struct Record*", "int32"]},
+    "tail_forward": {"return": "int32", "arguments": ["const struct Record*"]},
+    "stack_mix": {"return": "int32", "arguments": ["int32"]},
+    "inline_transform": {"return": "uint32", "arguments": ["uint32"]},
+    "indirect_apply": {"return": "int32", "arguments": ["fnptr(int32,int32)->int32", "int32", "int32"]},
+    "weighted_value": {"return": "float64", "arguments": ["float64", "float64", "int32"]}
+  }
+}

@@ -6,6 +6,7 @@ quarantine_data/
 test_samples/
 signatures/whitelist.json
 .pytest_cache/
+.ruff_cache/
 signatures/feeds/
 signatures/rules/community/
 signatures/.abusech_key
@@ -48,6 +49,34 @@ OPENCODE.md
 # релизная сборка (python build_release.py)
 dist/
 release/
+
+# Скомпилированные модули, промежуточные файлы и отладочные дампы
+*.exe
+*.dll
+*.pyd
+*.so
+*.dylib
+*.o
+*.obj
+*.a
+*.lib
+*.exp
+*.ilk
+*.pdb
+*.idb
+*.ipdb
+*.iobj
+*.dmp
+
+# Генерируемые CMake/MSVC файлы; исходники и vendored *.inc остаются в Git
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+compile_commands.json
+.vs/
+*.vcxproj.user
 
 # присланные архивы «Сведения о программе» (tools/import_reports.py)
 user_reports/

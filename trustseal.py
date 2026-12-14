@@ -228,17 +228,53 @@ def _store(path: Path, data: bytes) -> bool:
         return False
 
 
-def saved(path) -> None:
-    """Программа только что записала файл: это её изменение, не чужое."""
-    if not enabled():
-        return
+def mirror_version(path) -> str:
+    """Версия защищённой копии для CAS; ошибка чтения не означает отсутствие копии."""
+    mirror = _mirror(Path(path))
+    try:
+        return "sha256:" + _sha(mirror.read_bytes())
+    except FileNotFoundError:
+        return "missing"
+
+
+def store_confirmed(path, data: bytes, previous: str) -> None:
+    """Backend: ровно подтверждённые байты, не подмена изменившейся защищённой копии."""
     path = Path(path)
-    data = _read(path)
     with _lock:
-        _self_saved[str(path)] = _sha(data)
-        _pending.pop(str(path), None)
+        if not can_write() or not root_trusted():
+            raise PermissionError("Защищённое хранилище недоступно для подтверждённой записи")
+        if mirror_version(path) != previous:
+            raise ValueError("Защищённая копия изменилась; обновите предупреждение и подтвердите заново")
+        if not _store(path, data):
+            raise OSError("Не удалось записать защищённую копию конфигурации")
+        if mirror_version(path) != "sha256:" + _sha(data):
+            raise OSError("Защищённая копия не прошла проверку после записи")
         _cache.pop(str(path), None)
-        _store(path, data)
+
+
+def saved(path) -> bool:
+    """Собственное изменение. Без прав — синхронизация только с уже разрешённым backend."""
+    if not enabled():
+        return True
+    path = Path(path)
+    data = path.read_bytes()  # Ошибка чтения не должна затирать защищённую копию пустыми байтами.
+    key, digest = str(path), _sha(data)
+    with _lock:
+        _self_saved[key] = digest
+        _pending.pop(key, None)
+        _cache.pop(key, None)
+        if _store(path, data):
+            return True
+    # Не держать внутренний lock во время IPC; никаких автоматических окон пароля/UAC.
+    try:
+        from service.trustclient import persist
+        stored = persist(path, digest, interactive=False)
+    except (OSError, ValueError):
+        stored = False
+    if stored:
+        with _lock:
+            _cache.pop(key, None)
+    return stored
 
 
 def read(path) -> bytes:
@@ -272,6 +308,8 @@ def read(path) -> bytes:
                 else:
                     _pending[key] = "изменён не программой"
                     result = trusted
+            else:
+                _pending.pop(key, None)  # копию мог подтвердить другой экземпляр GUI
         elif data and _self_saved.get(key) != _sha(data):
             if _pending_first(path):
                 _store(path, data)
@@ -309,15 +347,40 @@ def pending() -> dict[str, str]:
         return dict(_pending)
 
 
-def accept(path) -> None:
-    """Пользователь подтвердил изменение файла."""
+def candidate_digest(path) -> str:
+    """Привязать решение к байтам, существовавшим до показа диалога."""
+    try:
+        return _sha(Path(path).read_bytes())
+    except FileNotFoundError:
+        return "missing"  # «Вернуть прежнее» доступно и для удалённого локального файла.
+
+
+def accept(path, *, expected_sha256: str | None = None) -> None:
+    """Подтвердить только после устойчивого сохранения; сбой не снимает pending."""
     path = Path(path)
-    data = _read(path)
+    data = path.read_bytes()
+    digest, key = _sha(data), str(path)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError("Файл изменился после показа предупреждения; проверьте его заново")
+    if enabled():
+        if can_write():
+            with _lock:
+                if not _store(path, data):
+                    raise OSError("Не удалось сохранить подтверждение в защищённом хранилище")
+        else:
+            from service.trustclient import persist
+            if not persist(path, digest, interactive=True):
+                raise OSError("Подтверждение конфигурации не сохранено")
+        if mirror_version(path) != "sha256:" + digest:
+            raise OSError("Защищённая копия не обновлена; подтверждение не сохранено")
     with _lock:
-        _self_saved[str(path)] = _sha(data)
-        _pending.pop(str(path), None)
-        _cache.pop(str(path), None)
-        _store(path, data)
+        if path.read_bytes() != data:
+            _pending[key] = "изменён во время подтверждения"
+            _cache.pop(key, None)
+            raise ValueError("Файл изменился во время подтверждения; новое содержимое не принято")
+        _self_saved[key] = digest
+        _pending.pop(key, None)
+        _cache.pop(key, None)
 
 
 def reject(path) -> None:
@@ -325,14 +388,15 @@ def reject(path) -> None:
     path = Path(path)
     with _lock:
         mirror = _mirror(path)
-        data = _read(mirror) if mirror.is_file() else b""
         try:
-            if data:
-                path.write_bytes(data)
-            else:
-                path.unlink(missing_ok=True)
-        except OSError:
-            pass
+            data = mirror.read_bytes()
+        except FileNotFoundError:
+            data = b""
+        # Ошибка восстановления должна дойти до GUI, не стирая pending.
+        if data:
+            path.write_bytes(data)
+        else:
+            path.unlink(missing_ok=True)
         _self_saved[str(path)] = _sha(data)
         _pending.pop(str(path), None)
         _cache.pop(str(path), None)

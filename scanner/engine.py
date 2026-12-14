@@ -6,10 +6,11 @@ from scanner.hashing import data_hashes, file_hashes
 from scanner.heuristics import analyze_pe, get_threshold
 from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner, weak_match
 from scanner.yara_engine import match_details, rules_version
+from scanner.yara_policy import TOOL, matches_kind
 from scanner.signature import (INVALID, REVOKED, UNSIGNED, VALID, check_revocation, trusted_fast,
                                inspect_signature)
 
-ENGINE_VERSION = "11"  # изменяемый во время проверки файл не сохраняется в кэш
+ENGINE_VERSION = "12"  # единая политика YARA и отдельный тип «инструмент»
 # файлы до этого размера читаются один раз: хэши, YARA и эвристика берут байты из памяти
 ONE_READ_LIMIT = 32 * 1024 * 1024  # меняется вместе с логикой проверки: старые вердикты в кэше не годятся
 
@@ -148,12 +149,28 @@ WEAK_PREFIX = "YARA (слабое): "
 
 # только вторая очередь, подписи нет или недействительна — «проверить» (не угроза)
 CHECK_PREFIX = "YARA (проверить): "
+TOOL_PREFIX = "YARA (инструмент): "
 
 
 def reason_level(reason: str) -> str:
     """Уровень причины движка без интерфейса (как analyzer.folderview.classify)."""
-    if reason.startswith(("Heuristic", WEAK_PREFIX, CHECK_PREFIX)):
+    if reason.startswith(("Heuristic", WEAK_PREFIX, CHECK_PREFIX, TOOL_PREFIX)):
         return "suspicious"
+    return "threat"
+
+
+def reason_kind(reason: str, level: str = "") -> str:
+    """Тип для журнала, не разрешение на действие. Старые уровни остаются совместимыми."""
+    if reason.startswith(TOOL_PREFIX):
+        return "tool"
+    if reason.startswith((WEAK_PREFIX, CHECK_PREFIX, "Heuristic")):
+        return "check"
+    if level == "threat":
+        return "threat"
+    if reason.startswith("Инструмент:") or "Инструмент:" in reason:
+        return "tool"
+    if level == "suspicious" or reason_level(reason) == "suspicious":
+        return "check"
     return "threat"
 
 
@@ -256,31 +273,35 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
     # Вторая очередь даёт «проверить». Только сильное правило или хэш разрешает
     # автоматическое действие: сочетание слабых/эвристических признаков этого не меняет.
     confirm: list[str] = []
+    confirm_kind = "check"
     if rules is not None and not compiled_rules(p, data):
         matches = match_details(rules, p, data=data)
         if matches and launcher_shortcut(p, data):
             # ярлык игры (steam://rungameid/...): правила «Methodology» ловят любую схему,
             # кроме http — это способ запуска, а не признак вредоноса
             matches = [m for m in matches if not m.rule.startswith("Methodology_")]
-        tiers = {m.rule: rule_tier(m) for m in matches}
-        confirm = [m.rule for m in matches if tiers[m.rule] == CONFIRM]
-        first = [m for m in matches if tiers[m.rule] != CONFIRM]
+        tiers = {id(m): rule_tier(m) for m in matches}
+        confirm = [m.rule for m in matches if tiers[id(m)] == CONFIRM]
+        confirm_kind = matches_kind([m for m in matches if tiers[id(m)] == CONFIRM])
+        first = [m for m in matches if tiers[id(m)] != CONFIRM]
         if first:
             sig = sig or _trusted_signature(p, inspect_signature(p), revocation)
             names = ", ".join(m.rule for m in first)
             also = f" (подтверждают: {', '.join(confirm)})" if confirm else ""
-            strong = any(tiers[m.rule] == STRONG for m in first)
+            strong = any(tiers[id(m)] == STRONG for m in first)
+            prefix = "YARA: " if strong else (
+                TOOL_PREFIX if matches_kind(first) == TOOL else WEAK_PREFIX)
             if sig.status == REVOKED:
-                return ("YARA: " if strong else WEAK_PREFIX) + names + also + \
+                return prefix + names + also + \
                     " [сертификат отозван]"
             # действительная подпись доверенного издателя (Microsoft, JetBrains...):
             # совпадение правила считается ложным, как и у эвристики ниже
             if sig.status != VALID:
-                if all(weak_match(m) or tiers[m.rule] == WEAK for m in first):
+                if all(weak_match(m) or tiers[id(m)] == WEAK for m in first):
                     partner = _partner(p)
                 if not partner:
                     # Инструменты/нежелательное остаются подозрительными и при confirm.
-                    return ("YARA: " if strong else WEAK_PREFIX) + names + also
+                    return prefix + names + also
     if heuristics:
         report = analyze_pe(p, data)
         if report.score >= threshold:
@@ -290,7 +311,7 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
             if partner is False:
                 partner = _partner(p)
             if partner:  # библиотека подписанной программы из той же папки
-                return _check_reason(confirm, partner) if confirm else None
+                return _check_reason(confirm, partner, confirm_kind) if confirm else None
             note = {UNSIGNED: " [нет подписи]", INVALID: " [подпись недействительна]",
                     REVOKED: " [сертификат отозван]"}
             if confirm:  # коррелирующие слабые признаки — проверка, не автокарантин
@@ -306,16 +327,17 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
         if sig.status != VALID:
             if partner is False:
                 partner = _partner(p)
-            return _check_reason(confirm, partner)
+            return _check_reason(confirm, partner, confirm_kind)
     return None
 
 
-def _check_reason(confirm: list[str], partner) -> str:
+def _check_reason(confirm: list[str], partner, kind: str = "check") -> str:
     """«Проверить» по правилам второй очереди; partner — подписанная программа рядом."""
     name = partner[0] if isinstance(partner, tuple) and partner else ""  # (файл, как связаны)
     note = f" [библиотека подписанной программы {name}]" if name else (
         " [библиотека подписанной программы]" if partner else "")
-    return CHECK_PREFIX + ", ".join(confirm) + note
+    prefix = TOOL_PREFIX if kind == TOOL else CHECK_PREFIX
+    return prefix + ", ".join(confirm) + note
 
 
 def scan_tree(root: Path, signatures: set[str], rules=None,

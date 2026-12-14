@@ -3,8 +3,9 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+import appinfo
 from ui.pages import AboutPage, DashboardPage, DebugPage, SettingsPage, ToolsPage
 from ui.registry import FEATURES
 from ui.exclusions_page import ExclusionsPage
@@ -24,6 +25,21 @@ def test_pages_load(app):
     DebugPage(window=None)
     JournalPage()
     ExclusionsPage()
+
+
+@pytest.mark.parametrize("organization", ["", "Тестовая организация"])
+def test_about_author_metadata_without_retired_supervisor(app, monkeypatch, organization):
+    """Удалённое поле не требуется; актуальные сведения отображаются полностью."""
+    monkeypatch.delattr(appinfo, "SUPERVISOR", raising=False)
+    monkeypatch.setattr(appinfo, "AUTHOR", "Тестовый автор")
+    monkeypatch.setattr(appinfo, "ORGANIZATION", organization)
+    monkeypatch.setattr(appinfo, "YEAR", 2026)
+    page = AboutPage()
+    expected = "<b>Автор:</b> Тестовый автор"
+    if organization:
+        expected += f"<br>{organization}"
+    expected += "<br><b>Год:</b> 2026"
+    assert page.ui.findChild(QLabel, "lblAuthor").text() == expected
 
 
 def test_no_auto_install_setting_and_changelog_window(app):
