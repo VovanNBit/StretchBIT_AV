@@ -1,9 +1,9 @@
 # Native-декомпиляция StretchBIT: baseline и наблюдение
 
-Текущий план: семь основных этапов по main `docs/NATIVE_DEVELOPMENT.md`;
-1–5 приняты, этап5 закрыт после full pytest1411passed/2skipped и
-ASan137passed/1deselected. Этап6 начат: отдельный opt-in API улучшает C
-средствами Rizin/rz-ghidra, baseline/default GUI не меняются. Этап7 не начат.
+[Текущий регламент семи этапов](../native/current/NATIVE_DEVELOPMENT.md) · [Указатель](../README.md)
+
+Состояние на 17.12.2026. Этапы 1–5 и ограниченный результат этапа 6 приняты. [Дополнительный пилот](../native/current/NATIVE_NONFP_PILOT_REPORT.md) ожидает приёмки. Этап 7 приостановлен. Штатный GUI не подключает экспериментальный мост.
+
 Нумерация «этап3 модели»
 ниже историческая, не дополнительный основной этап. C++23 — единственное
 активно развиваемое аналитическое ядро, Python-модель — frozen test reference.

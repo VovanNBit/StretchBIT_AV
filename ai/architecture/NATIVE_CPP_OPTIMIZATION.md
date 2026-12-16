@@ -4,7 +4,7 @@
 Отдельно разрешены профилирование/оптимизация/повторная приёмка и synthetic scale
 100k/500k/1M. Python reference и baseline остаются независимыми и неизменными.
 
-Подробный документ в main: `docs/NATIVE_CPP_OPTIMIZATION.md`.
+Подробный документ [NATIVE_CPP_OPTIMIZATION.md](../native/current/NATIVE_CPP_OPTIMIZATION.md).
 Исходный результат/коммит: [C1–C2](NATIVE_CPP_STAGE1.md), `f2a7793`.
 Main-код по-прежнему не коммитится автоматически.
 

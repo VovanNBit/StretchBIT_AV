@@ -1,42 +1,48 @@
-# Запасная база документации StretchBIT для нейросетей
+# StretchBIT · указатель документации
 
-Ветка: `docs/ai-reference`. Исходная точка: `168336a`.
-Это справочная ветка, не ветка выпуска. Здесь хранится только папка ai/,
-без исходников приложения. Документы могут отставать от main; не сливать
-ветку обратно в main.
+Рабочая ветка `docs/ai-reference` · обновлено 17 декабря 2026 года.
+Код продукта находится в `myav`. Правки основной программы ожидают приёмки. Работа над декомпилятором приостановлена.
 
-## Порядок чтения
+**Начать с [памяти агента](../OPENCODE.md), [регламента](WORKFLOW.md) и [карты кода](architecture/PROJECT.md).**
+Для проверки изменений 17 декабря открыть [итоги исправлений](audits/FIXES_2026-12-17.md) и [исходный аудит](audits/AUDIT_2026-12-17.md).
 
-1. [Правила работы](WORKFLOW.md).
-2. [Карта проекта](architecture/PROJECT.md).
-3. [Архитектура службы](architecture/SERVICE.md) — исторический план, сверять с кодом.
-4. [Исправления аудита](audits/AUDIT_FIXES_122.md).
-5. [Исходный аудит](audits/fable-5-2-audit.md) — не список открытых ошибок.
-6. [Подпись баз](operations/FEEDS_SIGNING.md).
-7. [Диагностика, приватность и EULA](architecture/DIAGNOSTICS.md).
-8. [Сохранение и обновление ветки](operations/DOCUMENTATION_BRANCH.md).
-9. [Состояние и границы проверки](operations/STATUS_2026-11-25.md).
-10. [Native-декомпиляция: baseline и нормализованная модель](architecture/NATIVE_ANALYSIS.md) — состояние 13.12.2026, этап5 принят/закрыт, этап6 экспериментальный.
-11. [Проверка этапа 3](audits/NATIVE_STAGE3_2026-12-11.md), [отдельное исследование ESIL](audits/NATIVE_ESIL_2026-12-11.md).
-12. [Отдельное исправление AboutPage](audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md) — причина, история и полный зелёный pytest; не регрессия модели.
-13. [Исходный план C++-ядра](architecture/NATIVE_CPP_CORE_PLAN.md) — API/ABI/лицензии; последующим решением выбран C++23 и разрешён replay-этап.
-14. [Первый C++23 replay-worker](architecture/NATIVE_CPP_STAGE1.md) — исходный replay, exact parity144/144 и первоначально непройденный memory gate.
-15. [Оптимизация C++23/IPC](architecture/NATIVE_CPP_OPTIMIZATION.md) — memory gate пройден, exact parity сохранена; allocation profiles и scale100k/500k/1M.
-16. [Независимый Zydis/Capstone observer](architecture/NATIVE_DECODER_OBSERVER.md) — opt-in observation, finite evaluators и PDB coverage; без изменения декомпиляции.
-17. [Сохранённые решения проекта](operations/PROJECT_DECISIONS.md) — конспект прежней рабочей памяти; новый семиэтапный регламент и анализ очистки/эталона находятся в main `docs/NATIVE_DEVELOPMENT.md`.
-18. [Копии NATIVE docs/результатов и backup OPENCODE](native/README.md) —
-    точные выбранные копии из main, SHA/provenance, без model/archive tree dumps.
-19. [Экспериментальная engine integration, этап6](native/docs/NATIVE_ENGINE_INTEGRATION.md) —
-    реальные FP parameter bindings, guards, результаты и ограничения.
-20. [Этап6, итерация2](native/iterations/2026-12-13-iteration2/README.md) —
-    независимые функции, return/address guards, обоснование leaf/x64 и overhead.
-21. [Source bridge audit и symbolic keys](native/iterations/2026-12-13-bridge/README.md) —
-    RizinScope/TypeFactory/Ghidra, точная причина ABI drift, bounded C++ verifier;
-    остановка на приёмку этапа6 без начала7.
-22. [Тестовый GUI этапа7](native/iterations/2026-12-13-gui/README.md) —
-    этап6 принят и закрыт; сравнение режимов, fallback/cancel/cache/export,
-    конечный корпус, frozen inventory и сборка для ручной приёмки. Этап7 открыт.
+## Программа
 
-Локальная память активного агента — игнорируемый OPENCODE.md в рабочем main.
-Эта база её дополняет, но не заменяет. Не добавлять секреты, персональные данные,
-выгрузки реальных журналов или закрытый FEEDS_SIGN_KEY.
+| Задача | Материалы |
+|---|---|
+| Понять границы GUI и службы | [Архитектура службы](architecture/SERVICE.md) · [Модель доступа](architecture/SECURITY.md) · [Разрешения инструментов](architecture/TOOL_PERMISSIONS.md) |
+| Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
+| Разобраться в диагностике и согласии | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
+| Найти прежние решения и отложенные идеи | [Решения проекта](operations/PROJECT_DECISIONS.md) · [Состояние на 25 ноября](operations/STATUS_2026-11-25.md) |
+| Обновить документы или разобраться в рабочих копиях | [Ветки, каталоги и публикация](operations/DOCUMENTATION_BRANCH.md) |
+
+## Аудиты и исправления
+
+| Дата или версия | Область и результат |
+|---|---|
+| 17.12.2026 | [Аудит программы и non-FP пилота](audits/AUDIT_2026-12-17.md) · [Семь исправлений, проверки и границы приёмки](audits/FIXES_2026-12-17.md) |
+| 11.12.2026 | [Сбой страницы «О программе»](audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md) · [Аудит этапа 3](audits/NATIVE_STAGE3_2026-12-11.md) · [Исследование ESIL](audits/NATIVE_ESIL_2026-12-11.md) |
+| 1.2.2 | [Первичный аудит](audits/fable-5-2-audit.md) · [Исправления и ограничения](audits/AUDIT_FIXES_122.md) |
+
+Датированные аудиты фиксируют состояние на момент проверки. Открытые вопросы следует сверять с последующими исправлениями.
+
+## Анализатор и декомпилятор
+
+[Регламент семи этапов](native/current/NATIVE_DEVELOPMENT.md) · [Обзор архитектуры](architecture/NATIVE_ANALYSIS.md) · [Последний отчёт пилота](native/current/NATIVE_NONFP_PILOT_REPORT.md)
+
+| Область | Рабочие документы |
+|---|---|
+| Движки и представление результатов | [Штатный режим](native/current/NATIVE_DECOMPILER.md) · [Модель](native/current/NATIVE_MODEL.md) · [ESIL](native/current/NATIVE_ESIL_2026-12-11.md) |
+| C++23 | [План](native/current/NATIVE_CPP_CORE_PLAN.md) · [Первый worker](native/current/NATIVE_CPP_STAGE1.md) · [Оптимизация и IPC](native/current/NATIVE_CPP_OPTIMIZATION.md) · [Наблюдение за декодерами](native/current/NATIVE_DECODER_OBSERVER.md) |
+| Этап 6 | [Интеграция](native/current/NATIVE_ENGINE_INTEGRATION.md) · [Вторая итерация](native/current/NATIVE_ENGINE_INTEGRATION_ITERATION2.md) · [Анализ моста](native/current/NATIVE_ENGINE_BRIDGE_RESEARCH.md) |
+| Дополнительная итерация этапа 6 | [SDK и план моста](native/current/NATIVE_BRIDGE_SDK_PLAN.md) · [Доказательства сборки](native/reviews/2026-12-14-bridge-sdk-proof.json) · [Протокол non-FP](native/current/NATIVE_NONFP_PILOT_PROTOCOL.md) · [Отчёт](native/current/NATIVE_NONFP_PILOT_REPORT.md) · [Результаты 16 случаев](native/reviews/2026-12-15-nonfp-proof.json) |
+| Этап 7 приостановлен | [План ручной приёмки](native/current/NATIVE_GUI_ACCEPTANCE.md) · [Тестовая сборка и результат](native/current/NATIVE_GUI_STAGE7.md) |
+
+## Архив воспроизводимости
+
+Материалы ниже сохраняют исходные даты, пути, контрольные суммы и статус соответствующей итерации. Действующие указания находятся в начале этого документа.
+
+- [Ранние планы C++](architecture/NATIVE_CPP_CORE_PLAN.md) · [Первый запуск](architecture/NATIVE_CPP_STAGE1.md) · [Оптимизация](architecture/NATIVE_CPP_OPTIMIZATION.md) · [Декодеры](architecture/NATIVE_DECODER_OBSERVER.md)
+- [Указатель снимков и результатов](native/README.md) · [Вторая итерация](native/iterations/2026-12-13-iteration2/README.md) · [Мост](native/iterations/2026-12-13-bridge/README.md) · [Тестовый GUI](native/iterations/2026-12-13-gui/README.md)
+- [Обзор этапа 7](native/reviews/2026-12-13-stage7.md) · [SDK](native/reviews/2026-12-14-bridge-sdk.md) · [Зафиксированный протокол](native/reviews/2026-12-15-nonfp-protocol.md) · [Пилот](native/reviews/2026-12-15-nonfp-pilot.md)
+- Рабочая память на [13 декабря](native/OPENCODE.md), [14 декабря](native/checkpoints/OPENCODE-2026-12-14-sdk.md), [15 декабря](native/checkpoints/OPENCODE-2026-12-15-nonfp.md) и [перед переносом 17 декабря](native/checkpoints/OPENCODE-2026-12-17-pre-reorg.md).

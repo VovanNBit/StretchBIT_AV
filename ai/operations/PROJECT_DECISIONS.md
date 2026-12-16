@@ -5,24 +5,26 @@
 Промежуточные shell IDs, повторные списки тестов и устаревшие состояния «выполняется»
 не переносились. Более поздние решения заменяют ранние, а не действуют вместе с ними.
 
+Действующие [регламент](../WORKFLOW.md) и [правила ведения документов](DOCUMENTATION_BRANCH.md) обновлены 17.12.2026.
+
 ## Где сохранена профильная история
 
 - Native baseline/модель: [NATIVE_ANALYSIS](../architecture/NATIVE_ANALYSIS.md),
   [исходный аудит модели](../audits/NATIVE_STAGE3_2026-12-11.md).
 - C++ план/replay/оптимизация/Observer: отдельные документы в `ai/architecture/`.
-  Исходные числа и ограничения — в соответствующих main `docs/NATIVE_*.md`,
+  Исходные числа и ограничения — в [рабочих документах](../README.md),
   не переписывать исторический непройденный gate после принятия оптимизации.
 - MOVDQU/F3: [ESIL](../audits/NATIVE_ESIL_2026-12-11.md); AboutPage:
   [устранённый SUPERVISOR defect](../audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md).
   Удалённые персональные сведения не возвращать ради совместимости.
-- Security/права: main `docs/SECURITY.md`, `docs/TOOL_PERMISSIONS.md`;
+- Security/права: [модель доступа](../architecture/SECURITY.md) и [разрешения инструментов](../architecture/TOOL_PERMISSIONS.md),
   [исправления аудита](../audits/AUDIT_FIXES_122.md). Старый аудит — история,
   не автоматически список текущих открытых ошибок.
 - Приватность/EULA: [DIAGNOSTICS](../architecture/DIAGNOSTICS.md),
   main `docs/PRIVACY.txt`, `EULA.txt`. Подпись баз:
-  [FEEDS_SIGNING](FEEDS_SIGNING.md). YARA: main `docs/YARA_POLICY.md`.
+  [FEEDS_SIGNING](FEEDS_SIGNING.md). YARA: [политика](../architecture/YARA_POLICY.md).
 - Новые семь native-этапов, режим проверок, инвентаризация/кандидаты очистки
-  и граф Python-эталона: main `docs/NATIVE_DEVELOPMENT.md`.
+  и граф Python-эталона: [регламент](../native/current/NATIVE_DEVELOPMENT.md).
   Имена старых отчётов не являются дополнительными основными этапами.
 - Этап5 принят, full pytest1411/ASan137 прошли; ограничения не заменять guesses.
   Этап6 разрешён только opt-in: реальные C/SSA изменения средствами Rizin/rz-ghidra,

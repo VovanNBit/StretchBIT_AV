@@ -3,7 +3,7 @@
 12.12.2026, main HEAD `7fe5685` + незакоммиченные изменения рабочего дерева.
 Это справка о реализации, не утверждение о наличии кода в этом коммите.
 Исходники и лицензии поставки остаются в main; основной документ:
-`docs/NATIVE_DECODER_OBSERVER.md`.
+[NATIVE_DECODER_OBSERVER.md](../native/current/NATIVE_DECODER_OBSERVER.md).
 
 ## Граница этапа
 

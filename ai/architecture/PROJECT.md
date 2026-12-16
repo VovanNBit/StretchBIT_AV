@@ -20,3 +20,12 @@
 Нельзя подменять рабочие данные реального пользователя тестовыми.
 Основные проверки безопасности находятся в tests/test_audit_122.py,
 test_service.py, test_yara_tiers.py, test_feeds_mirror.py.
+
+## Проверки и обновления
+
+- `analyzer/window.py` управляет отчётом по файлу. `analyzer/folderview.py` собирает результаты проверки папок. `scanner/fullscan.py` и `ui/scanresult.py` отвечают за полную и быструю проверки.
+- `scanner/schedule.py` вычисляет время. `mainwindow/scans.py` показывает предупреждение и запускает задание.
+- `service/core.py` хранит очередь событий. `service/client.py` получает страницы, `mainwindow/protection.py` сверяет состояние службы с окном.
+- `mainwindow/databases.py` и `updater.py` обновляют базы. `updatecheck.py` сравнивает версии приложения. `recovery/activity.py` ведёт историю действий.
+
+[Результаты проверки этих модулей](../audits/FIXES_2026-12-17.md) · [Указатель](../README.md)

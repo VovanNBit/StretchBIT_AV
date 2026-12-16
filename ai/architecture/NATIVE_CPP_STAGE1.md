@@ -9,7 +9,7 @@
 Совместимость на корпусе подтверждена, но порог `≤+10%` по инкрементальному
 совокупному private commit **не пройден**. Worker остаётся экспериментальным.
 
-Основной подробный документ: `myav/docs/NATIVE_CPP_STAGE1.md`.
+Основной подробный документ: [NATIVE_CPP_STAGE1.md](../native/current/NATIVE_CPP_STAGE1.md).
 
 ## Реализовано
 
@@ -171,5 +171,4 @@ python tools/native_worker_bench.py --measurement reports/native/stage12-2026121
 python tools/build_analysis_worker.py --out build/analysis-worker-asan --sanitize
 ```
 
-Файлы `reports/`, бинарники `build/`, локальная память OPENCODE.md в эту ветку
-не переносятся; исправление AboutPage задокументировано отдельно в `b1fe510`.
+Исправление AboutPage задокументировано отдельно в `b1fe510`. Порядок хранения результатов и рабочей памяти обновлён в [регламенте ветки](../operations/DOCUMENTATION_BRANCH.md).
