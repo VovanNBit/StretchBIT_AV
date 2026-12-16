@@ -1,7 +1,7 @@
 # StretchBIT · указатель документации
 
 Рабочая ветка `docs/ai-reference` · обновлено 17 декабря 2026 года.
-Код продукта находится в `myav`. Правки основной программы ожидают приёмки. Работа над декомпилятором приостановлена.
+Код продукта находится в `myav`. Правки основной программы приняты. [Итерации 6.1–6.3 декомпилятора](native/current/NATIVE_61_63_REPORT.md) ожидают приёмки. Этап 7 приостановлен.
 
 **Начать с [памяти агента](../OPENCODE.md), [регламента](WORKFLOW.md) и [карты кода](architecture/PROJECT.md).**
 Для проверки изменений 17 декабря открыть [итоги исправлений](audits/FIXES_2026-12-17.md) и [исходный аудит](audits/AUDIT_2026-12-17.md).
@@ -28,7 +28,7 @@
 
 ## Анализатор и декомпилятор
 
-[Регламент семи этапов](native/current/NATIVE_DEVELOPMENT.md) · [Обзор архитектуры](architecture/NATIVE_ANALYSIS.md) · [Последний отчёт пилота](native/current/NATIVE_NONFP_PILOT_REPORT.md)
+[Регламент семи этапов](native/current/NATIVE_DEVELOPMENT.md) · [Обзор архитектуры](architecture/NATIVE_ANALYSIS.md) · [Отчёт на приёмку](native/current/NATIVE_61_63_REPORT.md)
 
 | Область | Рабочие документы |
 |---|---|
@@ -36,6 +36,7 @@
 | C++23 | [План](native/current/NATIVE_CPP_CORE_PLAN.md) · [Первый worker](native/current/NATIVE_CPP_STAGE1.md) · [Оптимизация и IPC](native/current/NATIVE_CPP_OPTIMIZATION.md) · [Наблюдение за декодерами](native/current/NATIVE_DECODER_OBSERVER.md) |
 | Этап 6 | [Интеграция](native/current/NATIVE_ENGINE_INTEGRATION.md) · [Вторая итерация](native/current/NATIVE_ENGINE_INTEGRATION_ITERATION2.md) · [Анализ моста](native/current/NATIVE_ENGINE_BRIDGE_RESEARCH.md) |
 | Дополнительная итерация этапа 6 | [SDK и план моста](native/current/NATIVE_BRIDGE_SDK_PLAN.md) · [Доказательства сборки](native/reviews/2026-12-14-bridge-sdk-proof.json) · [Протокол non-FP](native/current/NATIVE_NONFP_PILOT_PROTOCOL.md) · [Отчёт](native/current/NATIVE_NONFP_PILOT_REPORT.md) · [Результаты 16 случаев](native/reviews/2026-12-15-nonfp-proof.json) |
+| Итерации 6.1–6.3 | [Критерии](native/current/NATIVE_61_63_PROTOCOL.md) · [Четыре искажения, адресная подсказка и наблюдения C++23](native/current/NATIVE_61_63_REPORT.md) · [Хэши и 16 результатов](native/reviews/2026-12-17-nonfp-results.json) |
 | Этап 7 приостановлен | [План ручной приёмки](native/current/NATIVE_GUI_ACCEPTANCE.md) · [Тестовая сборка и результат](native/current/NATIVE_GUI_STAGE7.md) |
 
 ## Архив воспроизводимости
