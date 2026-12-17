@@ -26,5 +26,5 @@ Windows, Python 3.12, PySide6. Учебный антивирус и набор �
 Этап 7 возобновлён и ждёт ручной приёмки. Новых итераций нет. Отчёт в `ai/native/current/NATIVE_GUI_STAGE7_REPORT.md`.
 Текущая тестовая сборка — `myav/dist/stage7-gui/StretchBIT/Compare-decompilation.cmd`. Стандартный режим по умолчанию.
 Сохранить прежнюю рабочую копию `../myav-native-stage7`, ветку `test/native-stage7` и старую сборку. Не заменять штатный движок, SDK и эталон. xxHash оставлен для независимой проверки.
-После сборки исправлены диагностика и отклонённые привязки аргументов PE x86/x64. Для проверки текущего кода использовать `python gui.py --native-stage7-view` и worker из `build/stage7-checks/worker`. Старые EXE и ZIP не обновлены.
+Исправления диагностики, привязок PE x86/x64, наблюдения и ловушек приняты. В исходниках добавлен экспорт «Все функции в .c…». Пробная Ghidra в `build/ghidra-flow-check` остаётся отдельно от GUI и SDK. Для проверки текущего кода использовать `python gui.py --native-stage7-view` и worker из `build/stage7-checks/worker`. Старые EXE и ZIP не обновлены.
 Для наблюдения нужен watchdog 7.1.1. Переполнения и случайные имена ловушек описаны в `ai/audits/WATCHDOG_2026-12-17.md`.
