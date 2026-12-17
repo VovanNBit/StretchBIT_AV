@@ -39,7 +39,7 @@ class _Bridge(QObject):
     checked = Signal(int, object)           # номер запроса, [(путь, уровень, текст)]
     dir_size = Signal(int, str, object, int, bool)  # запрос, папка, размер, файлов, открылась
     dir_state = Signal(int, str, str, str, str)     # запрос, папка, уровень, текст, подсказка
-    finished = Signal(int, int, int)        # номер запроса, угроз, подозрительных
+    finished = Signal(int, int, int, int, str)  # запрос, угроз, подозрительных, ошибок файлов, сбой
     advanced = Signal(int, int)             # номер запроса, проверено ещё файлов во вложенных
     props = Signal(int, object)             # номер запроса, свойства папки
     item_props = Signal(str, object)        # заголовок окна, свойства файла или папки
@@ -188,23 +188,27 @@ class FolderView(QWidget):
         self._found: list[str] = []  # угрозы и подозрительные — для отчёта о работе
         self._found_extra: list[str] = []  # то же во вложенных папках (пишет поток проверки)
         self._big = 0  # вложенных папок тяжелее DIR_LIMIT
+        self._walk_errors = 0
+        self._failed = False
         self.folder = os.path.abspath(folder)
         self.tree.setSortingEnabled(False)
         self.tree.clear()
+        self.props_tree.clear()
         self._items = {}
         files, dirs = [], []
         try:
             entries = sorted(os.scandir(self.folder), key=lambda e: e.name.lower())
         except OSError as e:
-            self.progress.hide()
-            self.summary.show()
-            self.summary.setText(f"Не удалось открыть папку: {e}")
+            self.tree.setSortingEnabled(True)
+            self._done = self._total = 0
+            self._on_finished(request, 0, 0, 0, f"Не удалось открыть папку: {e}")
             return
         for entry in entries:
             try:
                 is_dir = entry.is_dir()
                 st = entry.stat()
             except OSError:
+                self._walk_errors += 1
                 continue
             item = _Item([entry.name, "Папка" if is_dir else fileops.file_type(entry.path),
                           "считаю..." if is_dir else fileops.human_size(st.st_size),
@@ -233,7 +237,6 @@ class FolderView(QWidget):
         self._done, self._total, self._dirs_pending = 0, len(files), len(dirs)
         self._update_progress()
         self.progress.show()
-        self.props_tree.clear()
         self.props_tree.addTopLevelItem(QTreeWidgetItem(["Считаю...", ""]))
         sized: queue.Queue = queue.Queue()  # папки с посчитанным размером → проверка
         threading.Thread(target=self._sizes_job, args=(request, dirs, sized, cancel),
@@ -255,8 +258,8 @@ class FolderView(QWidget):
             if cancel.is_set():
                 break
             self.bridge.dir_size.emit(request, folder, size, count, opened)
-            if opened and files:
-                sized.put((folder, files))
+            if files:
+                sized.put((folder, files, opened))
         sized.put(None)
 
     def _scan_job(self, request: int, files: list[str], sized: queue.Queue,
@@ -264,21 +267,21 @@ class FolderView(QWidget):
         threats = suspicious = 0
         try:
             signatures, rules, whitelist = rules_and_bases()
-        except OSError as e:
-            self.bridge.checked.emit(request, [(path, "error", f"Базы не загружены: {e}")
-                                               for path in files])
-            self.bridge.finished.emit(request, 0, 0)
+        except Exception as e:
+            self.bridge.finished.emit(request, 0, 0, 0, f"Базы не загружены: {e}")
             return
 
         # проверка идёт в рабочих процессах (scanner.pool): интерфейс не делит с ней GIL;
         # повторная проверка неизменённых файлов берёт ответ из кэша вердиктов
         batch, sent = [], time.monotonic()
+        errors = len(files)
         for path, reason, error in scan_pool.check_files(files, signatures, rules, whitelist,
                                                          cancel=cancel):
             if error is not None:
                 level, text = "error", f"Не прочитан: {error.strerror or error}"
             else:
                 level, text = classify(reason)
+                errors -= 1
             threats += level == "threat"
             suspicious += level == "suspicious"
             batch.append((path, level, text))
@@ -291,27 +294,30 @@ class FolderView(QWidget):
             entry = sized.get()
             if entry is None:
                 break
-            folder, folder_files = entry
-            found = self._scan_dir(request, folder, folder_files, signatures, rules,
-                                   whitelist, cancel)
-            threats += found[0]
-            suspicious += found[1]
+            folder, folder_files, opened = entry
+            t, s, failed = self._scan_dir(request, folder, folder_files, signatures, rules,
+                                          whitelist, cancel, opened)
+            threats += t
+            suspicious += s
+            errors += failed
         if not cancel.is_set():
-            self.bridge.finished.emit(request, threats, suspicious)
+            self.bridge.finished.emit(request, threats, suspicious, errors, "")
 
     def _scan_dir(self, request, folder, files, signatures, rules, whitelist,
-                  cancel) -> tuple[int, int]:
+                  cancel, opened=True) -> tuple[int, int, int]:
         """Проверка вложенной папки целиком; в строке папки — ход и итог."""
         threats = suspicious = done = 0
         found: list[str] = []
         sent = 0.0
         total = len(files)
+        errors = total
         unsent = 0  # проверено с прошлого сигнала шкале
         for path, reason, error in scan_pool.check_files(files, signatures, rules, whitelist,
                                                          cancel=cancel):
             done += 1
             unsent += 1
             if error is None:
+                errors -= 1
                 level, text = classify(reason)
                 if level in ("threat", "suspicious"):
                     threats += level == "threat"
@@ -326,20 +332,24 @@ class FolderView(QWidget):
         if unsent:
             self.bridge.advanced.emit(request, unsent)
         if cancel.is_set():
-            return threats, suspicious
+            return threats, suspicious, errors
         tip = "\n".join(found[:30]) + (f"\n...и ещё {len(found) - 30}" if len(found) > 30
                                         else "")
-        if threats:
-            state = ("threat", f"Угроз: {threats}, подозрительных: {suspicious}"
-                     f" (из {total} файлов)")
-        elif suspicious:
-            state = ("suspicious", f"Подозрительных: {suspicious} (из {total} файлов)")
+        if threats or suspicious or errors or not opened:
+            level = "threat" if threats else "suspicious" if suspicious else "error"
+            text = f"Проверено: {total - errors} из {total}"
+            if threats or suspicious:
+                text += f", угроз: {threats}, подозрительных: {suspicious}"
+            if errors:
+                text += f", ошибок: {errors}"
+            if not opened:
+                text += ", часть папки недоступна"
         else:
-            state = ("clean", f"Чисто (файлов: {total})")
-        self.bridge.dir_state.emit(request, folder, state[0], state[1], tip)
+            level, text = "clean", f"Чисто (файлов: {total})"
+        self.bridge.dir_state.emit(request, folder, level, text, tip)
         if request == self._request:
             self._found_extra.extend(found)
-        return threats, suspicious
+        return threats, suspicious, errors
 
     def _props_job(self, request: int, folder: str, cancel: threading.Event) -> None:
         try:
@@ -365,7 +375,7 @@ class FolderView(QWidget):
         bar.setRange(0, max(1, self._total))
         bar.setValue(min(self._done, self._total))
         tail = f" (считаю папки: {self._dirs_pending})" if self._dirs_pending else ""
-        bar.setFormat(f"Проверено {self._done} из {self._total} файлов — %p%{tail}")
+        bar.setFormat(f"Обработано {self._done} из {self._total} файлов — %p%{tail}")
 
     def _on_advanced(self, request: int, count: int) -> None:
         if request == self._request:
@@ -375,13 +385,14 @@ class FolderView(QWidget):
     def _on_dir_size(self, request: int, folder: str, size: int, count: int,
                      opened: bool) -> None:
         item = self._items.get(folder)
-        if request != self._request or item is None:
+        if request != self._request or item is None or self._failed:
             return
         self._dirs_pending = max(0, self._dirs_pending - 1)
-        if opened and 0 < count and size <= DIR_LIMIT:
+        if 0 < count and size <= DIR_LIMIT:
             self._total += count  # её файлы пойдут на проверку
         self._update_progress()
         if not opened:
+            self._walk_errors += 1
             item.setText(2, "")
             item.setText(4, "Нет доступа")
             return
@@ -427,29 +438,53 @@ class FolderView(QWidget):
                 self._found.append(f"{path}: {text}")
             self._paint(item, level)
 
-    def _on_finished(self, request: int, threats: int, suspicious: int) -> None:
+    def _on_finished(self, request: int, threats: int, suspicious: int, errors: int,
+                     failure: str) -> None:
         if request != self._request:
             return
         self.progress.hide()
         self.summary.show()
+        self._failed = bool(failure)
+        if failure:
+            for item in self._items.values():
+                item.setText(4, "Не проверено")
+                item.setToolTip(4, failure)
+                self._paint(item, "error")
+        incomplete = bool(failure or errors or self._walk_errors or self._big)
         if threats:
             rgb, text = COLORS["threat"], f"Найдено угроз: {threats}, подозрительных: {suspicious}"
         elif suspicious:
             rgb, text = COLORS["suspicious"], f"Подозрительных файлов: {suspicious}"
+        elif incomplete:
+            rgb, text = COLORS["error"], ""
         else:
             rgb, text = (170, 230, 170), "Угроз не найдено"
+        if incomplete:
+            text = (text + ". " if text else "") + "Проверка неполная"
+            if failure:
+                text += f". {failure}"
+            else:
+                text += f". Проверено файлов: {self._total - errors} из {self._total}"
+                if errors:
+                    text += f", ошибок файлов: {errors}"
+                if self._walk_errors:
+                    text += f", недоступных объектов или папок: {self._walk_errors}"
+                if self._big:
+                    text += f". Пропущено папок тяжелее {LIMIT_TEXT}: {self._big}"
         self.summary.setStyleSheet(
             f"padding: 8px; border-radius: 6px; font-size: 11pt; font-weight: 600; "
             f"background: rgb{rgb}; color: {text_color(rgb).name()};")
-        skipped = (f" Не проверены вложенные папки тяжелее {LIMIT_TEXT}: {self._big}." if self._big
-                   else "")
-        self.summary.setText(f"{self.folder}: {text}.{skipped}")
+        self.summary.setText(f"{self.folder}: {text}.")
         from recovery import activity
         activity.record("scan_folder", f"{self.folder}: {text}",
                         found=self._found + self._found_extra)
-        self.summary.setToolTip("Ядра для проверки: " + scan_pool.get_pool().cores_text())
+        self.summary.setToolTip(failure or "Ядра для проверки: " + scan_pool.get_pool().cores_text())
         self.status.emit(f"Проверка папки завершена. {text}", 10000)
-        self.scan_done.emit()
+        if incomplete:
+            from diag import features
+            features.end_if_active("scan.folder", False, error=text)
+        else:
+            self.scan_done.emit()
 
     def _on_props(self, request: int, rows) -> None:
         if request != self._request:

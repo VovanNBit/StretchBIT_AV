@@ -5,14 +5,17 @@ IPC ограничен по времени/размеру; stdout и stderr не
 """
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
 import queue
 import re
 import subprocess
+import sys
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +25,10 @@ from analyzer.unpack import NO_WINDOW, TOOLS
 RIZIN_DIR = TOOLS / "rizin"
 RIZIN = RIZIN_DIR / "rizin.exe"
 SLEIGH = RIZIN_DIR / "lib" / "rizin" / "plugins" / "rz_ghidra_sleigh"
+_BUILD = Path(__file__).resolve().parents[1] / "build"
+RECOVERY_SDK = _BUILD / "native-bridge-20261214/prefix"
+RECOVERY_PLUGIN = _BUILD / "ghidra-recovery/obj/core_ghidra.dll"
+RECOVERY_SLEIGH = RECOVERY_SDK / "lib/rizin/plugins/rz_ghidra_sleigh"
 FULL_ANALYSIS_LIMIT = BASELINE.full_analysis_limit
 MAX_FUNCTIONS = BASELINE.max_functions
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -95,15 +102,39 @@ def available() -> bool:
     return RIZIN.is_file() and SLEIGH.is_dir()
 
 
+def recovery_available():
+    return (not getattr(sys, "frozen", False) and RECOVERY_PLUGIN.is_file()
+            and (RECOVERY_SDK / "bin/rizin.exe").is_file() and RECOVERY_SLEIGH.is_dir())
+
+
 def with_diagnostics(code: str, diagnostics: str) -> str:
+    # Удаляем управляющие последовательности терминала только при отображении.
+    # В stderr_bytes и diagnostics по-прежнему хранится оригинал.
+    diagnostics = ANSI.sub("", diagnostics)
     if not diagnostics.strip():
         return code
     return code + "\n// Диагностика Rizin (stderr всей сессии):\n" + "\n".join(
         "// " + line for line in diagnostics.splitlines()) + "\n"
 
 
+def gui_string_settings(path: Path):
+    """У PE режим auto использует лимит плагина 10 МиБ вместо настройки Rizin."""
+    limit = 16 * 1024**2
+    size = path.stat().st_size
+    if 10 * 1024**2 < size <= limit:
+        with path.open("rb") as stream:
+            if stream.read(2) == b"MZ":
+                stream.seek(60)
+                offset = int.from_bytes(stream.read(4), "little")
+                if 64 <= offset <= size - 24:
+                    stream.seek(offset)
+                    if stream.read(4) == b"PE\0\0":
+                        return ("str.search.mode=rosections", f"search.str.max_region_size={limit}")
+    return ()
+
+
 class RizinSession:
-    def __init__(self, path: Path, *, limits: SessionLimits | None = None):
+    def __init__(self, path: Path, *, limits: SessionLimits | None = None, cancel=None, gui=False, recovery=False):
         self.path = Path(path).resolve()
         self.input_sha256 = sha256_file(self.path)
         self.profile = BASELINE
@@ -112,6 +143,7 @@ class RizinSession:
         self.analyzed = False
         self.analysis_command = self.profile.analysis_command(self.path.stat().st_size)
         self._closed = threading.Event()
+        self._abort_requested = False
         self._frames: queue.Queue[bytes | RizinError] = queue.Queue(maxsize=2)
         self._stdout_lock = threading.Lock()
         self._pending = bytearray()
@@ -120,12 +152,24 @@ class RizinSession:
         self.stderr_truncated = False
         self.stderr_error = ""
         args = [str(RIZIN), "-N", "-q0"]
-        for setting in self.profile.settings:
+        cwd, env = RIZIN_DIR, None
+        if recovery:
+            if not gui or not recovery_available():
+                raise RizinError("Нет отдельной тестовой сборки Ghidra")
+            cwd = RECOVERY_SDK / "bin"
+            args = [str(cwd / "rizin.exe"), "-NN", "-q0"]
+            env = dict(os.environ, RZ_NOPLUGINS="1")
+            env["PATH"] = os.pathsep.join((str(cwd), str(RECOVERY_SDK / "lib"), env["PATH"]))
+        settings = self.profile.settings
+        if gui:
+            settings = (*settings, *gui_string_settings(self.path))
+        for setting in settings:
             args.extend(("-e", setting))
         args.append(str(self.path))
         self.proc = subprocess.Popen(
-            args, cwd=str(RIZIN_DIR), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            args, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, creationflags=NO_WINDOW if os.name == "nt" else 0)
+        self._cancel_binding = None
         self._readers = [
             threading.Thread(target=self._stdout_reader, daemon=True, name="rizin-stdout"),
             threading.Thread(target=self._stderr_reader, daemon=True, name="rizin-stderr"),
@@ -133,8 +177,18 @@ class RizinSession:
         for reader in self._readers:
             reader.start()
         try:
+            if cancel is not None:
+                self._cancel_binding = cancel.bind(self.abort)
+                self._cancel_binding.__enter__()
             self.startup_stdout = self._read(self.limits.startup_timeout, "<startup>")
-            self.cmd("e ghidra.sleighhome=" + quote(str(SLEIGH).replace("\\", "/")))
+            if recovery:
+                self.cmd("L " + quote(RECOVERY_PLUGIN.as_posix()))
+                if self.cmd("e ghidra.recover").strip() != "false":
+                    raise RizinError("Не удалось загрузить тестовый плагин Ghidra")
+                self.cmd("e ghidra.recover=true")
+                if self.cmd("e ghidra.recover").strip() != "true":
+                    raise RizinError("Плагин не включил восстановление")
+            self.cmd("e ghidra.sleighhome=" + quote((RECOVERY_SLEIGH if recovery else SLEIGH).as_posix()))
             for setting in self.profile.plugin_settings:
                 self.cmd("e " + setting)
             if sha256_file(self.path) != self.input_sha256:
@@ -214,12 +268,12 @@ class RizinSession:
         try:
             frame = self._frames.get(timeout=timeout)
         except queue.Empty:
-            self.proc.kill()
+            self.abort()
             raise RizinError(f"Таймаут Rizin ({timeout:g} с): {command}", command=command,
                              partial=self._partial()) from None
         if isinstance(frame, RizinError):
             frame.command = command
-            self.proc.kill()
+            self.abort()
             raise frame
         return frame
 
@@ -230,7 +284,7 @@ class RizinSession:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Недопустимый таймаут Rizin")
         with self.lock:
-            if self._closed.is_set() or self.proc.poll() is not None:
+            if self._closed.is_set() or self._abort_requested or self.proc.poll() is not None:
                 self.close()
                 error = RizinError("Rizin завершился", command=command)
                 self._attach_diagnostics(error)
@@ -260,12 +314,28 @@ class RizinSession:
     def cmd(self, command: str, *, timeout: float | None = None) -> str:
         return self.command(command, timeout=timeout).text
 
+    def abort(self) -> None:
+        """Только сигнал owned process; не берёт command lock и не ждёт завершения."""
+        # На Windows poll() ещё может вернуть None сразу после kill().
+        self._abort_requested = True
+        try:
+            if self.proc.poll() is None:
+                self.proc.kill()
+        except OSError:
+            pass
+
+    def detach_cancellation(self):
+        """Передать session из startup token в отдельную per-operation подписку."""
+        if self._cancel_binding is not None:
+            binding, self._cancel_binding = self._cancel_binding, None
+            binding.__exit__(None, None, None)
+
     def close(self) -> None:
         with self.lock:
             if self._closed.is_set():
                 return
             try:
-                if self.proc.poll() is None:
+                if not self._abort_requested and self.proc.poll() is None:
                     self.proc.stdin.write(b"q!\n")
                     self.proc.stdin.flush()
                 self.proc.wait(timeout=2)
@@ -276,8 +346,20 @@ class RizinSession:
                 self._closed.set()
                 for reader in self._readers:
                     reader.join(timeout=2)
-                for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
-                    pipe.close()
+                with ExitStack() as cleanup:
+                    if self._cancel_binding is not None:
+                        binding, self._cancel_binding = self._cancel_binding, None
+                        # Отмена уже выражена ошибкой IPC; cleanup не заменяет её.
+                        cleanup.callback(binding.__exit__, Exception, Exception(), None)
+                    cleanup.callback(self.proc.stderr.close)
+                    cleanup.callback(self.proc.stdout.close)
+                    try:
+                        self.proc.stdin.close()
+                    except OSError as exc:
+                        # close() сбрасывает остаток буфера. В Windows разрыв канала даёт EINVAL.
+                        broken = isinstance(exc, BrokenPipeError) or (os.name == "nt" and exc.errno == errno.EINVAL)
+                        if self.proc.returncode is None or not broken:
+                            raise
 
     def functions(self) -> list[dict]:
         # Одна транзакция: другой поток не должен вклиниться между анализом и чтением.
@@ -314,6 +396,24 @@ class RizinSession:
             warnings = tuple(line for line in code.splitlines() if "WARNING:" in line)
             return Decompilation(self.profile.id, addr, output.stdout, code, warnings,
                                  self.diagnostics, output.elapsed)
+
+    def gui_code(self, addr: int) -> tuple[str, tuple[str, ...]]:
+        """У pdgj ошибки и текст относятся к одному адресу. stderr остаётся у сессии."""
+        with self.lock:
+            raw = self.cmd(f"pdgj @ {addr:#x}")
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                data = None
+            if isinstance(data, dict):
+                errors = data.get("errors", [])
+                if isinstance(errors, list) and all(isinstance(s, str) for s in errors):
+                    if errors:
+                        return "", tuple(errors)
+                    if isinstance(data.get("code"), str):
+                        return clean(data["code"])[0], ()
+            # Совместимость с версией плагина без структурированного ответа.
+            return self.decompile_result(addr).code, ()
 
     def decompile(self, addr: int) -> tuple[str, int]:
         """Совместимый интерфейс: полный код/диагностика и число видимых предупреждений."""

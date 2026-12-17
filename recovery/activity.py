@@ -9,6 +9,7 @@ record() пишет событие в EVENTS_FILE (JSON Lines, хранится 
 полным журналом.
 """
 import json
+import math
 import threading
 import time
 
@@ -37,37 +38,54 @@ def record(kind: str, text: str, **details) -> None:
     try:
         with _lock:
             ACTIVITY_DIR.mkdir(parents=True, exist_ok=True)
-            with EVENTS_FILE.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(item, ensure_ascii=False, default=str) + "\n")
+            with EVENTS_FILE.open("a+b") as f:
+                # После аварийного обрыва не приклеивать новое событие к оборванному.
+                if f.tell():
+                    f.seek(-1, 2)
+                    if f.read(1) != b"\n":
+                        f.write(b"\n")
+                f.write((json.dumps(item, ensure_ascii=False, default=str) + "\n").encode())
     except OSError:
         pass
 
 
-def read_events(since: float = 0.0, until: float | None = None) -> list[dict]:
-    try:
-        lines = EVENTS_FILE.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
+def _read_events(since: float, until: float | None = None, *, strict: bool) -> list[dict]:
+    # Просмотр может показать целые записи. Перезапись допустима только после полного чтения.
     events = []
-    for line in lines:
+    for line in EVENTS_FILE.read_bytes().splitlines():
         try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
+            item = json.loads(line.decode("utf-8"))
+            stamp = item.get("time") if isinstance(item, dict) else None
+            if type(stamp) not in (int, float) or not math.isfinite(stamp):
+                raise ValueError("Повреждена запись журнала действий")
+        except (ValueError, OverflowError, RecursionError):
+            if strict:
+                raise
             continue
-        if item.get("time", 0) >= since and (until is None or item["time"] < until):
+        if stamp >= since and (until is None or stamp < until):
             events.append(item)
     return events
+
+
+def read_events(since: float = 0.0, until: float | None = None) -> list[dict]:
+    try:
+        return _read_events(since, until, strict=False)
+    except OSError:
+        return []
 
 
 def trim(now: float | None = None) -> None:
     """Удаляет события старше KEEP_DAYS дней."""
     border = (now or time.time()) - KEEP_DAYS * DAY
     with _lock:
-        events = read_events(border)
         try:
+            events = _read_events(border, strict=True)
             tmp = EVENTS_FILE.with_suffix(".tmp")
             tmp.write_text("".join(json.dumps(e, ensure_ascii=False, default=str) + "\n"
                                    for e in events), encoding="utf-8")
             tmp.replace(EVENTS_FILE)
-        except OSError:
-            pass
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, OverflowError, RecursionError) as error:
+            from diag.log import get
+            get("activity").warning("Очистка журнала отменена, оригинал сохранён (%s)", type(error).__name__)

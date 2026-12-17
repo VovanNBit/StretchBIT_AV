@@ -102,10 +102,12 @@ DEFAULTS = {
     "process/interval": 2,          # обновление диспетчера процессов, сек
     "stats/last_scan": "",
     "db/last_update": 0.0,          # время последнего обновления баз (секунды с 1970 года)
+    "db/partial": 0.0,              # когда обновилась только часть источников
     "update/last_check": 0.0,       # последняя проверка выпуска программы (updatecheck.py)
     "update/skipped": "",           # версия, которую пользователь решил пропустить
     "update/shown": "",             # версия, которую уже обрабатывали (чтобы не каждые 5 минут)
     "update/pending": "",           # «1»/«0»: было ли окно в трее перед установкой (возврат после)
+    "update/target": "",            # версия, для которой запущен установщик
     "privacy/eula_revision": "",    # SHA-256 явно принятого текста, изменение требует нового согласия
     "support/extra": False,         # добровольная дополнительная диагностика
     "support/vpn": False,           # отдельное согласие на диагностику VPN
@@ -262,7 +264,7 @@ def set_(key: str, value) -> None:
     store().setValue(key, value)
 
 
-KEEP_ON_RESET = ("stats/last_scan", "db/last_update", "schedule/last_run", "advanced/warned",
+KEEP_ON_RESET = ("stats/last_scan", "db/last_update", "db/partial", "schedule/last_run", "advanced/warned",
                  "privacy/eula_revision")
 
 

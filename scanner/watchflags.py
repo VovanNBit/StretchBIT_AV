@@ -8,10 +8,12 @@ FILE_NOTIFY_CHANGE_LAST_ACCESS, ATTRIBUTES и SECURITY. В Windows 11 обнов
 журнал защиты заполнялся «OK» на одни и те же библиотеки.
 
 Оставляем только то, что меняет содержимое или имя: создание, переименование, удаление,
-запись и размер. Флаги читаются при каждом вызове ReadDirectoryChangesW, поэтому
-use_content_flags() достаточно вызвать до запуска наблюдателя.
+запись и размер. У каждого наблюдателя своя маска.
 """
 import os
+from pathlib import Path
+import threading
+import time
 
 FILE_NOTIFY_CHANGE_FILE_NAME = 0x01
 FILE_NOTIFY_CHANGE_DIR_NAME = 0x02
@@ -24,13 +26,47 @@ CONTENT_FLAGS = (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME
                  | FILE_NOTIFY_CHANGE_CREATION)
 
 
-def use_content_flags() -> bool:
-    """Наблюдатели watchdog больше не получают события от чтения файлов."""
-    if os.name != "nt":
-        return False
-    try:
-        from watchdog.observers import winapi
-    except ImportError:
-        return False
-    winapi.WATCHDOG_FILE_NOTIFY_FLAGS = CONTENT_FLAGS
-    return True
+def content_observer():
+    from watchdog.observers import Observer
+    return Observer(notify_filter=CONTENT_FLAGS) if os.name == "nt" else Observer()
+
+
+class LostFolders:
+    """По одному отложенному запросу на корень. Повторы не сдвигают срок."""
+
+    def __init__(self, wake, interval=30.0):
+        self._wake = wake
+        self._interval = interval
+        self._lock = threading.Lock()
+        self._pending = {}
+        self._after = {}
+
+    def request(self, raw):
+        folder = Path(os.fsdecode(raw))
+        with self._lock:
+            if folder in self._pending:
+                return
+            self._pending[folder] = None
+        self._wake.set()
+
+    def take(self):
+        now = time.monotonic()
+        with self._lock:
+            for folder in self._pending:
+                if self._after.get(folder, 0) <= now:
+                    del self._pending[folder]
+                    self._after[folder] = now + self._interval
+                    return folder
+        return None
+
+    def completed(self, folder):
+        now = time.monotonic()
+        with self._lock:
+            self._after = {p: t for p, t in self._after.items() if t > now}
+            self._after[folder] = now + self._interval
+
+    def timeout(self, maximum):
+        now = time.monotonic()
+        with self._lock:
+            deadline = min((self._after.get(p, 0) for p in self._pending), default=now + maximum)
+        return min(maximum, max(0.0, deadline - now))

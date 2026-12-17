@@ -51,16 +51,14 @@ class ScansMixin:
                 self._schedule_due = 0.0
                 self._hide_schedule_bar()
             return
-        due = schedule.next_run(cfg.get("schedule/last_run"), cfg.get("schedule/period"),
-                                cfg.get("schedule/time"), now, cfg.get("schedule/postponed"))
+        due = self._schedule_due or schedule.next_run(
+            cfg.get("schedule/last_run"), cfg.get("schedule/period"),
+            cfg.get("schedule/time"), now, cfg.get("schedule/postponed"))
         kind = schedule.KINDS.get(cfg.get("schedule/kind"), "Полная проверка")
         self.settings_page.set_schedule_text(f"Следующая: {kind.lower()}, "
                                              f"{schedule.describe(due, now)}.")
-        if self._full_cancel is not None:
-            return  # проверка уже идёт
         if self._schedule_due:
             if now >= self._schedule_due:
-                self._schedule_due = 0.0
                 self._run_scheduled()
             else:
                 self._show_schedule_bar(kind)
@@ -74,12 +72,14 @@ class ScansMixin:
         """Уведомление Windows с кнопками «Начать сейчас», «Отложить на час», «Пропустить»
         (ui/notify.py). Если оно недоступно — обычное уведомление через трей, щелчок по нему
         открывает «Защиту». Те же кнопки — в полосе на странице «Защита»."""
+        token = self._schedule_notice = object()
         shown = self.notifier.show(
             "Плановая проверка через 10 минут",
             f"Скоро начнётся {title.lower()}: она нагружает процессор и диск. Если вы играете "
             "или работаете в тяжёлой программе, сохраните работу.",
             [("Начать сейчас", "now"), ("Отложить на час", "postpone"),
-             ("Пропустить", "skip")], self._on_schedule_toast)
+             ("Пропустить", "skip")],
+            lambda action: self._on_schedule_toast(action) if token is self._schedule_notice else None)
         if not shown and self.tray is not None:
             self._tray_target = "schedule"
             self._usb_pending = None
@@ -117,8 +117,6 @@ class ScansMixin:
         self._tray_target = ""
 
     def _schedule_now(self):
-        self._schedule_due = 0.0
-        self._hide_schedule_bar()
         self._run_scheduled()
 
     def _schedule_postpone(self, seconds: int = 3600):
@@ -137,14 +135,21 @@ class ScansMixin:
         self.check_schedule()
 
     def _run_scheduled(self):
+        if not self._schedule_due or not cfg.get("schedule/enabled") or getattr(self, "_service_handoff", False):
+            return
+        if self._full_cancel is not None:
+            self.protection_page.schedule_label.setText(
+                "Сейчас выполняется другая проверка. Плановая проверка остаётся в расписании.")
+            return
+        kind = cfg.get("schedule/kind")
+        if not self.toggle_full_scan("quick" if kind == "quick" else "full", all_drives=True):
+            return
+        self._schedule_due = 0.0
         self._hide_schedule_bar()
         cfg.set_("schedule/last_run", time.time())
         cfg.set_("schedule/postponed", 0.0)
-        kind = cfg.get("schedule/kind")
         activity.record("schedule", f"Плановая проверка начата ({kind})")
         self.add_event("Плановая проверка начата", "info")
-        if self._full_cancel is None:
-            self.toggle_full_scan("quick" if kind == "quick" else "full", all_drives=True)
         self.check_schedule()
 
     # ---------- полная проверка ----------
@@ -176,17 +181,17 @@ class ScansMixin:
         page.quick_btn.setVisible(visible)
         page.quick_hint.setVisible(visible)
 
-    def toggle_full_scan(self, mode: str = "full", all_drives: bool = False):
+    def toggle_full_scan(self, mode: str = "full", all_drives: bool = False) -> bool:
         """mode: full | quick. all_drives — все доступные диски, включая съёмные."""
         if getattr(self, "_service_handoff", False):
-            return
+            return False
         page = self.protection_page
         if self._full_cancel is not None:
             self._full_cancel.set()
             button = page.quick_btn if self._full_mode == "quick" else page.full_btn
             button.setEnabled(False)
             button.setText("Останавливаю...")
-            return
+            return False
         from scanner import fullscan
         if mode == "quick":  # системные папки (fullscan.quick_plan)
             roots = [item.path for item in fullscan.quick_plan()]
@@ -219,6 +224,7 @@ class ScansMixin:
             self.full_done.emit(stats, cancel.is_set())
 
         threading.Thread(target=job, daemon=True).start()
+        return True
 
     @staticmethod
     def _full_text(stats) -> str:
@@ -237,6 +243,10 @@ class ScansMixin:
                  "политики реестра" if "Политики и блокировки" in stats.stages else ""]
         if any(extra):
             text += ". Также: " + ", ".join(e for e in extra if e)
+        if stats.errors:
+            text += f". Ошибок: {stats.errors}"
+        if stats.stage_errors:
+            text += f". Неполных этапов: {len(stats.stage_errors)}"
         text += f". Угроз: {stats.threats}, подозрительных: {stats.suspicious}."
         return text
 
@@ -281,17 +291,20 @@ class ScansMixin:
             button.setText(text)
         page.full_drive.setEnabled(True)
         page.full_progress.setVisible(False)
+        title = "Быстрая проверка" if self._full_mode == "quick" else "Полная проверка"
         if isinstance(stats, str):
-            page.full_status.setText(f"Полная проверка не удалась: {stats}")
+            page.full_status.setText(f"{title} не удалась: {stats}")
+            activity.record("full_scan", f"{title} не удалась: {stats}")
             for fid in ("protect.full_scan", "home.quick_scan"):
                 features.end_if_active(fid, False, error=stats)
             return
+        complete = not (stopped or stats.errors or stats.stage_errors)
         for fid in ("protect.full_scan", "home.quick_scan"):
-            features.end_if_active(fid, True, stopped=stopped, files=stats.files,
+            features.end_if_active(fid, complete, stopped=stopped, files=stats.files,
                                    checked=stats.checked, errors=stats.errors,
                                    threats=stats.threats, suspicious=stats.suspicious)
-        title = "Быстрая проверка" if self._full_mode == "quick" else "Полная проверка"
         head = (f"{title} остановлена" if stopped else
+                f"{title} выполнена частично" if not complete else
                 f"{title} завершена за {self._duration(stats.started)}")
         text = f"{head}. {self._full_text(stats)}"
         page.full_status.setText(text)
@@ -304,7 +317,7 @@ class ScansMixin:
         activity.record("full_scan", text, found=[
             f"{f['path']}: {f['text']}" if f["path"] else f["text"]
             for f in self._full_found_list])
-        self.add_event(head, "threat" if stats.threats else "info")
+        self.add_event(head, "threat" if stats.threats else "info" if complete else "warning")
         self.statusBar().showMessage(text, 15000)
         from ui import scanresult  # итоги — в своём окне (у быстрой и полной — разные)
         scanresult.show(self._full_mode, stats, list(self._full_found_list), stopped, self)

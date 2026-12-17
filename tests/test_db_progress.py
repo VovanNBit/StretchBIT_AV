@@ -82,3 +82,7 @@ def test_dashboard_card(qapp):
     assert page.db_bar.isHidden() and not page._db_timer.isActive()
     assert label.text().startswith("обновлены")
     assert page.btn_update.isEnabled()
+    page.refresh(dict(info, db_updating=False, db_updated=1_800_000_000, db_partial=True))
+    assert label.text().startswith("обновлены частично")
+    page.refresh(dict(info, db_updating=False, db_updated=1_800_000_001, db_partial=False))
+    assert "частично" not in label.text()

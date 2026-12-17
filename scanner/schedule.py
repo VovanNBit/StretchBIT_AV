@@ -44,6 +44,9 @@ def parse_time(text: str) -> tuple[int, int]:
 def next_run(last_run: float, period: str, time_text: str, now: float,
              postponed: float = 0.0) -> float:
     """Время следующей проверки (секунды с 1970 года)."""
+    if postponed > 0:
+        # Это уже назначенная проверка, в том числе если её срок прошёл при выключенном ПК.
+        return postponed
     hours, minutes = parse_time(time_text)
     current = datetime.fromtimestamp(now)
     if last_run <= 0 or last_run > now:  # ещё не было (или часы перевели назад)
@@ -53,10 +56,7 @@ def next_run(last_run: float, period: str, time_text: str, now: float,
     else:
         due = add_period(datetime.fromtimestamp(last_run), period).replace(
             hour=hours, minute=minutes, second=0, microsecond=0)
-    result = due.timestamp()
-    if postponed > result:
-        result = postponed
-    return result
+    return due.timestamp()
 
 
 def describe(when: float, now: float) -> str:

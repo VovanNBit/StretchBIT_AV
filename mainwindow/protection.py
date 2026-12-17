@@ -834,7 +834,10 @@ class ProtectionMixin:
             self.watch_list.clear()
             for folder in status["folders"]:
                 self._add_watch_item(folder)
-        self._service_db_last_update = status["db_last_update"]
+        if status["db_last_update"] != self._service_db_last_update:
+            self._service_db_last_update = status["db_last_update"]
+            self._reset_service_bases()
+        self._service_db_partial = status.get("db_partial", False)
         self._service_db_progress = status.get("db_progress")  # окно открыли посреди обновления
         remote = getattr(self.monitor, "remote", False)
         if status["running"]:
@@ -850,18 +853,15 @@ class ProtectionMixin:
             self.refresh_dashboard()
         elif remote:
             self._protection_stopped(configure_guards=configure_guards)
+        else:
+            self.refresh_dashboard()
         return status["running"]
 
-    def _on_service_db_update(self, ok: bool) -> None:
-        """Служба обновила базы (service/core.py: автообновление раз в сутки — окно без прав
-        администратора само это сделать не может). Кэши этого процесса — тоже свои
-        (scanner.pool, правила для памяти, карточка папки) и их нужно сбросить отдельно."""
-        if not ok:
-            return
+    def _reset_service_bases(self) -> None:
+        """Перечитать локальные кэши также при пропуске события db во время разрыва связи."""
         from analyzer.folderview import reset_bases
         from processmanager.memscan import reset_cache
         from scanner import pool as scan_pool
-        self._service_db_last_update = time.time()
         self._db_stats = None  # счётчики на главной — заново (раньше оставались нулевыми после
         # первой закачки баз службой: окно считало их при запуске, когда баз ещё не было)
         reset_cache()
@@ -869,8 +869,6 @@ class ProtectionMixin:
         scan_pool.reset()
         if self.net_monitor is not None:
             self.net_monitor.reload_bases()
-        self.refresh_dashboard()
-        self.add_event("Базы сигнатур обновлены (служба)")
 
     def _on_service_event(self, ev: dict) -> None:
         kind, text = ev.get("kind", ""), ev.get("text", "")
@@ -910,9 +908,18 @@ class ProtectionMixin:
                 self.refresh_dashboard()
             else:
                 self._service_db_progress = None
-                self._on_service_db_update(ok=text == "ok")
-                if text != "ok":
-                    self.refresh_dashboard()
+                if text == "ok":
+                    data = ev.get("data") or {}
+                    updated = data.get("last_update", time.time())
+                    if updated != self._service_db_last_update:
+                        self._service_db_last_update = updated
+                        self._reset_service_bases()
+                    self._service_db_partial = data.get("partial", False)
+                    if self._service_db_partial:
+                        self.add_event("Базы обновлены частично (служба)", "warning")
+                    else:
+                        self.add_event("Базы сигнатур обновлены (служба)")
+                self.refresh_dashboard()
             return
         if kind == "db_progress":
             value = (ev.get("data") or {}).get("value")

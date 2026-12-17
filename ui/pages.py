@@ -194,17 +194,19 @@ class DashboardPage(_UiPage):
             "Выключить защиту" if info["protection"] else "Включить защиту")
 
         updated = info.get("db_updated") or 0
+        partial = info.get("db_partial", False)
         stale = not updated or time.time() - updated > 3 * 86400
         updating = bool(info.get("db_updating"))
         self._show_db_updating(updating, info.get("db_progress") or 0.0)
         self.btn_update.setEnabled(not updating)
         if not updating:
+            label = "обновлены частично" if partial else "обновлены"
             self.labels["databases"].setText(
-                time.strftime("обновлены %d.%m.%Y %H:%M", time.localtime(updated)) if updated
+                time.strftime(f"{label} %d.%m.%Y %H:%M", time.localtime(updated)) if updated
                 else "ещё не обновлялись")
         self.labels["databases"].setStyleSheet(
             "font-size: 11pt; font-weight: 600;" +
-            (f" color: {self.WARN};" if stale and not updating else ""))
+            (f" color: {self.WARN};" if (stale or partial) and not updating else ""))
 
         icons = QStyle.StandardPixmap
         if not info["protection"]:
@@ -714,7 +716,7 @@ class SettingsPage(_UiPage):
             pass
         self.load_values()
         for key in ("general/on_top", "general/theme", "scan/threshold", "scan/mode",
-                    "protect/decoys", *self.locks):
+                    "protect/decoys", "schedule/enabled", *self.locks):
             self.changed.emit(key, cfg.get(key))
 
 

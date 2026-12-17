@@ -1,0 +1,303 @@
+--- a/src/core_ghidra.cpp
++++ b/src/core_ghidra.cpp
+@@ -18,4 +18,5 @@
+ 
+ #include <libdecomp.hh>
++#include <flow.hh>
+ #include <printc.hh>
+ 
+@@ -152,4 +153,6 @@
+ static ConfigBool cfg_var_rawptr          ("rawptr",       true,     "Show unknown globals as raw addresses instead of variables");
+ static ConfigBool cfg_var_ropropagate     ("ropropagate",  true,     "Propagate read-only memory locations as constants");
++static ConfigBool cfg_recover             ("recover", false, "Diagnose x86 overlaps and retry bounded partial results");
++static ConfigInt  cfg_partial_limit       ("partiallimit", 0, "Partial listing instruction budget (0 disables truncation)");
+ static ConfigBool cfg_var_verbose         ("verbose",      true,     "Show verbose warning messages while decompiling");
+ 
+@@ -199,5 +202,6 @@
+ }
+ 
+-static void Decompile(RzCore *core, ut64 addr, DecompileMode mode, std::stringstream &out_stream, RzAnnotatedCode **out_code)
++static void DecompileOnce(RzCore *core, ut64 addr, DecompileMode mode, std::stringstream &out_stream,
++                          RzAnnotatedCode **out_code, const AnalysisRetry *retry)
+ {
+ 	RzAnalysisFunction *function = rz_analysis_get_fcn_in(core->analysis, addr, RZ_ANALYSIS_FCN_TYPE_NULL);
+@@ -210,4 +214,14 @@
+ 	arch.setRawPtr(cfg_var_rawptr.Get(core->config));
+ 	arch.init(store);
++	arch.recoveryEnabled = cfg_recover.Get(core->config)
++		&& !strcmp(rz_analysis_get_arch_target(core->analysis)->arch, "x86");
++	arch.holdCrossingStack = retry && retry->reason == AnalysisRetry::crossingStack;
++	const ut64 budget = retry && retry->reason == AnalysisRetry::budget ? 256 : cfg_partial_limit.Get(core->config);
++	if (budget != 0) {
++		if (budget > arch.max_instructions)
++			throw LowlevelError("Partial listing budget exceeds engine limit");
++		arch.max_instructions = static_cast<uint4>(budget);
++		arch.flowoptions &= ~FlowInfo::error_toomanyinstructions;
++	}
+ 	Funcdata *func = arch.symboltab->getGlobalScope()->findFunction(Address(arch.getDefaultCodeSpace(), function->addr));
+ 	arch.print->setOutputStream(&out_stream);
+@@ -236,5 +250,5 @@
+ 	{
+ 		arch.getCore()->sleepEndForce();
+-		throw error;
++		throw;
+ 	}
+ #endif
+@@ -248,4 +262,11 @@
+ 			eprintf("(no change)\n");
+ 	}*/
++	if (retry) {
++		if (res < 0 || (arch.holdCrossingStack && !arch.heldStackOp))
++			throw LowlevelError("Retry did not resolve the original failure");
++		func->warningHeader("Partial result: " + retry->explain + (arch.holdCrossingStack
++			? ". Kept stack accesses crossing offset zero as memory operations"
++			: ". Retried with a 256 instruction budget"));
++	}
+ 	if(cfg_var_verbose.Get(core->config))
+ 	{
+@@ -294,4 +315,20 @@
+ 		default:
+ 			break;
++	}
++}
++
++static void Decompile(RzCore *core, ut64 addr, DecompileMode mode, std::stringstream &out_stream, RzAnnotatedCode **out_code)
++{
++	try {
++		DecompileOnce(core, addr, mode, out_stream, out_code, nullptr);
++	} catch (const AnalysisRetry &retry) {
++		if (cfg_partial_limit.Get(core->config) != 0 || *out_code || !out_stream.str().empty())
++			throw;
++		try {
++			// Fresh architecture and Funcdata; never reuse an invalid graph.
++			DecompileOnce(core, addr, mode, out_stream, out_code, &retry);
++		} catch (const LowlevelError &e) {
++			throw LowlevelError(retry.explain + "; retry failed: " + e.explain);
++		}
+ 	}
+ }
+--- a/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/architecture.hh
++++ b/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/architecture.hh
+@@ -63,4 +63,11 @@
+ 
+ class Architecture;
++
++// Only these two typed failures permit one fresh analysis, never an in-place SSA repair.
++struct AnalysisRetry : public LowlevelError {
++  enum Reason { budget, crossingStack };
++  Reason reason;
++  AnalysisRetry(Reason why,const string &message) : LowlevelError(message), reason(why) {}
++};
+ 
+ extern AttributeId ATTRIB_ADDRESS;	///< Marshaling attribute "address"
+@@ -183,4 +190,11 @@
+   int4 funcptr_align;		///< How many bits of alignment a function ptr has
+   uint4 flowoptions;            ///< options passed to flow following engine
++  bool recoveryEnabled = false;
++  bool holdCrossingStack = false;
++  bool heldStackOp = false;
++  bool crossesStackZero(AddrSpace *spc,uintb offset,int4 size) const {
++    return spc != nullptr && spc == getStackSpace() && spc->getWordSize() == 1
++        && size > 1 && size <= 8 && spc->getHighest() - spc->wrapOffset(offset) < (uintb)(size - 1);
++  }
+   uint4 max_instructions;	///< Maximum instructions that can be processed in one function
+   int4 alias_block_level;	///< Aliases blocked by 0=none, 1=struct, 2=array, 3=all
+--- a/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/flow.hh
++++ b/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/flow.hh
+@@ -76,4 +76,5 @@
+   /// \brief A helper function describing the number of bytes in a machine instruction and the starting p-code op
+   struct VisitStat {
++    bool decoded = false;
+     SeqNum seqnum;	///< Sequence number of first PcodeOp in the instruction (or INVALID if no p-code)
+     int4 size;		///< Number of bytes in the instruction
+@@ -124,5 +125,6 @@
+   void handleOutOfBounds(const Address &fromaddr,const Address &toaddr);
+   PcodeOp *artificialHalt(const Address &addr,uint4 flag);	///< Create an artificial halt p-code op
+-  void reinterpreted(const Address &addr);		///< Generate warning message or exception for a \e reinterpreted address
++  void checkOverlap(const Address &addr,int4 length);
++  void reinterpreted(const Address &addr,const Address *outer=nullptr,int4 length=0);		///< Generate warning message or exception for a \e reinterpreted address
+   bool checkForFlowModification(FuncCallSpecs &fspecs);
+   void queryCall(FuncCallSpecs &fspecs);		///< Try to recover the Funcdata object corresponding to a given call
+--- a/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/flow.cc
++++ b/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/flow.cc
+@@ -391,17 +391,11 @@
+   uint4 flowoverride;
+ 
+-  if (insn_count >= insn_max) {
+-    if ((flags & error_toomanyinstructions)!=0)
+-      throw LowlevelError("Flow exceeded maximum allowable instructions");
+-    else {
+-      step = 1;
+-      artificialHalt(curaddr,PcodeOp::badinstruction);
+-      data.warning("Too many instructions -- Truncating flow here",curaddr);
+-      if (!hasTooManyInstructions()) {
+-	flags |= toomanyinstructions_present;
+-	data.warningHeader("Exceeded maximum allowable instructions: Some flow is truncated");
+-      }
+-    }
+-  }
++  const bool truncate = insn_count >= insn_max;
++  if (truncate && (flags & error_toomanyinstructions)!=0) {
++    if (glb->recoveryEnabled)
++      throw AnalysisRetry(AnalysisRetry::budget,"Flow exceeded maximum allowable instructions");
++    throw LowlevelError("Flow exceeded maximum allowable instructions");
++  }
++  bool decoded = false;
+   insn_count += 1;
+ 
+@@ -413,5 +407,5 @@
+     --oiter;
+   }
+-  if (flowoverride_present)
++  if (flowoverride_present && !truncate)
+     flowoverride = data.getOverride().getFlowOverride(curaddr);
+   else
+@@ -419,5 +413,18 @@
+ 
+   try {
+-    step = glb->translate->oneInstruction(emitter,curaddr); // Generate ops for instruction
++    // StretchBIT: mark the halt as the first op and do not decode past the budget.
++    if (truncate) {
++      step = 1;
++      artificialHalt(curaddr,glb->recoveryEnabled ? PcodeOp::missing : PcodeOp::badinstruction);
++      data.warning("Too many instructions -- Truncating flow here",curaddr);
++      if (!hasTooManyInstructions()) {
++	flags |= toomanyinstructions_present;
++	data.warningHeader("Exceeded maximum allowable instructions: Some flow is truncated");
++      }
++    }
++    else {
++      step = glb->translate->oneInstruction(emitter,curaddr);
++      decoded = true;
++    }
+   }
+   catch(UnimplError &err) {	// Instruction is unimplemented
+@@ -456,5 +463,8 @@
+     }
+   }
+-  VisitStat &stat(visited[curaddr]); // Mark that we visited this instruction
++  if (glb->recoveryEnabled && decoded)
++    checkOverlap(curaddr,step);
++  VisitStat &stat(visited[curaddr]);
++  stat.decoded = decoded; // Mark that we visited this instruction
+   stat.size = step;		// Record size of instruction
+ 
+@@ -502,5 +512,5 @@
+       return false;
+     }
+-    if (addr < (*iter).first + (*iter).second.size)
++    if (!glb->recoveryEnabled && addr < (*iter).first + (*iter).second.size)
+       reinterpreted(addr);
+     ++iter;
+@@ -601,16 +611,43 @@
+ }
+ 
++// Only for x86. Compare decoded half-open intervals in either visit order.
++// Keep both paths. A synthetic halt does not establish a second instruction.
++void FlowInfo::checkOverlap(const Address &addr,int4 length)
++{
++  if ((flags & reinterpreted_present)!=0 && (flags & error_reinterpreted)==0) return;
++  auto next = visited.lower_bound(addr);
++  for(auto it = next;it != visited.begin();) {
++    --it;
++    if (it->first.getSpace() != addr.getSpace()) break;
++    uintb delta = addr.getOffset() - it->first.getOffset();
++    if (delta >= 15) break;
++    if (it->second.decoded && delta < (uintb)it->second.size) {
++      reinterpreted(addr,&it->first,it->second.size);
++      return;
++    }
++  }
++  for(auto it=next;it!=visited.end();++it) {
++    if (it->first.getSpace() != addr.getSpace()) break;
++    uintb delta = it->first.getOffset() - addr.getOffset();
++    if (delta >= (uintb)length) break;
++    if (delta && it->second.decoded) {
++      reinterpreted(it->first,&addr,length);
++      return;
++    }
++  }
++}
++
+ /// A set of bytes is \b reinterpreted if there are at least two
+ /// different interpretations of the bytes as instructions.
+ /// \param addr is the address of a byte previously interpreted as (the interior of) an instruction
+-void FlowInfo::reinterpreted(const Address &addr)
+-
+-{
+-  map<Address,VisitStat>::const_iterator iter;
+-
+-  iter = visited.upper_bound(addr);
+-  if (iter==visited.begin()) return; // Should never happen
+-  --iter;
+-  const Address &addr2( (*iter).first );
++void FlowInfo::reinterpreted(const Address &addr,const Address *outer,int4 length)
++
++{
++  if (outer == nullptr) {
++    auto iter = visited.upper_bound(addr);
++    if (iter==visited.begin()) return;
++    outer = &(--iter)->first;
++  }
++  const Address &addr2(*outer);
+   ostringstream s;
+ 
+@@ -619,5 +656,9 @@
+   s << ") overlaps instruction at (" << addr2.getSpace()->getName() << ',';
+   addr2.printRaw(s);
+-  s << ')' << endl;
++  s << ')';
++  if (length)
++    s << " (offset +" << dec << (addr.getOffset()-addr2.getOffset()) << " of " << length << " bytes)";
++  else
++    s << endl;
+   if ((flags & error_reinterpreted)!=0)
+     throw LowlevelError(s.str());
+--- a/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/funcdata_varnode.cc
++++ b/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/funcdata_varnode.cc
+@@ -356,4 +356,23 @@
+ 	if ((vn->getSize() == invn->getSize())&&(vn->getAddr() == invn->getAddr()))
+ 	  return invn;
++	if (glb->recoveryEnabled) {
++          ostringstream detail;
++          detail << "Overlapping input varnodes";
++          bool eligible = !funcp.isInputLocked() && !glb->holdCrossingStack;
++          bool crosses = false;
++          for (Varnode *v : {invn,vn}) {
++            detail << " " << v->getSpace()->getName() << ":0x" << hex << v->getOffset()
++                   << "/" << dec << v->getSize();
++            if (v->isReturnAddress()) detail << "(return address)";
++            if (v->getSpace() != glb->getStackSpace() || v->isTypeLock() || v->isNameLock()
++                || v->isLockedInput() || v->isVolatile() || v->getSize() > 8)
++              eligible = false;
++            if (glb->crossesStackZero(v->getSpace(),v->getOffset(),v->getSize()))
++              crosses = true;
++          }
++          if (eligible && crosses)
++            throw AnalysisRetry(AnalysisRetry::crossingStack,detail.str());
++          throw LowlevelError(detail.str());
++        }
+ 	throw LowlevelError("Overlapping input varnodes");
+       }
+--- a/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/ruleaction.cc
++++ b/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/ruleaction.cc
+@@ -4308,4 +4308,9 @@
+   size = op->getOut()->getSize();
+   offoff = AddrSpace::addressToByte(offoff,baseoff->getWordSize());
++  // A wrapping stack range cannot be represented as one linear SSA location.
++  if (data.getArch()->holdCrossingStack && data.getArch()->crossesStackZero(baseoff,offoff,size)) {
++    data.getArch()->heldStackOp = true;
++    return 0;
++  }
+   newvn = data.newVarnode(size,baseoff,offoff);
+   data.opSetInput(op,newvn,0);
+@@ -4349,4 +4354,9 @@
+   size = op->getIn(2)->getSize();
+   offoff = AddrSpace::addressToByte(offoff,baseoff->getWordSize());
++  // A wrapping stack range cannot be represented as one linear SSA location.
++  if (data.getArch()->holdCrossingStack && data.getArch()->crossesStackZero(baseoff,offoff,size)) {
++    data.getArch()->heldStackOp = true;
++    return 0;
++  }
+   Address addr(baseoff,offoff);
+   data.newVarnodeOut(size, addr,op);

@@ -202,6 +202,7 @@ class EventPump:
 
     def _run(self) -> None:
         up = None
+        resync = False
         while not self._stop.is_set():
             try:
                 since = self.seq if self.seq >= 0 else -self.replay
@@ -213,17 +214,11 @@ class EventPump:
                     self.on_link(False)
                 self._stop.wait(2.0)
                 continue
-            was_up = up is True
-            if up is not True:
-                up = True
-                self.on_link(True)
             replay = self.seq < 0  # первые события — прежние, для журнала на странице
-            if got["boot"] != self.boot:  # служба перезапущена: номера заново
-                if self.boot and was_up:
-                    # Быстрый рестарт может не дать transport-down. Новый boot всё равно
-                    # требует сверки monitor/VPN и повторной подписки датчиков.
-                    self.on_link(True)
-                self.boot = got["boot"]
+            if up is not True or got["boot"] != self.boot or got.get("gap"):
+                resync = True
+            up = True
+            self.boot = got["boot"]
             self.seq = got["seq"]
             for event in got["events"]:
                 event["replay"] = replay
@@ -232,6 +227,11 @@ class EventPump:
                 except Exception:  # noqa: BLE001 — ошибка обработчика не останавливает опрос
                     from diag.log import swallowed
                     swallowed("служба: обработчик события")
+            # После рестарта или переполнения сначала доставляем накопившиеся события,
+            # затем сверяем текущее состояние, чтобы старый прогресс не затёр итог.
+            if resync and not got.get("more"):
+                resync = False
+                self.on_link(True)
 
 
 def _ready_client(client, wait=10.0):

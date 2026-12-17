@@ -70,11 +70,21 @@ def repo() -> str:
 
 
 def version_key(text: str) -> tuple:
-    return tuple(int(x) for x in re.findall(r"\d+", text)[:4])
+    """Для одной версии alpha < beta < rc < выпуск. Метка сборки не влияет на порядок."""
+    match = re.fullmatch(r"v?([0-9]{1,9}(?:\.[0-9]{1,9}){0,3})"
+                         r"(?:-?(alpha|beta|rc)(?:[.-]?([0-9]{1,9}))?)?"
+                         r"(?:\+[a-z0-9.-]+)?", text.strip().lower())
+    if not match:
+        return ()
+    release, stage, number = match.groups()
+    parts = tuple(map(int, release.split(".")))
+    rank = {"alpha": -3, "beta": -2, "rc": -1, None: 0}[stage]
+    return parts + (0,) * (4 - len(parts)) + (rank, int(number or 0))
 
 
 def newer(candidate: str, current: str = appinfo.VERSION) -> bool:
-    return version_key(candidate) > version_key(current)
+    installed = version_key(current)
+    return bool(installed) and version_key(candidate) > installed
 
 
 def _open(url: str, timeout: float, accept: str = "application/octet-stream"):

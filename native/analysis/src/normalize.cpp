@@ -196,10 +196,11 @@ void Importer::annotations(const J& value,const Artifact& a) {
                                     {"pdgj-location-not-semantic-equivalence"});
     }
 }
-void normalize(Model& m,uint64_t addr,std::vector<Artifact> artifacts,const std::string& rev) {
+void normalize(Model& m,uint64_t addr,std::vector<Artifact> artifacts,const std::string& rev,bool nonfp) {
     Importer i(m,addr,rev);std::set<std::string> channels;for (auto& a:artifacts) channels.insert(a.channel);
     Artifact inventory{"observer-input","",canonical(O({{"function_address",addr},
         {"available_channels",strings(std::vector<std::string>(channels.begin(),channels.end()))}})),"","native-observer-v1"};
+    i.nonfp=nonfp;
     auto e=i.evidence(inventory);
     i.emit(i.function,"requested_entry",addr,e,"reported",{"observation-input-not-engine-proof"});
     for (std::string channel:{"afbj","aoj","pdgj","pdgx"}) if (!channels.contains(channel))

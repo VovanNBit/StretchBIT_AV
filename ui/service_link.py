@@ -1,7 +1,7 @@
 """Горячий переход GUI на проверенное ядро. Ни одного runas/stop службы или VPN."""
 import threading
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from service.handoff import Drain, busy_reason
@@ -76,13 +76,27 @@ class ServiceLink(QObject):
                                         "Выйти из программы", 0, 0)
         self.progress.setWindowTitle("Подключение фонового ядра")
         self.progress.setAutoClose(False)
-        self.progress.canceled.connect(lambda: window.quit_app(force=True))
+        self.progress.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        # QProgressDialog при отмене скрывается. Дождаться завершения closeEvent
+        # до запроса разрешения, чтобы при отказе можно было вернуть диалог.
+        self.progress.canceled.connect(self._request_exit, Qt.ConnectionType.QueuedConnection)
         self.progress.show()
         objects = [window.monitor, window.net_monitor, window.decoy_watcher, window.launch_guard,
                    window.stealer_guard, window.amsi_server, window.pslog_watch, window.memwatch]
         self.drain = Drain(objects, [getattr(window, "_stealer_start_thread", None)])
         window.statusBar().showMessage("Подключение ядра: ожидаю остановки локальных защит…")
         self._drain()
+
+    def _request_exit(self):
+        if self.progress is None or self.window._quitting:
+            return
+        try:
+            self.window.quit_app()
+        finally:
+            # Пока открыт запрос пароля, подключение может завершиться.
+            if self.progress is not None and not self.window._quitting:
+                self.progress.reset()
+                self.progress.show()
 
     def _drain(self):
         self.pending = True
@@ -108,8 +122,7 @@ class ServiceLink(QObject):
 
     def _enable(self):
         if self.progress is not None:
-            self.progress.canceled.disconnect()
-            self.progress.close()
+            self.progress.hide()
             self.progress.deleteLater()
             self.progress = None
         for widget, enabled in self.disabled:

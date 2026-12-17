@@ -116,6 +116,7 @@ J ranges(Node* n) {
         {"first",integer(r->get("first"))},{"last_instruction_address",integer(r->get("last"))}}));
     sort_canonical(result.arr());return result;
 }
+#include "nonfp_graph.inc"
 struct Pcode {
     Importer& i;const Artifact& a;Model& m;
     std::map<std::string,std::string> block_ids,op_ids,var_ids,symbol_ids,locations;
@@ -254,6 +255,12 @@ struct Pcode {
         auto ast=function->find("ast");
         if (!ast) {i.problem("pcode-unavailable",evidence("/function"),"No optimized SSA AST");return;}
         auto blocks=ast->all("block");
+        if (i.nonfp) {
+            NonfpGraph graph;
+            graph.read(ast,m.context.get("bits"));
+            emit(i.function,"nonfp.effects",graph.effects(),"/ast",{"ordered-ssa-v2"});
+            emit(i.function,"nonfp.observer",graph.observe(),"/ast",{"bounded-may-paths-v1"});
+        }
         std::stable_sort(blocks.begin(),blocks.end(),[&](auto l,auto r){return shape(l)<shape(r);});
         std::map<std::string,uint64_t> duplicate;std::vector<Operation> operations;
         for (auto b:blocks) {

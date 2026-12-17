@@ -15,6 +15,35 @@ def test_exclusion_categories():
     assert tab_for(item("unknown")) == "Прочее"
 
 
+def test_other_tab_visible_only_with_entries(monkeypatch):
+    from ui import exclusions_page as page_module
+
+    app = QApplication.instance() or QApplication([])
+    rows = []
+    monkeypatch.setattr(page_module.exclusions, "items", lambda: list(rows))
+    monkeypatch.setattr(page_module.exclusions, "remove", lambda category, key: rows.clear())
+    monkeypatch.setattr(page_module.whitelist, "load_whitelist", lambda: {})
+    monkeypatch.setattr(page_module.journal, "read_all", lambda: [])
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+
+    page = ExclusionsPage()
+    other = TABS.index("Прочее")
+    assert not page.tabs.isTabVisible(other)
+    assert all(page.tabs.isTabVisible(i) for i in range(page.tabs.count()) if i != other)
+
+    rows.append({"category": "unknown", "key": "test", "title": "Запись",
+                 "detail": "", "added": "2026-01-01"})
+    page.refresh()
+    assert page.tabs.isTabVisible(other)
+    page.tabs.setCurrentIndex(other)
+    page.tree.topLevelItem(0).setSelected(True)
+    page.remove_selected()
+    assert not page.tabs.isTabVisible(other)
+    assert page.tabs.isTabVisible(page.tabs.currentIndex())
+    assert page.tree is page.trees[page.tabs.tabText(page.tabs.currentIndex())]
+    assert app is not None
+
+
 def test_exclusions_tabs_and_removal(monkeypatch):
     from ui import exclusions_page as page_module
 

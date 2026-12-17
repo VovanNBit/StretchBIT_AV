@@ -1,10 +1,9 @@
 """Ловушки для шифровальщиков.
 
-В «Документах» и «Изображениях» создаётся папка DECOY_NAME с обычными на вид файлами
+В «Документах» и «Изображениях» создаются папки со случайными именами и файлами
 (docx, xlsx, pdf, jpg, txt). Папка — «защищённая системная» (атрибуты скрытый +
 системный): Проводник её не показывает, пока не снят флажок «Скрывать защищённые
-системные файлы», а шифровальщик перебирает папки через API и видит её; имя с «!» в
-начале ставит её первой в списке. Файлы внутри — обычные. Ловушки создаются сами вместе
+системные файлы». Файлы внутри — обычные. Ловушки создаются сами вместе
 с защитой файлов (ensure), настройка protect/decoys.
 Изменение, удаление или переименование такого файла — сигнал: DecoyWatcher находит
 процесс, который больше всех писал на диск в последние секунды (неподписанный, не сама
@@ -16,18 +15,19 @@ import hashlib
 import json
 import os
 import secrets
-import shutil
+import re
+import tempfile
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 
 from recovery import journal
 from recovery.journal import active_check, undo_op
 
-DECOY_NAME = "!SBIT — файлы-ловушки"
-LEGACY_NAMES = ("!myav — файлы-ловушки",)  # папки прежних версий
-ALL_NAMES = tuple(n.lower() for n in (DECOY_NAME, *LEGACY_NAMES))
+LEGACY_NAMES = ("!SBIT — файлы-ловушки", "!myav — файлы-ловушки")
+FOLDERS = ("Архив", "Материалы", "Копии", "Проекты", "Документы", "Работа")
 MANIFEST = journal.JOURNAL_DIR / "decoys.json"
 README = "ПРОЧТИТЕ.txt"
 SAMPLE_SECONDS = 1.0
@@ -35,14 +35,30 @@ HISTORY = 8           # сколько секунд истории записи 
 IGNORE_NAMES = {"explorer.exe", "searchindexer.exe", "searchprotocolhost.exe",
                 "onedrive.exe", "system", "registry", "memcompression"}
 
-# имя файла → начало содержимого (настоящие заголовки форматов, дальше случайные байты)
+# Расширение → варианты имени и заголовок формата.
 FILES = {
-    "Договор аренды 2025.docx": b"PK\x03\x04\x14\x00\x06\x00",
-    "Бюджет семьи.xlsx": b"PK\x03\x04\x14\x00\x06\x00",
-    "Паспорт скан.pdf": b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n",
-    "Фото 2024-07-12.jpg": b"\xff\xd8\xff\xe0\x00\x10JFIF\x00",
-    "Пароли.txt": "Не храните пароли в текстовых файлах.\r\n".encode(),
+    ".docx": (("Договор", "Заявление", "Отчёт"), b"PK\x03\x04\x14\x00\x06\x00"),
+    ".xlsx": (("Бюджет", "Расходы", "Расчёт"), b"PK\x03\x04\x14\x00\x06\x00"),
+    ".pdf": (("Скан", "Квитанция", "Акт"), b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"),
+    ".jpg": (("Фото", "IMG", "DSC"), b"\xff\xd8\xff\xe0\x00\x10JFIF\x00"),
+    ".txt": (("Список", "План", "Заметки"), b"\xef\xbb\xbf"),
 }
+OLD_FILES = {"Договор аренды 2025.docx", "Бюджет семьи.xlsx", "Паспорт скан.pdf",
+             "Фото 2024-07-12.jpg", "Пароли.txt"}
+
+
+def _random_name(options):
+    return f"{secrets.choice(options)} {secrets.randbelow(90000000) + 10000000}"
+
+
+def _owned_name(path):
+    if path.parent.name in LEGACY_NAMES:
+        return path.name in OLD_FILES
+    def matches(name, options):
+        prefix, _, number = name.rpartition(" ")
+        return prefix in options and re.fullmatch("[0-9]{8}", number)
+    return (matches(path.parent.name, FOLDERS) and path.suffix in FILES
+            and matches(path.stem, FILES[path.suffix][0]))
 
 
 KNOWN_FOLDERS = {  # FOLDERID_Documents, FOLDERID_Pictures
@@ -84,7 +100,10 @@ def load_manifest() -> dict[str, str]:
     """{путь к файлу-ловушке: sha256}."""
     try:
         data = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        return {p: h for p, h in data.items() if isinstance(h, str) and Path(p).is_absolute()
+                and _owned_name(Path(p)) and re.fullmatch("[0-9a-f]{64}", h)}
     except (OSError, ValueError):
         return {}
 
@@ -92,7 +111,12 @@ def load_manifest() -> dict[str, str]:
 def _save_manifest(data: dict) -> None:
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     if data:
-        MANIFEST.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(dir=MANIFEST.parent, delete=False, mode="w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        try:
+            os.replace(f.name, MANIFEST)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
     else:
         MANIFEST.unlink(missing_ok=True)
 
@@ -102,28 +126,47 @@ def installed() -> bool:
 
 
 def decoy_dirs(manifest: dict | None = None) -> list[Path]:
-    return sorted({Path(p).parent for p in (manifest or load_manifest())})
+    return sorted({Path(p).parent for p in (load_manifest() if manifest is None else manifest)})
 
 
-def _create(folders: list[Path]) -> dict[str, str]:
-    manifest = {}
-    for base in folders:
+def _rollback_folder(folder):
+    if folder.is_dir() and not folder.is_symlink() and not folder.is_junction():
+        set_attributes(folder, 0)
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def _create(folders: list[Path], keep=None) -> dict[str, str]:
+    """Записываем новые пути вместе. При ошибке удаляем только созданные нами файлы."""
+    manifest = dict(keep or {})
+    with ExitStack() as rollback:
+        _populate(folders, manifest, rollback)
+        _save_manifest(manifest)
+        rollback.pop_all()
+    return manifest
+
+
+def _populate(folders, manifest, rollback):
+    for base in dict.fromkeys(Path(p).absolute() for p in folders):
         if not base.is_dir():
             continue
-        folder = base / DECOY_NAME
-        folder.mkdir(exist_ok=True)
-        set_attributes(folder, 0)  # в папку с «только чтение» нельзя писать
-        (folder / README).write_text(
-            "Это файлы-ловушки антивируса. Не открывайте и не изменяйте их: если какая-то "
-            "программа начнёт их менять, антивирус остановит её как шифровальщик.\r\n"
-            "Убрать ловушки: Инструменты → «Ловушки для шифровальщиков».\r\n",
-            encoding="utf-8-sig")
-        for name, head in FILES.items():
-            path = folder / name
-            path.write_bytes(_content(head))
+        for _ in range(10):
+            folder = base / _random_name(FOLDERS)
+            try:
+                folder.mkdir()
+                rollback.callback(_rollback_folder, folder)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise FileExistsError("Не удалось выбрать свободное имя папки")
+        for ext, (options, head) in FILES.items():
+            path = folder / (_random_name(options) + ext)
+            with path.open("xb") as f:
+                rollback.callback(path.unlink, missing_ok=True)
+                f.write(_content(head))
             manifest[str(path)] = _sha(path)
         protect_folder(folder)
-    return manifest
 
 
 HIDDEN, SYSTEM = 0x2, 0x4
@@ -151,15 +194,16 @@ def is_protected(folder: Path) -> bool:
 def ensure() -> int:
     """Защита включена: ловушки на месте и папки защищены. Создаёт их, если их нет."""
     manifest = load_manifest()
-    if manifest and any(d.name in LEGACY_NAMES for d in decoy_dirs(manifest)):
-        _remove_dirs(decoy_dirs(manifest))  # папки с прежним названием программы
-        manifest = {}
+    old = {p: h for p, h in manifest.items() if Path(p).parent.name in LEGACY_NAMES}
+    if old and all(d.is_dir() and not d.is_symlink() and not d.is_junction()
+                   for d in decoy_dirs(old)) and not changed_files(old):
+        bases = [d.parent for d in decoy_dirs(old)]
+        manifest = _create(bases, {p: h for p, h in manifest.items() if p not in old})
+        _remove_dirs(decoy_dirs(old), old)
     if not manifest:
-        manifest = _create(default_folders())
-        _save_manifest(manifest)
-        return len(manifest)
+        return len(_create(default_folders()))
     for folder in decoy_dirs(manifest):
-        if folder.is_dir() and not is_protected(folder):
+        if folder.is_dir() and not folder.is_symlink() and not folder.is_junction() and not is_protected(folder):
             protect_folder(folder)  # папки, созданные прежней версией, были видимыми
     return len(manifest)
 
@@ -172,18 +216,32 @@ def remove_all() -> None:
 
 def install(folders: list[Path] | None = None) -> int:
     manifest = load_manifest()
-    manifest.update(_create(folders or default_folders()))
-    _save_manifest(manifest)
+    existing = {d.parent for d in decoy_dirs(manifest)}
+    new = [p for p in folders or default_folders() if p.absolute() not in existing]
+    if not new:
+        return len(manifest)
+    manifest = _create(new, manifest)
     journal.log_action(f"Созданы файлы-ловушки для шифровальщиков ({len(manifest)})",
-                       "decoys_remove", {"folders": [str(f) for f in decoy_dirs(manifest)]})
+                       "decoys_remove", {"folders": [str(f) for f in decoy_dirs(manifest) if f.parent not in existing]})
     return len(manifest)
 
 
-def _remove_dirs(dirs: list[Path]) -> None:
-    for folder in dirs:
-        if folder.name.lower() in ALL_NAMES:  # удаляем только свои папки
-            set_attributes(folder, 0)
-            shutil.rmtree(folder, ignore_errors=True)
+def _remove_dirs(dirs: list[Path], manifest=None) -> None:
+    manifest = load_manifest() if manifest is None else manifest
+    for folder in set(dirs).intersection(decoy_dirs(manifest)):
+        if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
+            continue
+        set_attributes(folder, 0)
+        for path in map(Path, manifest):
+            if path.parent == folder and _owned_name(path):
+                path.unlink(missing_ok=True)
+        if folder.name in LEGACY_NAMES:
+            notice = folder / README
+            if (notice.is_file() and not notice.is_symlink() and notice.stat().st_size < 4096
+                    and notice.read_bytes().startswith("\ufeffЭто файлы-ловушки антивируса.".encode())):
+                notice.unlink()
+        if not any(folder.iterdir()):
+            folder.rmdir()
 
 
 def uninstall() -> None:
@@ -206,30 +264,44 @@ def _no_decoys_active(d: dict) -> bool:
 
 @undo_op("decoys_remove")
 def _undo_install(d: dict) -> str:
-    _remove_dirs([Path(f) for f in d["folders"]])
-    _save_manifest({})
+    manifest = load_manifest()
+    bases = {Path(f).parent for f in d["folders"]}
+    _remove_dirs([f for f in decoy_dirs(manifest) if f.parent in bases], manifest)
+    _save_manifest({p: h for p, h in manifest.items() if Path(p).parent.parent not in bases})
     return "Файлы-ловушки убраны"
 
 
 @undo_op("decoys_create")
 def _undo_uninstall(d: dict) -> str:
     manifest = _create([Path(f) for f in d["folders"]])
-    _save_manifest(manifest)
     return f"Файлы-ловушки созданы снова ({len(manifest)})"
 
 
 def repair() -> int:
     """Пересоздаёт изменённые и удалённые ловушки (после срабатывания)."""
     manifest = load_manifest()
-    parents = {Path(p).parent.parent for p in manifest}
-    fresh = _create(sorted(parents))
-    _save_manifest(fresh)
-    return len(fresh)
+    for folder in decoy_dirs(manifest):
+        if folder.is_symlink() or folder.is_junction():
+            raise OSError("Папка ловушек заменена ссылкой")
+        folder.mkdir(exist_ok=True)
+        protect_folder(folder)
+    for raw in changed_files(manifest):
+        path = Path(raw)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            f.write(_content(FILES[path.suffix][1]))
+        try:
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+        manifest[raw] = _sha(path)
+    _save_manifest(manifest)
+    return len(manifest)
 
 
 def is_decoy(path) -> bool:
-    """Файл внутри папки ловушек: проверка дисков и защита файлов их не читают."""
-    return any(part.lower() in ALL_NAMES for part in Path(path).parts)
+    """Исключаем только файлы, зарегистрированные программой."""
+    path = Path(path)
+    return bool(_owned_name(path) and path in set(map(Path, load_manifest())))
 
 
 LOCK_RETRIES = 6      # занятый файл (антивирус, индексатор) — ждём до ~3 с, это не изменение
@@ -249,7 +321,7 @@ def _file_changed(path: Path, sha: str) -> bool:
 
 
 def changed_files(manifest: dict | None = None) -> list[str]:
-    return [path for path, sha in (manifest or load_manifest()).items()
+    return [path for path, sha in (load_manifest() if manifest is None else manifest).items()
             if _file_changed(Path(path), sha)]
 
 
@@ -262,6 +334,7 @@ class DecoyWatcher:
     def __init__(self, on_alarm):
         self.on_alarm = on_alarm
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._history: deque = deque(maxlen=HISTORY)
         self._paused_until = 0.0
@@ -273,12 +346,14 @@ class DecoyWatcher:
 
     def start(self) -> None:
         if self._thread is None and installed():
-            self._stop.clear()
-            self._thread = threading.Thread(target=self._run, daemon=True, name="decoys")
+            self._stop, self._wake = threading.Event(), threading.Event()
+            self._thread = threading.Thread(target=self._run, args=(self._stop, self._wake),
+                                            daemon=True, name="decoys")
             self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         self._thread = None
 
     @property
@@ -292,45 +367,66 @@ class DecoyWatcher:
         except OSError:
             return {}
 
-    def _run(self) -> None:
+    def _run(self, stop, wake) -> None:
         from watchdog.events import FileSystemEventHandler
-        from watchdog.observers import Observer
-        from scanner.watchflags import use_content_flags
-        use_content_flags()  # чтение ловушки (индексатор, проверка) — не повод проверять хэши
+        from scanner.watchflags import LostFolders, content_observer
 
         manifest = load_manifest()
         files = {os.path.normcase(p) for p in manifest}
         touched = threading.Event()
+        lost = LostFolders(wake)
 
         class Handler(FileSystemEventHandler):
             def on_any_event(self, event):
                 paths = [event.src_path, getattr(event, "dest_path", "")]
                 if any(os.path.normcase(p) in files for p in paths if p):
                     touched.set()
+                    wake.set()
 
-        observer = Observer()
+            def on_events_lost(self, event):
+                lost.request(event.src_path)
+
+        observer = content_observer()
         for folder in decoy_dirs(manifest):
             if folder.is_dir():
                 observer.schedule(Handler(), str(folder), recursive=False)
         observer.start()
         try:
-            while not self._stop.is_set():
+            while not stop.is_set():
                 self._history.append((time.monotonic(), self._snapshot()))
-                if touched.wait(SAMPLE_SECONDS):
-                    touched.clear()
+                wake.wait(lost.timeout(SAMPLE_SECONDS))
+                wake.clear()
+                if stop.is_set():
+                    break
+                direct = touched.is_set()
+                folder = lost.take()
+                if direct or folder is not None:
+                    if direct:
+                        touched.clear()
                     if time.monotonic() < self._muted_until:
+                        if folder is not None:
+                            lost.request(folder)
                         continue
-                    time.sleep(0.3)  # дать процессу дописать: виновник станет заметнее
+                    if stop.wait(0.3):
+                        break
                     self._history.append((time.monotonic(), self._snapshot()))
-                    changed = changed_files()  # манифест свежий: его меняет repair()
-                    if changed and time.monotonic() >= self._paused_until:
+                    if direct:
+                        changed = changed_files()
+                    else:
+                        subset = {p: h for p, h in load_manifest().items() if Path(p).parent == folder}
+                        changed = changed_files(subset) if subset else []
+                    if folder is not None:
+                        lost.completed(folder)
+                    if changed and not stop.is_set() and time.monotonic() >= self._paused_until:
                         self._paused_until = time.monotonic() + 30  # одно окно, не десять
-                        culprit = self.find_culprit()
+                        # При потере событий неизвестно время записи и нельзя выбирать процесс.
+                        culprit = self.find_culprit() if direct and folder is None else None
                         if culprit:
                             culprit["suspended"] = suspend(culprit["pid"])
                         self.on_alarm(changed, culprit)
         finally:
             observer.stop()
+            observer.join(timeout=5)
 
     def find_culprit(self) -> dict | None:
         if len(self._history) < 2:

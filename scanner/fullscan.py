@@ -66,10 +66,7 @@ GAME_LIBRARIES = {"steamapps", "epic games", "riot games", "xboxgames", "gog gam
 
 # служебные места, где проверять нечего или нельзя
 SKIP_DIRS = {"system volume information", "$winreagent", "$sysreset", "$windows.~bt",
-             "$windows.~ws", "windows.old",
-             # ловушки для шифровальщиков (toolbox.decoys.DECOY_NAME): свои файлы, а чтение
-             # во время проверки поднимало тревогу «ловушки изменены, виновник не найден»
-             "!sbit — файлы-ловушки", "!myav — файлы-ловушки"}
+             "$windows.~ws", "windows.old"}
 SKIP_FILES = {"pagefile.sys", "hiberfil.sys", "swapfile.sys", "dumpstack.log.tmp"}
 
 
@@ -251,6 +248,8 @@ def walk(root: str, stats: Stats, cancel: threading.Event, recursive: bool = Tru
     """Файлы для проверки (генератор). Ссылки на папки (junction, symlink) не раскрываются:
     иначе одни и те же папки обходятся по нескольку раз. recursive=False — только файлы
     самой папки; limit — файлы такого размера и крупнее пропускаются (быстрая проверка)."""
+    from toolbox.decoys import load_manifest
+    decoys = {os.path.normcase(p) for p in load_manifest()}
     skip = own_dirs() | {_winsxs()}
     # состояние папки: "" — обычная, "library" — библиотека лаунчера, "game" — папка игры
     stack = [(root, "")]
@@ -291,7 +290,7 @@ def walk(root: str, stats: Stats, cancel: threading.Event, recursive: bool = Tru
                     continue
                 if not entry.is_file(follow_symlinks=False):
                     continue
-                if entry.name.lower() in SKIP_FILES:
+                if entry.name.lower() in SKIP_FILES or os.path.normcase(entry.path) in decoys:
                     continue
                 size = entry.stat(follow_symlinks=False).st_size
             except OSError:
@@ -331,10 +330,10 @@ def run(roots: list[str], on_progress, on_found, cancel: threading.Event,
         # поток, а не пачки: обход диска и проверка идут одновременно (pool.check_stream)
         for path, reason, error in scan_pool.check_stream(paths, signatures, rules, whitelist,
                                                           cancel=cancel):
-            stats.checked += 1
             if error is not None:
                 stats.errors += 1
                 continue
+            stats.checked += 1
             level, text = classify(reason)
             if level in ("threat", "suspicious"):
                 stats.threats += level == "threat"

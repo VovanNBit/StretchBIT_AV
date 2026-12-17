@@ -123,9 +123,10 @@ def test_service_recover_vpn_uses_selfguard(svc, monkeypatch):
 def test_background_auto_update_wiring():
     """Обновление только по согласию: уведомление, окно изменений с «Обновить», возврат в трей."""
     gui = (Path(__file__).resolve().parent.parent / "gui.py").read_text(encoding="utf-8")
-    assert "update/pending" in gui            # метка «было в трее» перед запуском установщика
+    assert "auto_hidden = consume_pending_update()" in gui
     db = (Path(__file__).resolve().parent.parent / "mainwindow" / "databases.py").read_text(
         encoding="utf-8")
+    assert "update/pending" in db and "update/target" in db
     assert "update/auto_install" not in db    # настройки автообновления больше нет
     assert "_show_changelog" in db            # окно со списком изменений (changelog с GitHub)
     assert "update_requested" in db           # скачивание начинается только по кнопке «Обновить»

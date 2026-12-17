@@ -1,0 +1,39 @@
+--- a/src/RizinScope.cpp
++++ b/src/RizinScope.cpp
+@@ -218,6 +218,25 @@
+ 			arch->addWarning("Type " + type->getName() + " of variable " + to_string(var->name) + " has size 0");
+ 			return true;
+ 		}
++		// Native non-FP pilot: discard only the auto integer class, not the
++		// parameter, its storage/size, or the mandatory argument typelock.
++		// TYPE_UNKNOWN + typelock is Ghidra's supported size_typelock path.
++		// The separate C++23 planner validates address-use proof and snapshots;
++		// this bridge never receives a source pointee or guessed layout.
++		const ut64 hint_addr = rz_config_get_i(core->config, "ghidra.nativeaddr");
++		const ut64 hint_mask = rz_config_get_i(core->config, "ghidra.nativemask");
++		if(hint_addr && hint_addr == fcn->addr && hint_mask > 0 && hint_mask < 16
++				&& rz_asm_get_bits(core->rasm) == 64 && fcn->cc && !strcmp(fcn->cc, "ms")
++				&& rz_analysis_var_is_arg(var) && var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG
++				&& type->getSize() == 8
++				&& (type->getMetatype() == TYPE_INT || type->getMetatype() == TYPE_UINT))
++		{
++			const char *registers[] = { "rcx", "rdx", "r8", "r9" };
++			for(size_t slot = 0; slot < 4; ++slot)
++				if((hint_mask & (ut64(1) << slot)) && var->storage.reg
++						&& !strcmp(var->storage.reg, registers[slot]))
++					type = arch->types->getBase(8, TYPE_UNKNOWN);
++		}
+ 		var_types[var] = type;
+ 
+ 		if(!rz_analysis_var_is_arg(var))
+--- a/src/core_ghidra.cpp
++++ b/src/core_ghidra.cpp
+@@ -146,6 +146,8 @@
+ static ConfigBool cfg_var_nl_brace_loop   ("nl.brace.loop", false,   "Newline before opening '{' in loop");
+ static ConfigBool cfg_var_nl_brace_switch ("nl.brace.switch", false, "Newline before opening '{' in switch");
+ static ConfigBool cfg_var_nl_else         ("nl.else",      false,    "Newline before else");
++static ConfigInt cfg_nativeaddr("nativeaddr", 0, "Experimental C++ proof-bound function address; zero disables");
++static ConfigInt cfg_nativemask("nativemask", 0, "Experimental entry GPR size-lock mask; zero disables");
+ static ConfigInt  cfg_var_indent          ("indent",       4,        "Indent increment");
+ static ConfigInt  cfg_var_linelen         ("linelen",      120,      "Max line length");
+ static ConfigInt  cfg_var_maximplref      ("maximplref",   2,        "Maximum number of references to an expression before showing an explicit variable.");

@@ -1,0 +1,81 @@
+--- a/src/core_ghidra.cpp
++++ b/src/core_ghidra.cpp
+@@ -18,4 +18,5 @@
+ 
+ #include <libdecomp.hh>
++#include <flow.hh>
+ #include <printc.hh>
+ 
+@@ -152,4 +153,5 @@
+ static ConfigBool cfg_var_rawptr          ("rawptr",       true,     "Show unknown globals as raw addresses instead of variables");
+ static ConfigBool cfg_var_ropropagate     ("ropropagate",  true,     "Propagate read-only memory locations as constants");
++static ConfigInt  cfg_partial_limit       ("partiallimit", 0, "Partial listing instruction budget (0 disables truncation)");
+ static ConfigBool cfg_var_verbose         ("verbose",      true,     "Show verbose warning messages while decompiling");
+ 
+@@ -210,4 +212,11 @@
+ 	arch.setRawPtr(cfg_var_rawptr.Get(core->config));
+ 	arch.init(store);
++	const ut64 budget = cfg_partial_limit.Get(core->config);
++	if (budget != 0) {
++		if (budget > arch.max_instructions)
++			throw LowlevelError("Partial listing budget exceeds engine limit");
++		arch.max_instructions = static_cast<uint4>(budget);
++		arch.flowoptions &= ~FlowInfo::error_toomanyinstructions;
++	}
+ 	Funcdata *func = arch.symboltab->getGlobalScope()->findFunction(Address(arch.getDefaultCodeSpace(), function->addr));
+ 	arch.print->setOutputStream(&out_stream);
+--- a/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/flow.cc
++++ b/ghidra/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp/flow.cc
+@@ -391,8 +391,24 @@
+   uint4 flowoverride;
+ 
+-  if (insn_count >= insn_max) {
+-    if ((flags & error_toomanyinstructions)!=0)
+-      throw LowlevelError("Flow exceeded maximum allowable instructions");
+-    else {
++  const bool truncate = insn_count >= insn_max;
++  if (truncate && (flags & error_toomanyinstructions)!=0)
++    throw LowlevelError("Flow exceeded maximum allowable instructions");
++  insn_count += 1;
++
++  if (obank.empty())
++    emptyflag = true;
++  else {
++    emptyflag = false;
++    oiter = obank.endDead();
++    --oiter;
++  }
++  if (flowoverride_present && !truncate)
++    flowoverride = data.getOverride().getFlowOverride(curaddr);
++  else
++    flowoverride = Override::NONE;
++
++  try {
++    // StretchBIT: mark the halt as the first op and do not decode past the budget.
++    if (truncate) {
+       step = 1;
+       artificialHalt(curaddr,PcodeOp::badinstruction);
+@@ -403,21 +419,6 @@
+       }
+     }
+-  }
+-  insn_count += 1;
+-
+-  if (obank.empty())
+-    emptyflag = true;
+-  else {
+-    emptyflag = false;
+-    oiter = obank.endDead();
+-    --oiter;
+-  }
+-  if (flowoverride_present)
+-    flowoverride = data.getOverride().getFlowOverride(curaddr);
+-  else
+-    flowoverride = Override::NONE;
+-
+-  try {
+-    step = glb->translate->oneInstruction(emitter,curaddr); // Generate ops for instruction
++    else
++      step = glb->translate->oneInstruction(emitter,curaddr); // Generate ops for instruction
+   }
+   catch(UnimplError &err) {	// Instruction is unimplemented

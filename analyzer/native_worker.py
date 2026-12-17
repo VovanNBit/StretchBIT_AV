@@ -379,7 +379,7 @@ class NativeWorker:
     def request(self, operation: str, *, timeout: float | None = None, **data):
         if operation not in {"ping", "canonical", "begin", "restore", "memory",
                              "normalize", "validate", "export", "semantic", "observe_x86", "analyze_semantics",
-                             "plan_refinement", "verify_refinement"}:
+                             "plan_refinement", "verify_refinement", "gui_home_slots", "gui_stack_bindings"}:
             raise ValueError("Неизвестная операция replay-worker")
         if {"protocol", "id", "op", "timeout_ms"} & data.keys():
             raise ValueError("Зарезервированные поля IPC")
@@ -518,6 +518,10 @@ class NativeWorker:
 
     def memory(self):
         return self._process.memory()
+
+    def abort(self):
+        """GUI disposal: kill owned Job even between requests; cleanup stays on worker thread."""
+        self._process.kill()
 
     def close(self):
         if self._closed:

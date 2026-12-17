@@ -197,6 +197,7 @@ class ServiceCore:
         self._cond = threading.Condition()
         self._events: deque = deque(maxlen=EVENTS_KEEP)
         self._seq = 0
+        self._evicted_through = 0
         self._monitor = None
         self._run = 0
         self._status = "Защита файлов выключена."
@@ -244,6 +245,8 @@ class ServiceCore:
                 "lock_protection": bool(data.get("lock_protection", False)),
                 "db_last_update": float(data.get("db_last_update", 0.0) or 0.0),
                 "db_partial": float(data.get("db_partial", 0.0) or 0.0),
+                "db_incomplete": bool(data.get("db_incomplete", data.get("db_partial") and
+                                               data.get("db_partial") == data.get("db_last_update"))),
                 "guards": {k: bool(guards.get(k, v)) for k, v in DEFAULTS.items()}}
 
     def _save_config(self) -> None:
@@ -331,9 +334,8 @@ class ServiceCore:
     def _update_due(self, now: float) -> bool:
         """Пора ли: прошли UPDATE_INTERVAL или пришло время докачать недокачанное."""
         import updater
-        due = updater.needs_update(self.config.get("db_last_update", 0.0), now)
-        partial = self.config.get("db_partial", 0.0)
-        return due or (partial > 0 and now - partial >= updater.RETRY_INTERVAL)
+        return updater.needs_update(self.config.get("db_last_update", 0.0), now,
+                                    partial=self.config.get("db_partial", 0.0))
 
     def _run_update(self, now: float) -> bool:
         import contextlib
@@ -368,6 +370,7 @@ class ServiceCore:
         with self._lock:
             self.config["db_last_update"] = now
             self.config["db_partial"] = 0.0 if ok is True else now
+            self.config["db_incomplete"] = ok == "partial"
             self._save_config()
         if ok == "partial":
             self.log.warning("Базы: часть источников не ответила — докачаю через %d ч",
@@ -386,7 +389,7 @@ class ServiceCore:
             if self._monitor is not None:
                 self._monitor.reload_bases()
         self.log.info("Базы обновлены" if ok is True else "Базы обновлены частично")
-        self.emit("db", "ok")
+        self.emit("db", "ok", data={"last_update": now, "partial": ok == "partial"})
         return True
 
     def _report_db_progress(self, value: float) -> None:
@@ -499,6 +502,9 @@ class ServiceCore:
                      "time": time.strftime("%Y-%m-%d %H:%M:%S")}
             if data is not None:
                 event["data"] = data
+            # Замена промежуточного прогресса выше не означает потери события.
+            if len(self._events) == self._events.maxlen:
+                self._evicted_through = self._events[0]["seq"]
             self._events.append(event)
             self._cond.notify_all()
 
@@ -582,6 +588,7 @@ class ServiceCore:
                     "watched": len(self.all_folders()),
                     "lock_protection": self.config["lock_protection"], "boot": self.boot,
                     "seq": self._seq, "db_last_update": self.config["db_last_update"],
+                    "db_partial": self.config["db_incomplete"],
                     "db_progress": self._db_progress}
 
     def op_events(self, client, args):
@@ -596,12 +603,14 @@ class ServiceCore:
                 self._cond.wait_for(lambda: self._seq > since, timeout=wait)
             events = list(self._events)
             seq = self._seq
+            gap = 0 <= since < self._evicted_through
         if since < 0:
-            chosen = events[since:] if events else []   # последние |since| — для журнала
+            chosen = events[max(since, -EVENTS_PER_CALL):]  # только хвост для журнала
         else:
-            chosen = [e for e in events if e["seq"] > since]
-        chosen = chosen[-EVENTS_PER_CALL:]
-        return {"boot": self.boot, "seq": seq, "events": chosen}
+            chosen = [e for e in events if e["seq"] > since][:EVENTS_PER_CALL]
+        cursor = chosen[-1]["seq"] if chosen else seq
+        return {"boot": self.boot, "seq": cursor, "events": chosen,
+                "gap": gap, "more": cursor < seq}
 
     def op_protection_set(self, client, args):
         on = bool(args.get("on"))

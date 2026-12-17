@@ -77,17 +77,22 @@ def test_scans_skip_decoys(tmp_path, monkeypatch):
     from analyzer import fileops
     from scanner import fullscan
     from toolbox import decoys
-    name = decoys.DECOY_NAME.lower()
-    assert name in fullscan.SKIP_DIRS and name in fileops.DECOY_DIR
-    for old in decoys.LEGACY_NAMES:  # папки прежних версий тоже не читаем
-        assert old.lower() in fullscan.SKIP_DIRS and old.lower() in fileops.DECOY_DIR
-    assert decoys.is_decoy(tmp_path / decoys.DECOY_NAME / "Пароли.txt")
-    trap = tmp_path / decoys.DECOY_NAME
-    trap.mkdir()
-    (trap / "a.txt").write_bytes(b"x")
-    (tmp_path / "b.txt").write_bytes(b"y")
-    files, *_ = fileops.folder_files(str(tmp_path), 10 ** 6)
-    assert [os.path.basename(f) for f in files] == ["b.txt"]
+    import threading
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    monkeypatch.setattr(decoys, "MANIFEST", tmp_path / "decoys.json")
+    monkeypatch.setattr(decoys, "default_folders", lambda: [docs])
+    decoys.ensure()
+    trap, = decoys.decoy_dirs()
+    assert all(decoys.is_decoy(p) for p in decoys.load_manifest())
+    extra = trap / "b.exe"
+    extra.write_bytes(b"MZ" * 1000)
+    assert not decoys.is_decoy(extra)
+    files, *_ = fileops.folder_files(str(docs), 10 ** 6)
+    assert files == [str(extra)]
+    assert list(fullscan.walk(str(docs), fullscan.Stats(), threading.Event())) == [str(extra)]
+    decoys.remove_all()
+    assert list(trap.iterdir()) == [extra]
     calls = []
 
     def busy(path):
@@ -102,10 +107,12 @@ def test_scans_skip_decoys(tmp_path, monkeypatch):
 
 def test_watchdog_ignores_reads():
     """Защита и ловушки не получают событий от чтения файлов (время доступа, атрибуты)."""
-    import monitor  # noqa: F401  (ставит флаги при импорте)
     from watchdog.observers import winapi
     from scanner import watchflags
-    assert winapi.WATCHDOG_FILE_NOTIFY_FLAGS == watchflags.CONTENT_FLAGS
+    before = winapi.WATCHDOG_FILE_NOTIFY_FLAGS
+    watcher = watchflags.content_observer()
+    assert winapi.WATCHDOG_FILE_NOTIFY_FLAGS == before
+    assert watcher is not None
     assert not watchflags.CONTENT_FLAGS & 0x20   # FILE_NOTIFY_CHANGE_LAST_ACCESS
     assert watchflags.CONTENT_FLAGS & 0x10       # запись остаётся
 

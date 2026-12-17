@@ -255,6 +255,8 @@ class CodeTab(QWidget):
     # ---------- файл и режимы ----------
     def set_file(self, path: Path | None, is_pe: bool) -> None:
         """Файл для дизассемблера и hex-просмотра (вызывается после set_view)."""
+        self._request += 1
+        self.btn_disasm.setEnabled(True)
         self._path = path
         self._page = 0
         self._strings_loaded = False  # строки ищутся при первом переходе в режим «Hex и строки»
@@ -320,9 +322,11 @@ class CodeTab(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def _on_done(self, request: int, text: str, language: str, note: str) -> None:
-        self.btn_disasm.setEnabled(True)
-        if request != self._request or self.mode.currentIndex() != MODE_DISASM:
+        if request != self._request:
             return  # устаревший результат
+        self.btn_disasm.setEnabled(True)
+        if self.mode.currentIndex() != MODE_DISASM:
+            return
         self.note.setText(note)
         self._set_text(text, language)
 

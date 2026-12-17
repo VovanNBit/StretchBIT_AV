@@ -110,14 +110,14 @@ from mainwindow.usb import UsbMixin
 from mainwindow.protection import ProtectionMixin
 from mainwindow.scans import ScansMixin
 from mainwindow.network import NetworkMixin
-from mainwindow.databases import DatabasesMixin
+from mainwindow.databases import DatabasesMixin, consume_pending_update
 
 
 class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin,
                  NetworkMixin, DatabasesMixin, QMainWindow):
     """Главное окно. Методы по разделам — в mainwindow/* (классы-примеси); здесь
     сигналы Qt, устройство окна, трей, события и выход."""
-    update_finished = Signal(str, bool, bool)  # вывод, успех, тихое (автообновление)
+    update_finished = Signal(str, object, bool)  # вывод, True / "partial" / False, тихое
     update_progress = Signal(str)
     update_fraction = Signal(float)         # доля готовности обновления баз (шкала на главной)
     usb_checked = Signal(object, object)    # DriveReport автопроверки флешки, итог лечения
@@ -152,6 +152,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.passive_other = ""
         self._service_pump = None
         self._service_db_last_update = 0.0  # db_last_update из последнего op_status службы
+        self._service_db_partial = False
         self._service_db_progress = None    # служба обновляет базы: доля готовности
         self._db_fraction = 0.0             # окно само обновляет базы (без службы)
         self.bridge = MonitorBridge()
@@ -455,6 +456,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             "whitelist": len(load_whitelist()),
             "last_scan": cfg.get("stats/last_scan"),
             "db_updated": db_updated,
+            "db_partial": self._service_db_partial if self.service is not None else bool(cfg.get("db/partial")),
             "db_updating": self._updating or self._service_db_progress is not None,
             "db_progress": (self._service_db_progress if self._service_db_progress is not None
                             else self._db_fraction),
@@ -491,6 +493,11 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         elif key == "protect/pslog_all":
             self.set_pslog_policy(bool(value))
         elif key.startswith("schedule/"):
+            if key in ("schedule/time", "schedule/period", "schedule/enabled"):
+                cfg.set_("schedule/postponed", 0.0)
+            if self._schedule_due:
+                self._schedule_due = 0.0
+                self._hide_schedule_bar()
             self.check_schedule()
         elif key in ("scan/mode", "scan/ecores_only", "scan/revocation"):
             scan_pool.apply_settings()
@@ -816,10 +823,9 @@ if __name__ == "__main__":
 
     # автообновление в фоне: установщик закрыл и снова запустил программу — вернуть окно туда,
     # где оно было (в трей или на экран) и сообщить об установленном обновлении
-    auto_hidden = cfg.get("update/pending")
+    auto_hidden = consume_pending_update()  # update/pending действует только для ожидаемой версии
     stay_hidden = False
     if auto_hidden:
-        cfg.set_("update/pending", "")
         window.add_event(f"Установлено обновление StretchBIT {appinfo.VERSION}", "info")
         if auto_hidden == "1" and tray_ok:
             stay_hidden = True

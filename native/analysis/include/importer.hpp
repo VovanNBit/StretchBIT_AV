@@ -14,6 +14,7 @@ struct Importer {
     Model& m;
     uint64_t address;
     std::string revision,function;
+    bool nonfp=false;
     std::map<uint64_t,std::string> instructions,blocks;
     std::vector<std::string> rizin_variables,pcode_variables;
     Importer(Model& model,uint64_t entry,std::string rev);
@@ -32,7 +33,8 @@ struct Importer {
     void xrefs(const J& data,const Artifact& a,std::string selector="");
     void annotations(const J& data,const Artifact& a);
 };
-void normalize(Model& model,uint64_t address,std::vector<Artifact> artifacts,const std::string& revision);
+void normalize(Model& model,uint64_t address,std::vector<Artifact> artifacts,const std::string& revision,
+               bool nonfp=false);
 void import_pdgx(Importer& importer,const Artifact& artifact);
 void correlate(Importer& importer);
 }

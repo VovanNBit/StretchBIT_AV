@@ -1042,6 +1042,32 @@ struct Flow {
         propagate_memory_summaries();
         auto stacks=stack_analysis(),memory=memory_analysis();std::map<std::string,J> cfgs;
         for (auto& [fn,sig]:signatures) cfgs[fn]=cfg(fn);
+        // Ограниченная сводка только для явно собранного non-FP наблюдения.
+        // Используем уже проверенные прямые связи ABI. Неполные вызовы остаются unknown.
+        std::map<std::string,J> observed;
+        for (auto& [fn,sig]:signatures) if (!m.claims(fn,"nonfp.observer",revision,"pdgx").empty())
+            observed[fn]=r.one(fn,"nonfp.observer","pdgx");
+        for (auto& call:calls) {
+            if (!observed.contains(call.at("caller").str())||!call.at("memory_summary_eligible").truth()) continue;
+            auto callee=call.at("callee").str();
+            if (!observed.contains(callee)||callee==call.at("caller").str()) continue;
+            auto& target=observed.at(callee);
+            if (target.get("status")!=J("bounded")||!target.get("calls").array()||
+                !target.at("calls").arr().empty()||!target.get("returns").array()) continue;
+            J widths=A();bool incomplete=false;
+            for (auto& retrow:target.at("returns").arr()) {
+                if (!retrow.get("width").integer()) incomplete=true;
+                else widths.arr().push_back(retrow.at("width"));
+            }
+            auto& callee_rows=memory.at(callee);
+            auto coverage=address_coverage.at(callee);
+            call["callee_observation"]=O({{"complete_effects",false},
+                {"return_width_bytes",!incomplete&&!widths.arr().empty()&&
+                    std::ranges::all_of(widths.arr(),[&](const J& w){return w==widths.arr().front();})?
+                    widths.arr().front():J()},
+                {"unresolved_memory",coverage.get("unresolved")},
+                {"parameter_access_count",uint64_t(callee_rows.arr().size())}});
+        }
         // All consumed inputs are hashed, including operation/edge/type facts.
         auto source=m.source("semantic-flow",sha256(canonical(r.inputs)),"model:ssa-constraints",
             "analyze-ssa-abi-cfg","semantic-flow-v5");

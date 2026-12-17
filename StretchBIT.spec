@@ -37,7 +37,9 @@ a = Analysis(
         "scanner._native",   # importlib.import_module в processmanager/memscan.py
         "scanner.worker",
     ],
-    excludes=["tkinter", "pytest", "_pytest", "IPython", "matplotlib", "pybind11"],
+    excludes=["tkinter", "pytest", "_pytest", "IPython", "matplotlib", "pybind11",
+              "analyzer.native_model", "analyzer.native_normalize",
+              "analyzer.native_pcode", "analyzer.native_correlate"],
     noarchive=False,
 )
 # Хэши/диапазоны функций именно включённых в эту сборку собственных модулей.

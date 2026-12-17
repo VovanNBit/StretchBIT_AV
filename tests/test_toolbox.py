@@ -141,11 +141,12 @@ def test_decoys(sandbox, monkeypatch):
     Path(victim).write_bytes(b"encrypted")
     assert decoys.changed_files() == [victim]
     decoys.repair()
-    assert decoys.changed_files() == []
+    assert victim in decoys.load_manifest() and decoys.changed_files() == []
+    folder = Path(victim).parent
     decoys.uninstall()
-    assert not decoys.installed() and not (docs / decoys.DECOY_NAME).exists()
+    assert not decoys.installed() and not folder.exists()
     journal.undo(journal.read_all()[-1]["id"])  # откат удаления — ловушки снова на месте
-    assert decoys.installed() and (docs / decoys.DECOY_NAME).is_dir()
+    assert decoys.installed() and decoys.decoy_dirs()[0].is_dir()
 
 
 def test_decoys_auto_protected_folder(sandbox, monkeypatch):
@@ -153,7 +154,7 @@ def test_decoys_auto_protected_folder(sandbox, monkeypatch):
     monkeypatch.setattr(decoys, "MANIFEST", sandbox / "journal" / "decoys.json")
     monkeypatch.setattr(decoys, "default_folders", lambda: [sandbox])
     assert decoys.ensure() == len(decoys.FILES)
-    folder = sandbox / decoys.DECOY_NAME
+    folder, = decoys.decoy_dirs()
     assert decoys.is_protected(folder)                       # скрытая + системная
     files = list(decoys.load_manifest())
     assert all(not os.stat(f).st_file_attributes & 0x6 for f in files)  # файлы — обычные

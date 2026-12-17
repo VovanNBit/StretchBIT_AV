@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <exception>
+#include <charconv>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -70,6 +71,8 @@ static J real(double value) {
     char buffer[64];auto end=std::to_chars(buffer,buffer+sizeof(buffer),value).ptr;
     return parse(std::string_view(buffer,size_t(end-buffer)));
 }
+#include "home_slots.inc"
+
 class Worker {
     std::unique_ptr<Model> model;
 public:
@@ -94,6 +97,8 @@ public:
         }
         if (op=="memory") return memory();
         if (!model) throw Error("No active observation model");
+        if (op=="gui_home_slots") return gui_home_slots(model->context,request);
+        if (op=="gui_stack_bindings") return gui_home_slots(model->context,request,true);
         if (op=="observe_x86") {
             auto revision=request.at("revision").str();
             if (revision.empty()||revision.size()>128) throw Error("Invalid revision");
@@ -109,9 +114,14 @@ public:
             auto result=analyze_semantics(*next,revision,request.get("trace")==J(true));
             tick();model=std::move(next);return result;
         }
+        if (op=="plan_refinement"&&request.get("policy")==J("native-nonfp-address-v2"))
+            return plan_nonfp_refinement(*model,request.at("address").u64(),request.at("revision").str(),
+                                         request.at("engine_context"));
         if (op=="plan_refinement")
             return plan_engine_refinement(*model,request.at("address").u64(),request.at("revision").str(),
                                           request.at("engine_context"));
+        if (op=="verify_refinement"&&request.at("plan").get("policy")==J("native-nonfp-address-v2"))
+            return verify_nonfp_refinement(*model,request.at("plan"),request.at("revision").str());
         if (op=="verify_refinement")
             return verify_engine_refinement(*model,request.at("plan"),request.at("revision").str());
         if (op=="normalize") {
@@ -140,7 +150,7 @@ public:
             auto next=std::make_unique<Model>(*model);
             {
                 AllocationScope normalize_scope(AllocationPhase::normalization);
-                normalize(*next,address,std::move(artifacts),revision);
+                normalize(*next,address,std::move(artifacts),revision,request.get("nonfp")==J(true));
             }
             tick();model=std::move(next);
             return O({{"entities",uint64_t(model->entities.size())},{"facts",uint64_t(model->facts.size())}});
@@ -165,6 +175,9 @@ int run() {
         {"semantic_analysis","semantic-types-v1"},
         {"semantic_flow","ssa-address-provenance-v5"},{"semantic_trace","bounded-semantic-trace-v1"},
         {"engine_refinement","rizin-parameter-unlock-v3"},
+        {"nonfp_refinement","ordered-ssa-v2"},
+        {"gui_home_slots","unused-win64-v1"},
+        {"gui_stack_bindings","rejected-proto-v1"},
         {"privilege","non-elevated-non-SYSTEM"}}));
     Worker worker;
     std::jthread task;

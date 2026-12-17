@@ -12,8 +12,9 @@ from scanner import exclusions, whitelist
 
 CATEGORY_ROLE = Qt.ItemDataRole.UserRole + 1
 KEY_ROLE = Qt.ItemDataRole.UserRole + 2
+OTHER_TAB = "Прочее"
 TABS = ("Белый список", "Hosts", "Запреты", "Автозапуск", "Проверка системы",
-        "Драйверы", "Программы", "Мониторинг сети", "Прочее")
+        "Драйверы", "Программы", "Мониторинг сети", OTHER_TAB)
 EXCLUSION_TABS = {
     "autoruns": "Автозапуск", "checks": "Проверка системы",
     "drivers": "Драйверы", "programs": "Программы", "network": "Мониторинг сети",
@@ -26,7 +27,7 @@ def tab_for(item: dict) -> str:
             item["key"].lower().startswith("hosts|")
             or "hosts" in item["title"].lower()):
         return "Hosts"
-    return EXCLUSION_TABS.get(item["category"], "Прочее")
+    return EXCLUSION_TABS.get(item["category"], OTHER_TAB)
 
 
 class ExclusionsPage(QWidget):
@@ -98,6 +99,7 @@ class ExclusionsPage(QWidget):
             for col in range(3):
                 row.setToolTip(col, item["detail"] or item["title"])
             self.trees[tab_for(item)].addTopLevelItem(row)
+        self.tabs.setTabVisible(TABS.index(OTHER_TAB), self.trees[OTHER_TAB].topLevelItemCount() > 0)
         for record in reversed(journal.read_all()):
             if record.get("op") != "firewall_remove" or record.get("undone") or record.get("notice"):
                 continue

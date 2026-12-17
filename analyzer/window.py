@@ -155,6 +155,15 @@ class FileView(QWidget):
             button.setEnabled(enabled)
 
     # ---------- загрузка файла ----------
+    def _clear_report(self):
+        self.report = None
+        self._set_actions(False)
+        for tree in (self.general_tree, self.sig_tree, self.checks_tree, self.pe_tree):
+            tree.clear()
+        self.code_tab.set_view(None)
+        self.code_tab.set_file(None, False)
+        self.decompile_tab.set_file(None)
+
     def load_file(self, path: str) -> bool:
         file = Path(path)
         if not file.is_file():
@@ -164,7 +173,7 @@ class FileView(QWidget):
             return False
         self._busy = True
         self.busy_changed.emit(True)
-        self._set_actions(False)
+        self._clear_report()
         self.banner.setStyleSheet("padding: 10px; border-radius: 6px; font-size: 12pt;")
         self.banner.hide()
         self._name = file.name
@@ -209,6 +218,11 @@ class FileView(QWidget):
         self.banner.show()
 
     def on_failed(self, text: str):
+        from diag import features
+        features.end_if_active("scan.file", False, error=text)
+        self._finish_message(text)
+
+    def _finish_message(self, text: str):
         self._busy = False
         self.busy_changed.emit(False)
         self._end_progress()
@@ -219,16 +233,11 @@ class FileView(QWidget):
         from analyzer.folderview import classify
         from diag import features
         _, text = classify(result["reason"])
-        self.on_failed("Проверено через системное ядро: " + text + "\n" + result["note"])
+        self._finish_message("Проверено через системное ядро: " + text + "\n" + result["note"])
         features.end_if_active("scan.file", True, verdict=text)
-        self.report = None
-        self._set_actions(False)
-        for tree in (self.general_tree, self.sig_tree, self.checks_tree, self.pe_tree):
-            tree.clear()
+        self._clear_report()
         self.general_tree.addTopLevelItem(QTreeWidgetItem(["SHA-256", result["sha256"]]))
         self.checks_tree.addTopLevelItem(QTreeWidgetItem(["Хэши / YARA / эвристика", text]))
-        self.code_tab.set_view(None)
-        self.decompile_tab.set_file(None)
         # Строки, код и декомпиляция не получают привилегированное содержимое файла.
         self.status.emit("Диагностика завершена; сырые данные защищённого файла не передавались", 10000)
 

@@ -72,18 +72,26 @@ def summary_lines(mode: str, stats: fullscan.Stats) -> list[str]:
         lines.append(text)
         if stats.roots:
             lines.append(f"{where}: " + ", ".join(stats.roots))
+    if stats.errors:
+        lines.append(f"Ошибок: {_num(stats.errors)}")
     lines += [f"Не выполнено — {e}" for e in stats.stage_errors]
     return lines
 
 
-def verdict(stats: fullscan.Stats) -> tuple[str, str]:
+def verdict(stats: fullscan.Stats, stopped: bool = False) -> tuple[str, str]:
     """(цвет, текст вывода)."""
+    warning = "Проверка остановлена" if stopped else (
+        "Проверка неполная" if stats.errors or stats.stage_errors else "")
+    suffix = f". {warning}" if warning else ""
     if stats.threats:
         return LEVEL_COLOR["threat"], (f"Найдено угроз: {stats.threats}"
                                        + (f", подозрительного: {stats.suspicious}"
-                                          if stats.suspicious else ""))
+                                          if stats.suspicious else "") + suffix)
     if stats.suspicious:
-        return LEVEL_COLOR["suspicious"], f"Угроз нет, подозрительного: {stats.suspicious}"
+        label = "Подозрительного" if warning else "Угроз нет, подозрительного"
+        return LEVEL_COLOR["suspicious"], f"{label}: {stats.suspicious}{suffix}"
+    if warning:
+        return LEVEL_COLOR["suspicious"], warning
     return OK_COLOR, "Угроз не найдено"
 
 
@@ -98,9 +106,7 @@ class ScanResultWindow(QDialog):
         self.resize(1100, 620)
         layout = QVBoxLayout(self)
 
-        color, text = verdict(stats)
-        if stopped:
-            text += " (проверка остановлена — проверено не всё)"
+        color, text = verdict(stats, stopped)
         self.banner = QLabel(text)
         self.banner.setWordWrap(True)
         self.banner.setStyleSheet(f"padding: 10px; border-radius: 6px; font-size: 15px; "

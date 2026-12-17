@@ -8,16 +8,22 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMenu, QPushButton, QSplitter, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPushButton, QSplitter, QTreeWidgetItem,
+    QDialog, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget,
 )
 
 from analyzer import decompile, unpack
+from analyzer.native_controller import IMPROVED, RECOVERY, STANDARD, NativeController
+from analyzer.native_export import export_listing
+from analyzer.native_tasks import AnalysisCancelled, Cancellation
 from analyzer.codeview import CodeEdit, Highlighter
 from analyzer.report import human_size
 from processmanager.colors import text_color
@@ -33,7 +39,10 @@ class _Bridge(QObject):
     unpacked = Signal(int, object, object)      # номер разбора, корень, итоги проверки
     failed = Signal(int, str)
     code = Signal(int, str, str, str)           # номер запроса, текст, язык, пояснение
-    functions = Signal(object, object, str)     # узел программы, узлы функций, итог
+    preview = Signal(int, str, str, str)
+    functions = Signal(int, int, object, object, str)
+    listing_progress = Signal(int, int, int, str)
+    listing_finished = Signal(int, str)
 
 
 class DecompileTab(QWidget):
@@ -46,15 +55,36 @@ class DecompileTab(QWidget):
         self._cancel = threading.Event()
         self._started = False
         self._highlighter = None
+        self._native = NativeController()
+        self._native_cancel = Cancellation()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="native-gui")
+        self._pending = None
+        self._function_node = None
+        self._disposed = False
+        self._export_text = ""
+        self._export_lang = ""
+        self._preview_request = None
+        self._groups = {}
+        self._exporting = False
+        executor = self._executor
+        controller = self._native
+        self._token_holder = [self._native_cancel]
+        holder = self._token_holder
+        self.destroyed.connect(lambda: (holder[0].cancel(), controller.clear(),
+                                       executor.shutdown(wait=False, cancel_futures=True)))
         self.bridge = _Bridge()
         self.bridge.progress.connect(self._on_progress)
         self.bridge.unpacked.connect(self._on_unpacked)
         self.bridge.failed.connect(self._on_failed)
         self.bridge.code.connect(self._on_code)
+        self.bridge.preview.connect(self._on_preview)
         self.bridge.functions.connect(self._on_functions)
+        self.bridge.listing_progress.connect(self._on_listing_progress)
+        self.bridge.listing_finished.connect(self._on_listing_finished)
         self._items: dict[int, QTreeWidgetItem] = {}   # id(узла) → строка дерева
         self._analyzed: set[int] = set()               # программы, для которых есть функции
         self._build()
+        QApplication.instance().aboutToQuit.connect(self.dispose)
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
@@ -63,15 +93,28 @@ class DecompileTab(QWidget):
         self.status = QLabel("Откройте файл: здесь появится его устройство — что упаковано "
                              "внутри, и код каждой части.")
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.btn_run = QPushButton("Разобрать заново")
         self.btn_run.clicked.connect(lambda: self.start(force=True))
         self.btn_stop = QPushButton("Остановить")
-        self.btn_stop.clicked.connect(lambda: self._cancel.set())  # текущий разбор
+        self.btn_stop.clicked.connect(self.stop)
         self.btn_stop.hide()
         top.addWidget(self.status, 1)
+        self.btn_export_all = QPushButton("Все функции в .c…")
+        self.btn_export_all.clicked.connect(self._export_all)
+        self.btn_export_all.hide()
+        top.addWidget(self.btn_export_all)
+        self.btn_messages = QPushButton("Диагностика файла…")
+        self.btn_messages.setToolTip("Общие сообщения Rizin за время анализа файла")
+        self.btn_messages.clicked.connect(self._show_messages)
+        self.btn_messages.hide()
+        top.addWidget(self.btn_messages)
         top.addWidget(self.btn_stop)
         top.addWidget(self.btn_run)
         layout.addLayout(top)
+        self.listing_progress = QProgressBar()
+        self.listing_progress.hide()
+        layout.addWidget(self.listing_progress)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.tree = make_tree(["Часть файла", "Что это", "Размер", "Проверка"],
@@ -84,6 +127,7 @@ class DecompileTab(QWidget):
         rbox = QVBoxLayout(right)
         rbox.setContentsMargins(0, 0, 0, 0)
         self.note = QLabel()
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setWordWrap(True)
         self.note.hide()
         self.btn_bytecode = QPushButton("Байт-код")
@@ -94,6 +138,24 @@ class DecompileTab(QWidget):
         self.btn_bytecode.hide()
         self.code = CodeEdit()
         bar = QHBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Стандартный", STANDARD)
+        self.mode.addItem("Улучшенный (тест)", IMPROVED)
+        self.mode.setToolTip("Сначала показывается стандартный код. Уточнения проверяются в фоне.")
+        from diag.edition import is_test
+        from analyzer.native_integration import INTEGRATION_WORKER
+        from analyzer.rizin import recovery_available
+        if is_test() and recovery_available() and INTEGRATION_WORKER.is_file():
+            self.mode.addItem("Восстановление Ghidra", RECOVERY)
+            self.mode.setToolTip("Улучшенный режим уточняет привязки. Восстановление Ghidra использует "
+                                 "отдельный движок для x86/x64 и отмечает частичные результаты.")
+        self.mode.setVisible(is_test() and INTEGRATION_WORKER.is_file())
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.btn_export = QPushButton("Сохранить код…")
+        self.btn_export.setEnabled(False)
+        self.btn_export.clicked.connect(self._export)
+        bar.addWidget(self.mode)
+        bar.addWidget(self.btn_export)
         bar.addWidget(self.note, 1)
         bar.addWidget(self.btn_bytecode, 0, Qt.AlignmentFlag.AlignTop)
         rbox.addLayout(bar)
@@ -105,20 +167,25 @@ class DecompileTab(QWidget):
         self.btn_run.setEnabled(False)
 
     # ---------- файл и разбор
+    def _reset_tree(self) -> None:
+        self._cancel.set()
+        self._run += 1
+        self._invalidate()
+        self._native.clear()
+        self._items.clear()
+        self._groups.clear()
+        self._analyzed.clear()
+        self._root = None
+        self.tree.clear()
+        self._show("", "", "")
+        self.btn_bytecode.hide()
+        self.btn_stop.hide()
+
     def set_file(self, path: Path | None) -> None:
         """Новый файл в анализаторе: прежний разбор больше не нужен."""
-        self._cancel.set()
-        from analyzer import rizin
-        threading.Thread(target=rizin.close_all, daemon=True).start()
-        self._items.clear()
-        self._analyzed.clear()
+        self._reset_tree()
         self._path = path
-        self._root = None
         self._started = False
-        self._run += 1
-        self.tree.clear()
-        self.code.setPlainText("")
-        self.note.hide()
         self.btn_run.setEnabled(path is not None)
         self.status.setText("Разбор начнётся, когда откроете вкладку." if path else "")
         if self.isVisible():
@@ -132,12 +199,9 @@ class DecompileTab(QWidget):
     def start(self, force: bool = False) -> None:
         if self._path is None or (self._started and not force):
             return
-        self._cancel.set()
+        self._reset_tree()
         self._cancel = threading.Event()
         self._started = True
-        self._run += 1
-        self.tree.clear()
-        self.code.setPlainText("")
         self.status.setText(f"Разбираю {self._path.name}...")
         self.btn_stop.show()
         self.btn_run.setEnabled(False)
@@ -191,12 +255,19 @@ class DecompileTab(QWidget):
             parts.append(f"угроз: {counts['threat']}")
         if counts.get("suspicious"):
             parts.append(f"подозрительных: {counts['suspicious']}")
-        if files and not counts.get("threat") and not counts.get("suspicious"):
+        errors = counts.get("error", 0)
+        checked = sum(counts.get(level, 0) for level in ("clean", "threat", "suspicious"))
+        if errors:
+            parts.append(f"ошибок: {errors}")
+        if checked < files:
+            parts.append(f"проверено: {checked} из {files}")
+        if files and counts.get("clean") == files and not errors and not self._cancel.is_set():
             parts.append("все чистые")
         if self._cancel.is_set():
             parts.append("разбор остановлен")
         self.status.setText(", ".join(parts))
-        features.end_if_active("analyzer.decompile", True, files=files,
+        features.end_if_active("analyzer.decompile", checked == files and not self._cancel.is_set(),
+                               files=files, checked=checked, errors=errors,
                                threats=counts.get("threat", 0))
 
     def _add(self, parent: QTreeWidgetItem | None, node: unpack.Node) -> QTreeWidgetItem:
@@ -233,6 +304,7 @@ class DecompileTab(QWidget):
     def _selected(self, item, _previous=None) -> None:
         node = self._node(item)
         if node is None:
+            self._invalidate()
             return
         is_python = node.lang == "python" and bool(node.path)
         self.btn_bytecode.blockSignals(True)
@@ -250,21 +322,29 @@ class DecompileTab(QWidget):
                 self._load_code(node)
 
     def _load_code(self, node: unpack.Node) -> None:
-        self._request += 1
+        self._invalidate()
         if node.lang == "native" and node.path and id(node) not in self._analyzed:
             self._analyzed.add(id(node))
             self._show(decompile.describe(node) + "\n\nИщу функции (rizin, анализ один раз на "
                        "файл; у больших программ — до нескольких минут)...", "", "")
-            threading.Thread(target=self._functions_job, args=(node,), daemon=True,
-                             name="decompile-functions").start()
+            self.btn_stop.show()
+            self._function_node = node
+            self._pending = self._executor.submit(
+                self._functions_job, self._run, self._request, node, self._native_cancel)
             return
         if (node.lang in ("python", "java", "csharp") and (node.path or node.owner)) or \
                 node.kind == "function":
             self._show("Восстанавливаю код...", "", "")
-            threading.Thread(target=self._code_job, args=(self._request, node), daemon=True,
-                             name="decompile-code").start()
+            if node.kind == "function":
+                self.btn_stop.show()
+                self._pending = self._executor.submit(
+                    self._native_job, self._request, node, self.mode.currentData(), self._native_cancel)
+            else:
+                threading.Thread(target=self._code_job, args=(self._request, node), daemon=True,
+                                 name="decompile-code").start()
         else:
             self._show(*decompile.decompile(node))
+            self._refresh_export_all()
 
     def _code_job(self, request: int, node: unpack.Node, bytecode: bool = False) -> None:
         try:
@@ -276,14 +356,20 @@ class DecompileTab(QWidget):
             text, lang, note = f"Ошибка: {type(e).__name__}: {e}", "", ""
         self.bridge.code.emit(request, text, lang, note)
 
-    def _functions_job(self, node: unpack.Node) -> None:
+    def _functions_job(self, run, request, node: unpack.Node, cancel) -> None:
         try:
-            nodes, summary = decompile.native_functions(node)
+            nodes, summary = self._native.functions(node, cancel)
         except Exception as e:
             nodes, summary = [], f"Анализ функций не удался: {type(e).__name__}: {e}"
-        self.bridge.functions.emit(node, nodes, summary)
+        if not cancel.event.is_set() and not self._disposed:
+            self.bridge.functions.emit(run, request, node, nodes, summary)
 
-    def _on_functions(self, node: unpack.Node, nodes: list, summary: str) -> None:
+    def _on_functions(self, run, request, node: unpack.Node, nodes: list, summary: str) -> None:
+        if run != self._run or request != self._request or self._disposed:
+            return
+        self.btn_stop.hide()
+        self._refresh_messages()
+        self._function_node = None
         item = self._items.get(id(node))
         if item is None:                   # файл в анализаторе уже другой
             return
@@ -291,26 +377,80 @@ class DecompileTab(QWidget):
             group = unpack.Node(f"Функции ({len(nodes)})", "folder",
                                 note="Код каждой функции на C — декомпилятор Ghidra")
             group.children = nodes
+            self._groups[id(node)] = self._groups[id(group)] = group
             node.children.insert(0, group)
             group_item = self._add(None, group)
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(group_item))
             item.insertChild(0, group_item)
             group_item.setExpanded(True)
             item.setExpanded(True)
+        else:
+            self._analyzed.discard(id(node))
         if self._node(self.tree.currentItem()) is node:
             self._show(decompile.describe(node) + "\n\n" + summary +
                        ("\nВыберите функцию в дереве: первыми — точка входа и main."
                         if nodes else ""), "", "")
+        self._refresh_export_all()
 
     def _on_code(self, request: int, text: str, lang: str, note: str) -> None:
-        if request == self._request:
+        if request == self._request and not self._disposed:
+            self.btn_stop.hide()
+            self._refresh_messages()
+            if self._preview_request == request and text == self._export_text and lang == self._export_lang:
+                # Не сбрасывать выделение и прокрутку при отказе от изменения.
+                self.note.setText(note)
+                self.note.setVisible(bool(note))
+            else:
+                self._show(text, lang, note)
+            self._preview_request = None
+            self._refresh_export_all()
+
+    def _on_preview(self, request, text, lang, note):
+        if request == self._request and not self._disposed:
+            self._preview_request = request
+            self._refresh_messages()
             self._show(text, lang, note)
+
+    def _refresh_messages(self):
+        node = self._node(self.tree.currentItem())
+        self.btn_messages.setVisible(bool(self._native.file_messages(node)))
+
+    def _show_messages(self):
+        node = self._node(self.tree.currentItem())
+        text = self._native.file_messages(node)
+        if not text:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Диагностика файла · Rizin")
+        dialog.resize(780, 430)
+        box = QVBoxLayout(dialog)
+        message = "Сообщения всей сессии. Они могут относиться к другим функциям."
+        if "bin_file_strings: search interval size" in text:
+            message += (" Часть файла превышает лимит поиска строк. В этой области возможны "
+                        "пропуски строк. Это ограничение не запрещает декомпиляцию.")
+        label = QLabel(message)
+        label.setWordWrap(True)
+        box.addWidget(label)
+        log = QPlainTextEdit()
+        log.setReadOnly(True)
+        lines = []
+        for line, copies in groupby(text.splitlines()):
+            count = sum(1 for _ in copies)
+            lines.append(line if count == 1 else f"×{count}  {line}")
+        log.setPlainText("\n".join(lines))
+        box.addWidget(log)
+        box.addWidget(QLabel("Повторы подряд обозначены знаком ×."))
+        dialog.exec()
+        dialog.deleteLater()
 
     def _show(self, text: str, lang: str, note: str) -> None:
         if self._highlighter is not None:
             self._highlighter.setDocument(None)
             self._highlighter = None
         self.code.setPlainText(text)
+        self._export_text = text if lang else ""
+        self._export_lang = lang
+        self.btn_export.setEnabled(bool(self._export_text))
         if lang:
             self._highlighter = Highlighter(self.code.document(), lang)
         self.note.setText(note)
@@ -362,7 +502,170 @@ class DecompileTab(QWidget):
         open_in_explorer(node.path)
 
     def _bytecode(self, node: unpack.Node) -> None:
-        self._request += 1
+        self._invalidate()
         self._show("Читаю байт-код...", "", "")
         threading.Thread(target=self._code_job, args=(self._request, node, True),
-                         daemon=True).start()
+                          daemon=True).start()
+
+    def _invalidate(self):
+        self._request += 1
+        if self._exporting:
+            self._set_exporting(False)
+        self.btn_export_all.hide()
+        self.btn_messages.hide()
+        self._preview_request = None
+        self.btn_stop.hide()
+        self._native_cancel.cancel()
+        self._native_cancel = Cancellation()
+        self._token_holder[0] = self._native_cancel
+        if self._function_node is not None:
+            self._analyzed.discard(id(self._function_node))
+            self._function_node = None
+        if self._pending is not None:
+            self._pending.cancel()
+        self._export_text = ""
+        self.btn_export.setEnabled(False)
+
+    def stop(self):
+        if self._exporting and not self._disposed:
+            self.status.setText("Останавливаю экспорт…")
+            self._native_cancel.cancel()
+            return
+        self._cancel.set()
+        keep = self._preview_request == self._request
+        text = self._export_text
+        self._invalidate()
+        if keep:
+            self._export_text = text
+            self._refresh_messages()
+            self.btn_export.setEnabled(bool(text))
+            self.note.setText("Уточнение остановлено. Сохранён стандартный код.")
+        else:
+            self._show("Анализ остановлен.", "", "")
+        self._refresh_export_all()
+
+    def dispose(self):
+        if self._disposed:
+            return
+        self._disposed = True
+        self.stop()
+        self._run += 1
+        self._native.clear()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _mode_changed(self):
+        node = self._node(self.tree.currentItem())
+        if node is not None and node.kind == "function":
+            self._load_code(node)
+
+    def _native_job(self, request, node, mode, cancel):
+        def preview(*value):
+            cancel.check()
+            if not self._disposed:
+                self.bridge.preview.emit(request, *value)
+        try:
+            value = self._native.render(node, mode, cancel, preview=preview)
+        except AnalysisCancelled:
+            return
+        except Exception as exc:
+            value = (f"Ошибка: {type(exc).__name__}: {exc}", "", "")
+        if not cancel.event.is_set() and not self._disposed:
+            self.bridge.code.emit(request, *value)
+
+    def _export(self):
+        if not self._export_text:
+            return
+        text = self._export_text
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить показанный код", "function." + ("c" if self._export_lang == "c" else "txt"))
+        if target:
+            try:
+                Path(target).write_text(text, encoding="utf-8", newline="")
+            except OSError as exc:
+                self.note.setText(f"Не удалось сохранить код. {exc}")
+                self.note.show()
+
+    def _selected_group(self):
+        item = self.tree.currentItem()
+        node = self._node(item)
+        if node is not None and node.kind == "function":
+            node = self._node(item.parent())
+        return self._groups.get(id(node))
+
+    def _refresh_export_all(self):
+        group = self._selected_group()
+        self.btn_export_all.setVisible(group is not None)
+        if group is not None:
+            self.btn_export_all.setToolTip(
+                f"Сохранить все функции ({len(group.children)}) в выбранном режиме, включая ещё не открытые. "
+                "Если C недоступен, в комментариях останется ассемблер или причина отказа. "
+                "Улучшенный режим для больших программ может занять несколько часов.")
+
+    def _set_exporting(self, active):
+        self._exporting = active
+        self.tree.setEnabled(not active)
+        self.mode.setEnabled(not active)
+        self.btn_run.setEnabled(not active and self._path is not None)
+        self.btn_export.setEnabled(not active and bool(self._export_text))
+        self.btn_export_all.setEnabled(not active)
+        self.btn_stop.setVisible(active)
+        self.listing_progress.setVisible(active)
+
+    def _export_all(self):
+        group = self._selected_group()
+        if self._disposed or self._exporting or group is None or not group.children:
+            return
+        request = self._request
+        mode = self.mode.currentData()
+        nodes = tuple(group.children)
+        name = Path(nodes[0].owner).name
+        target, _ = QFileDialog.getSaveFileName(
+            self, f"Все функции ({len(nodes)}) · {self.mode.currentText()}", name + ".c", "Листинг C (*.c)")
+        if not target or request != self._request or self._disposed or group is not self._selected_group():
+            return
+        path = Path(target)
+        if not path.suffix:
+            path = path.with_suffix(".c")
+            if path.exists():
+                self.status.setText("Файл уже существует. Выберите его с расширением .c для подтверждения замены.")
+                return
+        self._request += 1
+        self._native_cancel = Cancellation()
+        self._token_holder[0] = self._native_cancel
+        self.status.setText(f"Экспортирую {name} · {self.mode.currentText()}")
+        self.listing_progress.setRange(0, len(nodes))
+        self.listing_progress.setFormat("Подготовка…")
+        self.listing_progress.setValue(0)
+        self._set_exporting(True)
+        self._pending = self._executor.submit(self._listing_job, self._request, nodes, mode, path,
+                                              self._path, self._native_cancel)
+
+    def _listing_job(self, request, nodes, mode, path, original, cancel):
+        last = 0.0
+        def progress(index, total, address):
+            nonlocal last
+            now = time.monotonic()
+            if index in (1, total) or now - last >= 0.1:
+                self.bridge.listing_progress.emit(request, index, total, address)
+                last = now
+        try:
+            result = export_listing(self._native, nodes, mode, path, cancel, progress, original=original)
+            message = f"Сохранено в {result.path.name}. {result.summary()}"
+        except Exception as exc:
+            if cancel.event.is_set():
+                message = "Экспорт остановлен. Файл назначения не изменён."
+            else:
+                message = f"Не удалось сохранить листинг. {getattr(exc, 'message', str(exc))}"
+        if not self._disposed:
+            self.bridge.listing_finished.emit(request, message)
+
+    def _on_listing_progress(self, request, index, total, address):
+        if self._exporting and request == self._request and not self._native_cancel.event.is_set():
+            self.listing_progress.setFormat(f"Функция {index} из {total}  ·  {address}")
+            self.listing_progress.setValue(index - 1)
+
+    def _on_listing_finished(self, request, message):
+        if self._exporting and request == self._request and not self._disposed:
+            self._set_exporting(False)
+            self._refresh_messages()
+            self.status.setText(message)

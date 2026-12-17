@@ -362,4 +362,183 @@ J verify_engine_refinement(const Model& model,const J& plan,const std::string& r
     return O({{"accepted",true},{"checks",checks},{"source_equivalence_proven",false},
         {"engine_signature_after",gh},{"scope","engine-fp-parameter-binding-not-text-substitution"}});
 }
+namespace {
+// Неизвестная ширина в typeref разрешена только для явно известных имён.
+bool carrier_type(View& v,const J& arg) {
+    if (!arg.get("variable").string()) return false;
+    auto storage=arg.get("storage"),size=storage.get("size_bytes");
+    if (storage.get("space")!=J("register")||(!size.null()&&size!=J(8))) return false;
+    auto type=v.one(arg.at("variable").str(),"type","pdgx");
+    if (!type.string()) return false;
+    auto desc=v.one(type.str(),"description","pdgx").get("description");
+    auto attrs=desc.get("attributes"),bytes=attrs.get("size"),kind=attrs.get("metatype");
+    if (!bytes.null()&&bytes!=J(8)) return false;
+    if (kind==J("ptr")) {
+        auto children=desc.get("children");
+        if (bytes!=J(8)||!children.array()||children.arr().size()!=1) return false;
+        auto base=children.arr()[0].get("attributes");
+        // RizinArchitecture::buildTypegrp регистрирует undefined как TYPE_UNKNOWN, 1 байт.
+        return children.arr()[0].get("encoding")==J("typeref")&&base.get("name")==J("undefined")&&
+            base.get("metatype").null()&&(base.get("size").null()||base.get("size")==J(1));
+    }
+    if (!kind.null()&&kind!=J("int")&&kind!=J("uint")&&kind!=J("unknown")) return false;
+    return arg.get("type")==J("uint64")||arg.get("type")==J("int64")||
+        attrs.get("name")==J("undefined8");
+}
+J nonfp_surface(View& v,const std::string& fn) {
+    J rows=A();
+    for (auto& [id,fact]:v.model.facts) {
+        tick();
+        if (fact.channel!="aoj"&&fact.channel!="afbj"&&fact.channel!="afvlj"&&fact.channel!="afsj") continue;
+        auto entity=v.model.entities.find(fact.subject.str());
+        if (entity==v.model.entities.end()) continue;
+        bool instruction=entity->second.kind=="instruction"&&
+            v.one(entity->first,"observed_in","aoj")==J(fn);
+        if (entity->second.scope!=fn&&entity->first!=fn&&!instruction) continue;
+        if (v.model.claims(fact.subject.str(),fact.predicate,v.revision,fact.channel).empty()) continue;
+        auto value=v.one(fact.subject.str(),fact.predicate,fact.channel);
+        rows.arr().push_back(O({{"subject",fact.subject.str()},{"predicate",fact.predicate},
+            {"channel",fact.channel},{"value",value}}));
+    }
+    sort_canonical(rows.arr());return rows;
+}
+}
+J plan_nonfp_refinement(const Model& model,uint64_t address,const std::string& revision,const J& context) {
+    if (std::ranges::find(model.revisions,revision)==model.revisions.end()) throw Error("Unknown revision");
+    View v{model,revision,{}};
+    J plan=O({{"schema","native-nonfp-refinement-v2"},{"policy","native-nonfp-address-v2"},
+        {"binary_sha256",model.context.get("binary_sha256")},{"address",address},{"revision",revision},
+        {"engine_context",context},{"status","abstain"},{"actions",A()},{"reasons",A()}});
+    auto stop=[&](const char* reason){plan["reasons"].arr().push_back(reason);return plan;};
+    auto fn=function_at(model,address);if (fn.empty()) return stop("function-not-observed");
+    if (context.get("binary_sha256")!=model.context.get("binary_sha256")||
+        model.context.get("architecture")!=J("x86")||model.context.get("bits")!=J(64)||
+        model.context.get("byte_order")!=J("little")||context.get("format")!=J("pe")||
+        context.get("language")!=J("x86:LE:64:default:windows")||
+        context.get("calling_convention")!=J("ms")||context.get("fresh_baseline")!=J(true)||
+        context.get("pdb_loaded")!=J(false)) return stop("unsupported-or-untrusted-engine-context");
+    if (v.one(fn,"availability.pdgx","pdgx").get("complete")!=J(true))
+        return stop("incomplete-ghidra-snapshot");
+    auto signature=v.one(fn,"semantics.signature","semantic-analysis");
+    if (signature.get("rizin").get("return_type")!=J("void")) return stop("nondefault-prototype-preserved");
+    for (auto& [id,e]:model.entities) if (e.kind=="pcode-op"&&model.entities.contains(e.scope)&&
+        model.entities.at(e.scope).scope==fn) {
+        auto code=v.one(id,"operation","pdgx").get("opcode_number");
+        if (code==J(6)||code==J(7)||code==J(8)||code==J(9)) return stop("non-leaf-or-opaque-function");
+    }
+    auto memory=v.one(fn,"semantics.memory_uses","semantic-flow");
+    auto coverage=v.one(fn,"semantics.address_coverage","semantic-flow");
+    if (!coverage.object()||coverage.get("unresolved")!=J(0)) return stop("unresolved-memory-effects");
+    if (!memory.array()||memory.arr().empty()) return stop("no-proven-parameter-address-use");
+    plan["memory_before"]=memory_contract(v,fn);
+    if (plan.at("memory_before").get("expressions_supported")!=J(true))
+        return stop("unsupported-memory-expression");
+    std::set<std::string> roots;
+    for (auto& row:memory.arr()) {
+        if (row.get("direct_observation")!=J(true)||row.get("expression_exact")!=J(true)||
+            row.get("root_is_address_use_not_declared_pointer")!=J(true)||
+            !row.get("parameter").string()) return stop("inexact-or-indirect-address-evidence");
+        roots.insert(row.at("parameter").str());
+    }
+    uint64_t mask=0;std::set<std::string> hashes;
+    auto args=signature.get("ghidra").get("arguments");
+    if (!args.array()) return stop("missing-engine-arguments");
+    for (auto& root:roots) {
+        J input;
+        for (auto& [id,e]:model.entities) if (e.kind=="pcode-value"&&e.scope==fn&&
+            v.one(id,"input","pdgx")==J(true)&&v.one(id,"variable","pdgx")==J(root)) {
+            auto storage=v.one(id,"storage","pdgx");
+            if (storage.get("space")==J("register")&&storage.get("size_bytes")==J(8)) {
+                if (!input.null()) return stop("ambiguous-input-carrier");
+                input=storage;
+            }
+        }
+        if (input.null()) return stop("missing-pointer-width-entry-carrier");
+        static const std::vector<std::pair<std::string,uint64_t>> regs={{"rcx",8},{"rdx",16},{"r8",128},{"r9",136}};
+        std::string reg;uint64_t bit=0;
+        for (size_t i=0;i<regs.size();++i) if (input.get("offset")==J(regs[i].second)) {reg=regs[i].first;bit=uint64_t(1)<<i;}
+        if (reg.empty()) return stop("non-abi-register-carrier");
+        bool matched=false;
+        for (auto& [id,e]:model.entities) if (e.kind=="variable"&&e.scope==fn&&
+            e.anchor.get("dialect")==J("rizin")&&v.one(id,"argument","afvlj")==J(true)) {
+            auto storage=v.one(id,"storage","afvlj");
+            if (storage.get("type")!=J("reg")||storage.get("reg")!=J(reg)) continue;
+            auto name=v.one(id,"name","afvlj");auto type=variable_type(v,id);
+            if (matched||!identifier(name)||(type!="int64_t"&&type!="uint64_t"&&
+                type!="long long unsigned int"&&type!="long long")) return stop("unsupported-auto-binding");
+            size_t bound=0;
+            for (auto& arg:args.arr()) if (arg.get("variable")==J(root)&&
+                arg.get("storage").get("offset")==input.get("offset")) {
+                if (!carrier_type(v,arg)) return stop("argument-carrier-type-mismatch");
+                ++bound;
+            }
+            if (bound!=1) return stop("engine-symbol-not-bound-to-entry-carrier");
+            for (auto& [fact,value]:model.claims(id,"storage",revision,"afvlj"))
+                for (auto& version:model.facts.at(fact).versions()) if (version.revision==revision)
+                    for (auto& claim:version.claims) for (auto& evidence:claim.evidence)
+                        hashes.insert(model.sources.at(evidence.source.str()).at("raw_sha256").str());
+            plan["actions"].arr().push_back(O({{"kind","byte-address-carrier"},
+                {"name",name},{"storage",storage},{"type",type},{"engine_variable",root}}));
+            matched=true;mask|=bit;
+        }
+        if (!matched) return stop("no-matching-auto-binding");
+    }
+    if (hashes.size()!=1||!context.get("afvlj_sha256").string()||
+        *hashes.begin()!=context.at("afvlj_sha256").str()) return stop("variable-snapshot-hash-mismatch");
+    size_t instructions=0;
+    for (auto& [id,e]:model.entities) if (e.kind=="instruction"&&v.one(id,"observed_in","aoj")==J(fn)) {
+        auto bytes=v.one(id,"bytes","aoj"),size=v.one(id,"size","aoj");
+        if (!bytes.string()||bytes.str().empty()||!size.integer()) return stop("incomplete-machine-bytes");
+        ++instructions;
+    }
+    if (!instructions) return stop("missing-machine-bytes");
+    auto effects=v.one(fn,"nonfp.effects","pdgx");
+    if (!effects.object()) return stop("unsupported-or-missing-ordered-ssa");
+    plan["effects_sha256"]=sha256(canonical(effects));
+    plan["mask"]=mask;plan["return_before"]=return_contract(v,fn);
+    if (!plan.at("return_before").get("type").object()) return stop("return-contract-not-observed");
+    plan["arguments_before"]=args;plan["surface_before"]=nonfp_surface(v,fn);
+    plan["locals_before"]=locals(v,fn);
+    plan["function_name_before"]=v.one(fn,"name","afij");
+    plan["source_type_asserted"]=false;plan["source_arity_asserted"]=false;
+    plan["proof"]=strings(std::vector<std::string>(v.proof.begin(),v.proof.end()));
+    plan["status"]="candidate";plan["plan_sha256"]=sha256(canonical(plan));return plan;
+}
+J verify_nonfp_refinement(const Model& model,const J& plan,const std::string& revision) {
+    View v{model,revision,{}};
+    auto fail=[](const char* reason){return O({{"accepted",false},{"reason",reason}});};
+    if (plan.get("schema")!=J("native-nonfp-refinement-v2")||plan.get("status")!=J("candidate")||
+        !plan.get("address").integer()||!plan.get("revision").string()) return fail("invalid-plan");
+    auto expected=plan_nonfp_refinement(model,plan.at("address").u64(),plan.at("revision").str(),plan.get("engine_context"));
+    if (expected!=plan) return fail("plan-does-not-match-original-evidence");
+    if (revision==plan.at("revision").str()) return fail("distinct-candidate-revision-required");
+    auto fn=function_at(model,plan.at("address").u64());
+    if (fn.empty()||v.one(fn,"availability.pdgx","pdgx").get("complete")!=J(true))
+        return fail("incomplete-engine-result");
+    if (v.one(fn,"name","afij")!=plan.get("function_name_before")) return fail("function-name-changed");
+    if (nonfp_surface(v,fn)!=plan.get("surface_before")) return fail("machine-cfg-or-rizin-metadata-changed");
+    if (return_contract(v,fn)!=plan.get("return_before")) return fail("return-contract-changed");
+    if (memory_contract(v,fn)!=plan.get("memory_before")) return fail("memory-contract-changed-or-unsupported");
+    if (locals(v,fn)!=plan.get("locals_before")) return fail("locals-changed");
+    auto before=plan.get("arguments_before");
+    auto after=v.one(fn,"semantics.signature","semantic-analysis").get("ghidra").get("arguments");
+    if (!after.array()||after.arr().size()!=before.arr().size()) return fail("argument-count-changed");
+    for (size_t i=0;i<before.arr().size();++i) {
+        auto a=after.arr()[i],b=before.arr()[i];bool selected=false;
+        for (auto& action:plan.at("actions").arr()) if (action.get("engine_variable")==b.get("variable")) selected=true;
+        if (selected) {
+            if (!carrier_type(v,a)) return fail("argument-carrier-type-mismatch");
+            a.obj().erase("type");b.obj().erase("type");
+        }
+        if (a!=b) return fail("argument-storage-or-unselected-type-changed");
+    }
+    auto effects=v.one(fn,"nonfp.effects","pdgx");
+    if (!effects.object()||J(sha256(canonical(effects)))!=plan.get("effects_sha256"))
+        return fail("effects-changed-or-unsupported");
+    auto again=plan_nonfp_refinement(model,plan.at("address").u64(),revision,plan.at("engine_context"));
+    if (again.get("status")!=J("candidate")||again.get("actions")!=plan.get("actions")||
+        again.get("mask")!=plan.get("mask")) return fail("candidate-no-longer-eligible");
+    return O({{"accepted",true},{"source_equivalence_proven",false},
+        {"scope","address-carrier-ordered-ssa-and-bounded-memory-v2"}});
+}
 }

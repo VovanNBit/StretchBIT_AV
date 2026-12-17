@@ -19,6 +19,27 @@ import updater
 from mainwindow.common import NETFEEDS_DIR, RULES_DIR, SIGNATURES, _dlog
 
 
+def _set_pending_update(version: str = "", hidden: str = "") -> None:
+    cfg.set_("update/target", version)
+    cfg.set_("update/pending", hidden)
+    cfg.store().sync()  # установщик может сразу закрыть окно
+
+
+def consume_pending_update() -> str:
+    """Вернуть состояние трея один раз и только при запуске ожидаемой версии."""
+    import updatecheck
+    hidden = cfg.get("update/pending")
+    target = cfg.get("update/target")
+    if not hidden and not target:
+        return ""
+    _set_pending_update()
+    expected = updatecheck.version_key(target)
+    if expected and expected == updatecheck.version_key(appinfo.VERSION) and hidden in ("0", "1"):
+        return hidden
+    cfg.set_("update/shown", "")
+    return ""
+
+
 class DatabasesMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
 
@@ -128,15 +149,17 @@ class DatabasesMixin:
         """Скачать установщик и запустить мастер Inno Setup (согласие на установку спрашивает
         он) — вызывается только после нажатия «Обновить». Запоминаем, было ли окно в трее, —
         после установки оно туда же и вернётся."""
-        cfg.set_("update/pending", "1" if self.isHidden() else "0")
+        hidden = "1" if self.isHidden() else "0"
         activity.record("update", f"Обновление: {release.version}")
 
         def job():
             import updatecheck
             try:
                 path = updatecheck.download(release)
+                _set_pending_update(release.version, hidden)
                 updatecheck.run_installer(path)
             except Exception as e:  # noqa: BLE001 — попробуем ещё раз при следующей проверке
+                _set_pending_update()
                 cfg.set_("update/shown", "")
                 activity.record("update", f"Обновление не удалось: {e}")
 
@@ -176,7 +199,8 @@ class DatabasesMixin:
             return
         if getattr(self, "service", None) is not None:
             return  # базы обновляет служба (service/core.py): окно без прав — не может
-        if self._updating or not updater.needs_update(cfg.get("db/last_update")):
+        if self._updating or not updater.needs_update(cfg.get("db/last_update"),
+                                                      partial=cfg.get("db/partial")):
             return
         if not updater.can_update():
             if not getattr(self, "_update_denied", False):  # сообщить один раз за запуск
@@ -213,10 +237,7 @@ class DatabasesMixin:
                                         fraction=self.update_fraction.emit)
         except Exception as e:
             buffer.write(f"Ошибка: {e}\n")
-        # update_all возвращает True / "partial" / False. Окну "partial" — успех (часть
-        # источников не ответила, но базы обновились): без bool() строка попала бы в
-        # bool-сигнал как False, и частичное обновление показывалось бы «не удалось»
-        self.update_finished.emit(buffer.getvalue(), bool(ok), silent)
+        self.update_finished.emit(buffer.getvalue(), ok, silent)
 
     def _on_update_progress(self, text: str):
         if not self._update_silent:
@@ -226,13 +247,16 @@ class DatabasesMixin:
         self._db_fraction = value
         self.dashboard.set_db_progress(value)
 
-    def _on_update_finished(self, text: str, ok: bool, silent: bool):
+    def _on_update_finished(self, text: str, ok: bool | str, silent: bool):
         from analyzer.folderview import reset_bases
         from processmanager.memscan import reset_cache
 
         self._updating = False
+        partial = ok == "partial"
         if ok:
-            cfg.set_("db/last_update", time.time())
+            now = time.time()
+            cfg.set_("db/last_update", now)
+            cfg.set_("db/partial", now if partial else 0.0)
         reset_cache()  # правила для памяти и файлов перекомпилируются при следующей проверке
         reset_bases()
         scan_pool.reset()  # рабочие процессы проверки перезапустятся с новыми правилами
@@ -241,11 +265,14 @@ class DatabasesMixin:
                 monitor.reload_bases()
         self._db_stats = None
         self.refresh_dashboard()
-        activity.record("update", "Базы обновлены" if ok else "Обновление баз не удалось")
+        message = ("Базы обновлены частично" if partial else
+                   "Базы сигнатур обновлены" if ok else "Обновление баз не удалось")
+        activity.record("update", message)
         failed = [line.strip()[:220] for line in text.splitlines() if line.strip()]
-        features.end_if_active("db.update", ok, error="" if ok else " | ".join(failed[-3:]))
+        features.end_if_active("db.update", ok is True, partial=partial,
+                               error="" if ok is True else " | ".join(failed[-3:]))
         if ok:
-            self.add_event("Базы сигнатур обновлены")
+            self.add_event(message, "warning" if partial else "info")
             self._update_retries = 0
         else:
             # частый случай — сеть перестраивается: обновление при запуске совпало с
@@ -254,10 +281,7 @@ class DatabasesMixin:
             self._update_retries = getattr(self, "_update_retries", 0) + 1
             if self._update_retries <= 3:
                 QTimer.singleShot(3 * 60 * 1000, self.auto_update_check)
-        if silent:  # автообновление: сообщение об успехе не показывается
-            if not ok:
-                self.statusBar().showMessage(
-                    "Не удалось обновить базы: нет сети. Повторю позже", 8000)
-            return
-        self.statusBar().showMessage("Обновление баз завершено", 8000)
-        QMessageBox.information(self, "Обновление баз", text.strip() or "Готово")
+        if not silent or ok is not True:
+            self.statusBar().showMessage(message, 8000)
+        if not silent:
+            QMessageBox.information(self, "Обновление баз", text.strip() or message)

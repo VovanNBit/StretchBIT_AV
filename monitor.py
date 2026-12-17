@@ -5,16 +5,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from watchdog.events import FileSystemEventHandler
-from watchdog.observers import Observer
 from watchdog.observers.api import BaseObserver
 
 from scanner.engine import automatic_action, check_file, confirm_automatic
 from scanner.hashing import load_all_signatures
 from scanner.whitelist import trusted_hashes
 from processmanager.memscan import shared_rules
-from scanner.watchflags import use_content_flags
-
-use_content_flags()  # без событий от чтения: иначе проверялись давно не менявшиеся файлы
+from scanner.watchflags import LostFolders, content_observer as Observer
 
 # временные файлы браузеров и загрузчиков: проверяем уже после переименования
 TEMP_SUFFIXES = {".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload"}
@@ -102,8 +99,12 @@ def _readable(folder: Path) -> bool:
 
 
 class _Handler(FileSystemEventHandler):
-    def __init__(self, enqueue):
+    def __init__(self, enqueue, lost):
         self._enqueue = enqueue
+        self._lost = lost
+
+    def on_events_lost(self, event):
+        self._lost.request(event.src_path)
 
     def on_created(self, event):
         if not event.is_directory:
@@ -175,6 +176,7 @@ class RealtimeMonitor:
         self.settle = settle
 
         self._pending: dict[Path, tuple[float, int]] = {}  # путь -> (время события, попытки)
+        self._recovered = set()
         self._retry_after: dict[Path, tuple[float, int]] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -261,6 +263,7 @@ class RealtimeMonitor:
         observer.join(timeout=5)
         with self._lock:
             self._pending = {p: v for p, v in self._pending.items() if self._wanted(p)}
+            self._recovered.intersection_update(self._pending)
         self._emit("status", "Защита включена.")
         return replacement
 
@@ -288,6 +291,7 @@ class RealtimeMonitor:
             return
         with self._lock:
             # каждое новое событие по файлу сдвигает время проверки вперёд
+            self._recovered.discard(path)
             retry = self._retry_after.get(path)
             if retry is not None:
                 tries = max(tries, retry[1])
@@ -304,16 +308,18 @@ class RealtimeMonitor:
                 del self._pending[p]
         return ready
 
-    def _quarantine_failed(self, path: Path, tries: int) -> None:
-        self._defer(path, tries, QUARANTINE_RETRY_SECONDS)
+    def _quarantine_failed(self, path: Path, tries: int, *, recovered=False) -> None:
+        self._defer(path, tries, QUARANTINE_RETRY_SECONDS, recovered=recovered)
 
-    def _defer(self, path: Path, tries: int, delay: float) -> None:
+    def _defer(self, path: Path, tries: int, delay: float, *, recovered=False) -> None:
         now = time.monotonic()
         with self._lock:
             self._retry_after = {p: value for p, value in self._retry_after.items()
                                  if value[0] > now}
             self._retry_after[path] = (now + delay, tries + 1)
             if tries + 1 < MAX_TRIES:
+                if recovered and path not in self._pending:
+                    self._recovered.add(path)
                 self._pending[path] = (now, tries + 1)
         self._wake.set()
 
@@ -349,7 +355,13 @@ class RealtimeMonitor:
                     self._pending.setdefault(path, (time.monotonic() - self.settle, tries))
                 blocked.add(path)
                 continue
-            future = executors[lane].submit(self._handle, path, tries)
+            with self._lock:
+                recovered = path in self._recovered
+                self._recovered.discard(path)
+            if recovered:
+                future = executors[lane].submit(self._handle, path, tries, recovered=True)
+            else:
+                future = executors[lane].submit(self._handle, path, tries)
             active[path] = (future, lane)
             used[lane] += 1
             blocked.add(path)
@@ -385,6 +397,52 @@ class RealtimeMonitor:
                 recursive_roots.append(folder)
             system += 1
         return user, system
+
+    def _watch_depth(self, root):
+        if root in self.folders:
+            return True
+        return next((recursive for folder, recursive, _ in self.system if folder == root), None)
+
+    def _recover_folder(self, root):
+        """Один фоновый обход после потери событий. Живые события имеют приоритет."""
+        recursive = self._watch_depth(root)
+        if recursive is None or self._stop.is_set():
+            return
+        self._emit("error", f"Потеряны события файловой системы. Перепроверяю {root}")
+
+        def skipped(path):
+            return (any(_inside(path, p) for p in self.exclude)
+                    or path.is_symlink() or path.is_junction())
+
+        def failed(exc):
+            self._emit("error", f"Неполная перепроверка папки {root}: {exc}")
+
+        if skipped(root):
+            return
+        for directory, dirs, files in os.walk(root, onerror=failed, followlinks=False):
+            if self._stop.is_set() or self._watch_depth(root) != recursive:
+                return
+            parent = Path(directory)
+            dirs[:] = [d for d in dirs if not skipped(parent / d)] if recursive else []
+            for name in files:
+                path = parent / name
+                if self._stop.is_set():
+                    return
+                if not self._wanted(path) or skipped(path):
+                    continue
+                while not self._stop.is_set():
+                    with self._lock:
+                        if self._watch_depth(root) != recursive:
+                            return
+                        if path in self._pending:
+                            break
+                        # _take_ready временно вынимает задания из _pending до выбора слота.
+                        if len(self._pending) < 512 and len(self._recovered) < 512:
+                            self._pending[path] = (time.monotonic(), self._retry_after.get(path, (0, 0))[1])
+                            self._recovered.add(path)
+                            self._wake.set()
+                            break
+                    self._stop.wait(0.1)
 
     def _existing_files(self):
         """Начальный обход порциями: новые события обслуживаются между порциями."""
@@ -423,7 +481,8 @@ class RealtimeMonitor:
             return
 
         observer = Observer()
-        handler = _Handler(self._enqueue)
+        lost = LostFolders(self._wake)
+        handler = _Handler(self._enqueue, lost)
         user, system = self._schedule(observer, handler)
         if user + system == 0:
             self._emit("error", "Нет доступных папок для наблюдения")
@@ -441,6 +500,9 @@ class RealtimeMonitor:
         executors = {lane: ThreadPoolExecutor(max_workers=slots, thread_name_prefix=f"sbit-{lane}")
                      for lane, slots in SCAN_SLOTS.items()}
         active = {}
+        recovery = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sbit-rescan")
+        rescan = None
+        root = None
         try:
             while not self._stop.is_set():
                 self._wake.clear()  # до чтения состояния: enqueue/done не потеряется перед wait
@@ -448,6 +510,18 @@ class RealtimeMonitor:
                     existing = self._seed_pending(existing)
                 self._refresh_system_folders(time.monotonic())
                 observer = self._replace_observer(observer, handler)
+                if rescan is not None and rescan.done():
+                    try:
+                        rescan.result()
+                    except Exception as exc:
+                        self._emit("error", f"Ошибка перепроверки {root}: {exc}")
+                    lost.completed(root)
+                    rescan = None
+                if rescan is None:
+                    root = lost.take()
+                    if root is not None:
+                        rescan = recovery.submit(self._recover_folder, root)
+                        rescan.add_done_callback(lambda _: self._wake.set())
                 if self._reload.is_set():
                     self._reload.clear()
                     try:
@@ -457,10 +531,13 @@ class RealtimeMonitor:
                 blocked = self._dispatch_ready(executors, active)
                 if existing is not None:
                     self._wake.set()  # продолжить обход после обслуживания живых событий
-                self._wake.wait(self._wait_timeout(blocked))
+                timeout = self._wait_timeout(blocked)
+                self._wake.wait(lost.timeout(timeout) if rescan is None else timeout)
         finally:
+            self._stop.set()
             observer.stop()
             observer.join(timeout=5)
+            recovery.shutdown(wait=True, cancel_futures=True)
             for executor in executors.values():
                 executor.shutdown(wait=True, cancel_futures=True)
             self._emit("stopped", "Защита выключена")
@@ -484,7 +561,7 @@ class RealtimeMonitor:
         if found:
             self._emit("ransom", "\n".join(found))
 
-    def _handle(self, path: Path, tries: int):
+    def _handle(self, path: Path, tries: int, *, recovered=False):
         if self._stop.is_set():
             return
         with self._lock:
@@ -513,7 +590,7 @@ class RealtimeMonitor:
                 raise OSError("файл изменился во время проверки")
         except OSError:
             if tries + 1 < MAX_TRIES:
-                self._defer(path, tries, min(5.0, READ_RETRY_SECONDS * (tries + 1)))
+                self._defer(path, tries, min(5.0, READ_RETRY_SECONDS * (tries + 1)), recovered=recovered)
             else:
                 self._emit("error", f"Не удалось прочитать файл: {path}")
             return
@@ -521,7 +598,8 @@ class RealtimeMonitor:
         if self._stop.is_set():
             return
 
-        self._watch_ransom(path)
+        if not recovered:
+            self._watch_ransom(path)  # обход после потери событий не доказывает свежую запись
         if reason is None:
             # «создан» и «изменён» по одному файлу приходят порознь: на вторую проверку
             # отвечает кэш вердиктов, а вторую строку «OK» в журнал не пишем
@@ -565,7 +643,7 @@ class RealtimeMonitor:
             except OSError as e:
                 if self._stop.is_set():
                     return
-                self._quarantine_failed(path, tries)
+                self._quarantine_failed(path, tries, recovered=recovered)
                 retry_text = ("повторная проверка не раньше чем через 15 с"
                               if tries + 1 < MAX_TRIES else
                               "лимит повторов исчерпан; новые события — не раньше чем через 15 с")

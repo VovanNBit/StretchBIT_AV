@@ -1,9 +1,11 @@
 """Контракт baseline и ограниченного IPC; fake engine не анализирует и не запускает PE."""
+import errno
 import json
 import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 import pytest
 
@@ -29,6 +31,13 @@ for raw in sys.stdin.buffer:
     elif command == "diagnostic":
         sys.stderr.buffer.write(b"WARNING: diagnostic\n" * 100); sys.stderr.buffer.flush()
         response = b"ok"
+    elif command == "pdgj @ 0x1000":
+        sys.stderr.buffer.write(b"WARNING: bin_file_strings: skipped\n" * 2)
+        sys.stderr.buffer.flush()
+        response = b'{"errors":["Ghidra Decompiler Error: Flow exceeded maximum allowable instructions"]}'
+    elif command == "pdgj @ 0x2000":
+        response = (b'{"code":"// WARNING: Control flow encountered bad instruction data\\n'
+                    b'void f(){ halt_baddata(); }\\n"}')
     elif command.startswith("pdg @"):
         response = b"// WARNING: [rz-ghidra] Detected overlap\nint probe(void) { return 7; }\r\n"
     elif command == "aflj":
@@ -110,6 +119,18 @@ def test_commands_are_serialized(fake_engine):
         assert list(pool.map(session.cmd, commands)) == commands
 
 
+def test_gui_diagnostics_are_scoped_to_address(fake_engine):
+    with rizin.RizinSession(fake_engine) as session:
+        code, errors = session.gui_code(4096)
+        assert not code and errors == ("Ghidra Decompiler Error: Flow exceeded maximum allowable instructions",)
+        code, errors = session.gui_code(8192)
+        assert not errors and "halt_baddata();" in code and "WARNING:" in code
+        assert "Flow exceeded" not in code and "bin_file_strings" not in code
+        legacy, errors = session.gui_code(12288)
+        assert "Detected overlap" in legacy and not errors and "bin_file_strings" not in legacy
+    assert session.diagnostics.count("bin_file_strings") == 2
+
+
 def test_broken_stdin_keeps_stderr_in_exception(fake_engine):
     session = rizin.RizinSession(fake_engine)
     session.cmd("diagnostic")
@@ -131,6 +152,47 @@ def test_broken_stdin_keeps_stderr_in_exception(fake_engine):
     assert error.value.stderr.startswith(b"WARNING: diagnostic")
     assert "WARNING: diagnostic" in str(error.value)
     assert session.proc.poll() is not None
+
+
+def test_close_after_abort_with_buffered_input(fake_engine):
+    from analyzer.native_tasks import Cancellation
+
+    token = Cancellation()
+    session = rizin.RizinSession(fake_engine, cancel=token)
+    session.proc.stdin.write(b"pending\n")  # close() попробует сбросить буфер в уже закрытый канал
+    token.cancel()
+    session.proc.wait(timeout=2)
+    session.close()
+    session.close()
+    assert not token._callbacks
+    assert all(pipe.closed for pipe in (session.proc.stdin, session.proc.stdout, session.proc.stderr))
+    assert all(not reader.is_alive() for reader in session._readers)
+
+
+def test_abort_skips_quit_command_while_poll_is_stale(fake_engine, monkeypatch):
+    session = rizin.RizinSession(fake_engine)
+    session.abort()
+    session.proc.wait(timeout=2)
+    monkeypatch.setattr(session.proc, "poll", lambda: None)
+    session.proc.stdin = Mock(wraps=session.proc.stdin)
+    session.close()
+    session.proc.stdin.write.assert_not_called()
+
+
+def test_unexpected_stdin_close_error_still_releases_other_pipes(fake_engine):
+    session = rizin.RizinSession(fake_engine)
+    original = session.proc.stdin
+
+    def fail_close():
+        original.close()
+        raise OSError(errno.EIO, "unexpected")
+
+    session.proc.stdin = Mock(wraps=original)
+    session.proc.stdin.close.side_effect = fail_close
+    with pytest.raises(OSError, match="unexpected"):
+        session.close()
+    assert session.proc.stdout.closed and session.proc.stderr.closed
+
 
 @pytest.mark.parametrize("value", ["x\nq!", "x\rq!", "x\x00", """a'b"c"""])
 def test_quote_rejects_ambiguous_or_multiline_arguments(value):

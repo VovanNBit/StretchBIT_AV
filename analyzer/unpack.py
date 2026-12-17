@@ -78,6 +78,7 @@ class Node:
     children: list[Node] = field(default_factory=list)
     level: str = ""           # threat | suspicious | clean | error — после проверки
     verdict: str = ""
+    native_sha256: str = ""  # образ, из которого получен адрес функции
 
     def add(self, child: Node) -> Node:
         self.children.append(child)
@@ -720,7 +721,7 @@ def check_tree(root: Node, cancel=None, progress=None) -> dict[str, int]:
         for n in nodes.get(path, []):
             n.level, n.verdict = level, text
         if progress and done % 25 == 0:
-            progress(f"Проверено {done} из {len(nodes)}")
+            progress(f"Обработано {done} из {len(nodes)}, ошибок: {counts['error']}")
     _roll_up(root)
     return counts
 

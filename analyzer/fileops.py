@@ -170,16 +170,14 @@ def folder_stats(path: str, cancel=None) -> tuple[int, int, int, int]:
     return files, folders, size, on_disk
 
 
-# toolbox.decoys.DECOY_NAME и прежнее название, в нижнем регистре
-DECOY_DIR = ("!sbit — файлы-ловушки", "!myav — файлы-ловушки")
-
-
 def folder_files(path: str, limit: int, cancel=None,
                  stop_over: bool = False) -> tuple[list[str] | None, int, int, bool]:
     """Все файлы папки с вложенными: (список файлов или None, если папка весит больше limit,
-    размер, число файлов, открылась ли папка). Список файлов перестаёт копиться, как только
+    размер, число файлов, прошёл ли обход без ошибок). Список файлов перестаёт копиться, как только
     превышен limit; stop_over — и подсчёт останавливается (размер тогда «больше limit»),
     иначе размер считается целиком. Ссылки на папки (junction, symlink) не раскрываются."""
+    from toolbox.decoys import load_manifest
+    decoys = {os.path.normcase(p) for p in load_manifest()}
     files: list[str] | None = []
     size = count = 0
     stack = [path]
@@ -191,18 +189,17 @@ def folder_files(path: str, limit: int, cancel=None,
         try:
             entries = list(os.scandir(current))
         except OSError:
-            opened = opened and current != path
+            opened = False
             continue
         for entry in entries:
             try:
                 if entry.is_symlink() or entry.is_junction():
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.name.lower() not in DECOY_DIR:  # ловушки не трогаем: ложная тревога
-                        stack.append(entry.path)
-                elif entry.is_file(follow_symlinks=False):
-                    count += 1
+                    stack.append(entry.path)
+                elif entry.is_file(follow_symlinks=False) and os.path.normcase(entry.path) not in decoys:
                     size += entry.stat(follow_symlinks=False).st_size
+                    count += 1
                     if files is not None:
                         files.append(entry.path)
                         if size > limit:
@@ -210,6 +207,7 @@ def folder_files(path: str, limit: int, cancel=None,
                     if files is None and stop_over:
                         return None, size, count, opened
             except OSError:
+                opened = False
                 continue
     return files, size, count, opened
 
