@@ -20,6 +20,7 @@
 
 | Дата или версия | Область и результат |
 |---|---|
+| 17.12.2026 | [Переполнения watchdog и случайные имена ловушек](audits/WATCHDOG_2026-12-17.md) · [Сравнение GPU-Z и explorer.exe](native/current/NATIVE_GUI_STAGE7_REPORT.md#проверка-gpu-z-и-explorerexe) |
 | 17.12.2026 | [Аудит программы и non-FP пилота](audits/AUDIT_2026-12-17.md) · [Семь исправлений, проверки и границы приёмки](audits/FIXES_2026-12-17.md) |
 | 11.12.2026 | [Сбой страницы «О программе»](audits/KNOWN_APPINFO_SUPERVISOR_2026-12-11.md) · [Аудит этапа 3](audits/NATIVE_STAGE3_2026-12-11.md) · [Исследование ESIL](audits/NATIVE_ESIL_2026-12-11.md) |
 | 1.2.2 | [Первичный аудит](audits/fable-5-2-audit.md) · [Исправления и ограничения](audits/AUDIT_FIXES_122.md) |
