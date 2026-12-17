@@ -38,7 +38,7 @@
 | Этап 6 | [Интеграция](native/current/NATIVE_ENGINE_INTEGRATION.md) · [Вторая итерация](native/current/NATIVE_ENGINE_INTEGRATION_ITERATION2.md) · [Анализ моста](native/current/NATIVE_ENGINE_BRIDGE_RESEARCH.md) |
 | Дополнительная итерация этапа 6 | [SDK и план моста](native/current/NATIVE_BRIDGE_SDK_PLAN.md) · [Доказательства сборки](native/reviews/2026-12-14-bridge-sdk-proof.json) · [Протокол non-FP](native/current/NATIVE_NONFP_PILOT_PROTOCOL.md) · [Отчёт](native/current/NATIVE_NONFP_PILOT_REPORT.md) · [Результаты 16 случаев](native/reviews/2026-12-15-nonfp-proof.json) |
 | Итерации 6.1–6.3 | [Критерии](native/current/NATIVE_61_63_PROTOCOL.md) · [Четыре искажения, адресная подсказка и наблюдения C++23](native/current/NATIVE_61_63_REPORT.md) · [Хэши и 16 результатов](native/reviews/2026-12-17-nonfp-results.json) |
-| Этап 7 на приёмке | [Единый листинг .c](native/current/NATIVE_GUI_ACCEPTANCE.md#единый-листинг) · [Проверка экспорта и пробной Ghidra](native/current/NATIVE_GUI_STAGE7_REPORT.md#экспорт-всех-функций) · [Отчёт и сборка от 17 декабря](native/current/NATIVE_GUI_STAGE7_REPORT.md) · [Ручная проверка](native/current/NATIVE_GUI_ACCEPTANCE.md) · [Прежняя сборка](native/current/NATIVE_GUI_STAGE7.md) |
+| Этап 7 на приёмке | [Восстановление Ghidra](native/current/NATIVE_GUI_STAGE7_REPORT.md#восстановление-ghidra) · [Единый листинг .c](native/current/NATIVE_GUI_ACCEPTANCE.md#единый-листинг) · [Проверка экспорта и пробной Ghidra](native/current/NATIVE_GUI_STAGE7_REPORT.md#экспорт-всех-функций) · [Отчёт и сборка от 17 декабря](native/current/NATIVE_GUI_STAGE7_REPORT.md) · [Ручная проверка](native/current/NATIVE_GUI_ACCEPTANCE.md) · [Прежняя сборка](native/current/NATIVE_GUI_STAGE7.md) |
 
 ## Архив воспроизводимости
 
