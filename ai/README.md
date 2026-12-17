@@ -1,7 +1,7 @@
 # StretchBIT · указатель документации
 
-Рабочая ветка `docs/ai-reference` · обновлено 17 декабря 2026 года.
-Код продукта находится в `myav`. Правки основной программы приняты. Этап 6 закрыт. [Этап 7 на ручной приёмке](native/current/NATIVE_GUI_STAGE7_REPORT.md) · [Как проверить сборку](native/current/NATIVE_GUI_ACCEPTANCE.md).
+Рабочая ветка `docs/ai-reference` · обновлено 18 декабря 2026 года.
+[Предрелизная проверка 2.0.0-rc.1 и замеры ОЗУ](audits/RC_2.0.0-rc.1.md). Код продукта находится в `myav`. Правки основной программы приняты. Этап 6 закрыт. [Этап 7 на ручной приёмке](native/current/NATIVE_GUI_STAGE7_REPORT.md) · [Как проверить сборку](native/current/NATIVE_GUI_ACCEPTANCE.md).
 
 **Начать с [памяти агента](../OPENCODE.md), [регламента](WORKFLOW.md) и [карты кода](architecture/PROJECT.md).**
 Для проверки изменений 17 декабря открыть [итоги исправлений](audits/FIXES_2026-12-17.md) и [исходный аудит](audits/AUDIT_2026-12-17.md).
