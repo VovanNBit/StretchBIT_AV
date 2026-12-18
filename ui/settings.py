@@ -97,7 +97,6 @@ DEFAULTS = {
     "scan/workers": 4,              # потоков при сканировании памяти
     "scan/mode": "balanced",        # режим проверки файлов: slow | balanced | fast
     "scan/ecores_only": False,      # проверка только на энергоэффективных ядрах
-    "scan/revocation": True,        # проверять отзыв сертификатов подписи (нужен интернет)
     "protect/selfguard": True,      # сторож: перезапуск после нештатного завершения
     "process/interval": 2,          # обновление диспетчера процессов, сек
     "stats/last_scan": "",

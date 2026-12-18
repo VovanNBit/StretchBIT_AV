@@ -187,7 +187,7 @@ class StealerGuard:
         self._thread: threading.Thread | None = None
         self._trace = None
         self._alarmed: dict[int, float] = {}  # pid → когда тревожили
-        self._decided: dict[tuple[int, str], bool] = {}  # (pid, exe) → можно ли
+        self._decided: dict[tuple, tuple[float, bool]] = {}
         self._lock = threading.Lock()
         self._trusted = load_trust()
 
@@ -288,6 +288,10 @@ class StealerGuard:
         _, owners = owner_of(path)
         if name in owners:
             return True
+        if path:
+            # Подпись EXE не подтверждает, что обращение к чужому профилю ожидаемо.
+            from scanner import risk
+            risk.process(pid, risk.started(pid, exe), behavior=15)
         if name in NOT_TRUSTED_SIGNED:
             return False
         return _signed(exe)
@@ -295,13 +299,16 @@ class StealerGuard:
     def check_access(self, pid: int, path: str, kind: str) -> None:
         from processmanager import ntsnap
         exe = ntsnap.identity(pid)[0] if ntsnap.AVAILABLE else ""
-        key = (pid, os.path.normcase(exe))
+        key = (pid, os.path.normcase(exe), owner_of(path)[0])
+        now = time.monotonic()
         with self._lock:
-            ok = self._decided.get(key)
-        if ok is None:
+            cached = self._decided.get(key)
+        if cached and now - cached[0] < 60:
+            ok = cached[1]
+        else:
             ok = self.allowed(pid, exe, path)
             with self._lock:
-                self._decided[key] = ok
+                self._decided[key] = (now, ok)
                 if len(self._decided) > 5000:
                     self._decided.clear()
         if ok:
@@ -325,8 +332,8 @@ class StealerGuard:
 
 def _signed(exe: str) -> bool:
     try:
-        from scanner.signature import VALID, inspect_signature
-        return inspect_signature(Path(exe)).status == VALID
+        from scanner.signature import guard_signed
+        return guard_signed(Path(exe))
     except Exception:
         return False
 

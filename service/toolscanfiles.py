@@ -40,7 +40,8 @@ def reset_bases():
 
 def analyze(data, path):
     """Только собственные базы хэшей/YARA и эвристика по байтам; никаких путей из образца."""
-    from scanner import engine
+    from scanner import engine, risk
+    evidence = risk.Evidence()
     from scanner.hashing import load_all_signatures
     from processmanager.memscan import get_rules
     from scanner.yara_engine import match_details
@@ -55,13 +56,16 @@ def analyze(data, path):
         if rules is None:
             raise OSError("Нет правил YARA для привилегированной проверки файла")
         matches = match_details(rules, path, data=data)
+        evidence.rules(matches)
         if matches:
             # Без проверки подписи своим токеном не обещаем подтверждённую угрозу.
             reason = engine.CHECK_PREFIX + ", ".join(sorted({match.rule for match in matches})[:64])
         else:
             report = analyze_pe(path, data)
+            evidence.heuristics(report)
             if report.score >= get_threshold():
                 reason = "Heuristic: " + report.summary()
+    engine.observe_file(digest, evidence, reason)
     return {"sha256": digest, "reason": reason, "layers": ["hash", "yara", "heuristics"],
             "note": "Архивы, отзыв сертификата и анализ соседних файлов этим маршрутом не выполняются"}
 

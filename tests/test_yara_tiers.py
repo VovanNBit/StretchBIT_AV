@@ -37,10 +37,11 @@ def _analyze(monkeypatch, tmp_path, matches, heuristic_score=0, signature="unsig
     p.write_bytes(b"MZ" + b"\0" * 100)
     monkeypatch.setattr(engine, "match_details", lambda rules, path, data=None: list(matches))
     monkeypatch.setattr(engine, "inspect_signature", lambda path: SimpleNamespace(status=signature))
+    monkeypatch.setattr(engine, "check_revocation", lambda p, info: info)
     monkeypatch.setattr(engine, "_partner", lambda path: None)
     report = SimpleNamespace(score=heuristic_score, summary=lambda: "упаковщик")
     monkeypatch.setattr(engine, "analyze_pe", lambda path, data=None: report)
-    return engine.analyze(p, rules=object(), threshold=60, revocation=False)
+    return engine.analyze(p, rules=object(), threshold=60)
 
 
 def test_confirm_alone_is_check_not_threat(confirm_list, monkeypatch, tmp_path):
@@ -66,7 +67,7 @@ def _analyze_partner(monkeypatch, tmp_path, matches, heuristic_score=0):
     _analyze(monkeypatch, tmp_path, [], heuristic_score)   # заглушки слоёв
     monkeypatch.setattr(engine, "match_details", lambda rules, path, data=None: list(matches))
     monkeypatch.setattr(engine, "_partner", lambda path: ("app.exe", "импорт"))
-    return engine.analyze(tmp_path / "a.dll", rules=object(), threshold=60, revocation=False)
+    return engine.analyze(tmp_path / "a.dll", rules=object(), threshold=60)
 
 
 def test_confirm_with_heuristic_remains_check(confirm_list, monkeypatch, tmp_path):
@@ -111,10 +112,12 @@ def test_memory_second_queue(confirm_list, monkeypatch):
     assert memscan.match_status([Match("Windows_Rootkit_WinDivert_25991186"),
                                 Match("Trojan_X")]) == "match"
     import scanner.signature as signature
-    monkeypatch.setattr(signature, "inspect_signature", lambda path: SimpleNamespace(status="valid"))
+    monkeypatch.setattr(signature, "inspect_signature", lambda p: signature.SignatureInfo("valid"))
+    monkeypatch.setattr(signature, "check_revocation", lambda p, sig: signature.SignatureInfo(
+        sig.status, revocation=signature.REV_OK))
     res = memscan.by_signature(memscan.MemResult("check", ["W"], tiers={"W": "confirm"}),
                               r"C:\x\winws.exe")
-    assert res.status == "clean"                            # подписан — вторая не учитывается
+    assert res.status == "check" and res.matches == ["W"]
     res = memscan.by_signature(memscan.MemResult("match", ["T"]), r"C:\x\app.exe")
     assert res.status == "signed"
     monkeypatch.setattr(signature, "inspect_signature", lambda path: SimpleNamespace(status="unsigned"))
@@ -156,7 +159,7 @@ def test_url_release_overrides_and_harmless_icon(tmp_path, monkeypatch):
                          b"IconFile=C:\\Apps\\App\\icon.png\r\n")
     assert disabled in [m.rule for m in yara_engine.match_details(rules, shortcut, raw=True)]
     assert disabled not in [m.rule for m in yara_engine.match_details(rules, shortcut)]
-    assert engine.analyze(shortcut, rules=rules, heuristics=False, revocation=False) is None
+    assert engine.analyze(shortcut, rules=rules, heuristics=False) is None
 
 
 def test_second_queue_report_and_colors(confirm_list, tmp_path, monkeypatch):
@@ -182,7 +185,11 @@ def test_second_queue_report_and_colors(confirm_list, tmp_path, monkeypatch):
     assert result.level == "suspicious"
     view = FileView()
     view._fill_checks(result)
-    yara_row = view.checks_tree.topLevelItem(2)
+    rows = {view.checks_tree.topLevelItem(i).text(0): view.checks_tree.topLevelItem(i)
+            for i in range(view.checks_tree.topLevelItemCount())}
+    yara_row = rows["Правила YARA"]
+    assert result.shadow.first == 0 and result.shadow.second == 15
+    assert "15/100" in rows["Параллельная оценка"].text(1)
     assert yara_row.background(0).color().getRgb()[:3] == WARN
     assert yara_row.childCount() == 2
     assert all(yara_row.child(i).background(0).color().getRgb()[:3] == WARN
@@ -207,7 +214,7 @@ def test_confirm_with_heuristic_report_is_not_threat(confirm_list, tmp_path, mon
     path = tmp_path / "sample.url"
     path.write_bytes(b"[InternetShortcut]\r\nURL=https://example.invalid/\r\n")
     monkeypatch.setattr(report, "match_details", lambda rules, path: [Match("Impacket")])
-    monkeypatch.setattr(report, "analyze_pe", lambda path: SimpleNamespace(score=100))
+    monkeypatch.setattr(report, "analyze_pe", lambda path: SimpleNamespace(score=100, is_pe=True))
     monkeypatch.setattr(report, "get_threshold", lambda: 60)
     monkeypatch.setattr(report, "signed_partner", lambda path: None)
     monkeypatch.setattr(report, "build_code_view", lambda *a: None)

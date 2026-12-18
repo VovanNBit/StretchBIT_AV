@@ -292,12 +292,13 @@ def test_signed_large_program_skips_yara(tmp_path, monkeypatch):
                         lambda rules, p, data=None: calls.append(p) or [])
     monkeypatch.setattr(engine, "inspect_signature",
                         lambda p: SignatureInfo("valid", "Vendor", "embedded", cert="aa"))
-    assert engine.analyze(exe, object(), heuristics=False, revocation=False) is None
+    monkeypatch.setattr(engine, "trusted_fast", lambda p, info: SignatureInfo("valid", revocation="ok"))
+    assert engine.analyze(exe, object(), heuristics=False) is None
     assert calls == []  # правила не запускались
 
     small = tmp_path / "small.exe"
     small.write_bytes(b"MZ" + b"\0" * 1000)
-    engine.analyze(small, object(), heuristics=False, revocation=False)
+    engine.analyze(small, object(), heuristics=False)
     assert calls == [small]  # мелкий файл — обычным путём
 
 
@@ -308,14 +309,14 @@ def test_unsigned_or_revoked_large_program_goes_full_way(tmp_path, monkeypatch):
     rule = SimpleNamespace(rule="Evil_Rule", namespace="x", meta={})
     monkeypatch.setattr(engine, "match_details", lambda rules, p, data=None: [rule])
     monkeypatch.setattr(engine, "inspect_signature", lambda p: SignatureInfo("unsigned"))
-    assert engine.analyze(exe, object(), heuristics=False, revocation=False) == "YARA: Evil_Rule"
+    assert engine.analyze(exe, object(), heuristics=False) == "YARA: Evil_Rule"
 
     monkeypatch.setattr(engine, "inspect_signature",
                         lambda p: SignatureInfo("valid", "Vendor", "embedded", cert="bb"))
     monkeypatch.setattr(engine, "trusted_fast",
-                        lambda p, info, revocation: SignatureInfo("revoked", "Vendor",
+                        lambda p, info: SignatureInfo("revoked", "Vendor",
                                                                   "embedded", "revoked", "bb"))
-    assert engine.analyze(exe, object(), heuristics=False, revocation=True) == \
+    assert engine.analyze(exe, object(), heuristics=False) == \
         "YARA: Evil_Rule [сертификат отозван]"
 
 
@@ -329,13 +330,14 @@ def test_revocation_is_asked_once_per_certificate(tmp_path, monkeypatch):
     monkeypatch.setattr(signature, "_cert_checked", {})
     info = signature.SignatureInfo("valid", "Vendor", "embedded", cert="cc")
     a, b = tmp_path / "a.exe", tmp_path / "b.exe"
-    assert signature.trusted_fast(a, info, True).revocation == "ok"
-    assert signature.trusted_fast(b, info, True).revocation == "ok"
+    assert signature.trusted_fast(a, info).revocation == "ok"
+    assert signature.trusted_fast(b, info).revocation == "ok"
     assert asked == [a]  # второй файл того же сертификата — без запроса
     other = replace(info, cert="dd")
-    signature.trusted_fast(b, other, True)
+    signature.trusted_fast(b, other)
     assert asked == [a, b]
-    assert signature.trusted_fast(a, info, False) is info and len(asked) == 2  # отзыв выключен
+    with pytest.raises(TypeError):
+        signature.trusted_fast(a, info, False)
 
 
 def test_check_stream_matches_check_files(tmp_path):

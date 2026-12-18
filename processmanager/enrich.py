@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Signal
 import userdata
 
 from scanner.heuristics import analyze_pe
-from scanner.signature import describe, inspect_signature
+from scanner.signature import REV_OK, VALID, describe, inspect_signature, trusted_fast
 
 CACHE_FILE = userdata.PROCESS_INFO_FILE  # папка конфигурации пользователя
 MAX_CACHE = 4000
@@ -40,7 +40,7 @@ class Enricher(QObject):
             st = os.stat(exe)
         except OSError:
             return None
-        return f"{exe}|{st.st_size}|{st.st_mtime_ns}"  # изменился файл: проверка повторится
+        return f"{exe}|{st.st_size}|{st.st_mtime_ns}|{int(time.time() // 3600)}"
 
     def peek(self, exe: str):
         """Готовый результат или None. Проверку не запускает."""
@@ -64,8 +64,11 @@ class Enricher(QObject):
 
     def _job(self, exe: str, key: str) -> None:
         try:
-            info = inspect_signature(Path(exe))
+            path = Path(exe)
+            info = trusted_fast(path, inspect_signature(path))
             sig_text, status = describe(info) or "—", info.status
+            if status == VALID and info.revocation != REV_OK:
+                status = "unknown"
         except Exception:
             sig_text, status = "—", ""
         packed = dotnet = False
@@ -78,6 +81,8 @@ class Enricher(QObject):
                 from diag.log import swallowed
                 swallowed("enrich: разбор PE")
         with self._lock:
+            if len(self._results) >= MAX_CACHE:
+                self._results.pop(next(iter(self._results)))
             self._results[key] = (sig_text, status, packed, dotnet)
             self._pending.discard(key)
             idle = not self._pending

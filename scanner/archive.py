@@ -88,7 +88,7 @@ def members(path: Path, data: bytes | None = None):
             yield info.filename, body
 
 
-def inspect(path: Path, data: bytes | None, rules) -> tuple[str | None, list[tuple]]:
+def inspect(path: Path, data: bytes | None, rules, *, evidence=None) -> tuple[str | None, list[tuple]]:
     """(причина по правилам YARA или None, [(имя, sha256, md5, размер)] вложенных файлов)."""
     if not is_archive(data, path):
         return None, []
@@ -99,6 +99,8 @@ def inspect(path: Path, data: bytes | None, rules) -> tuple[str | None, list[tup
                        hashlib.md5(body, usedforsecurity=False).hexdigest(), len(body)))
         if rules is not None:
             matches = match_details(rules, Path(name), data=body)
+            if evidence is not None and matches:
+                evidence.rules(matches)
             strong = [m for m in matches
                       if rule_tier(m) == STRONG]
             if strong:
@@ -112,14 +114,14 @@ def inspect(path: Path, data: bytes | None, rules) -> tuple[str | None, list[tup
     return review, hashes
 
 
-def pack(reason: str | None, path: Path, data: bytes | None, rules):
+def pack(reason: str | None, path: Path, data: bytes | None, rules, *, evidence=None):
     """Ответ рабочего процесса: причина как есть, либо ("members", причина, хэши), если у
     чистого на вид архива есть вложенные файлы для сверки с базами хэшей."""
     from scanner.engine import automatic_action
     if reason is not None and automatic_action(reason):
         return reason
     try:
-        found, hashes = inspect(path, data, rules)
+        found, hashes = inspect(path, data, rules, evidence=evidence)
     except Exception:  # noqa: BLE001 — сбой разбора архива не отменяет проверку самого файла
         from diag.log import swallowed
         swallowed("archive: разбор вложенных файлов")

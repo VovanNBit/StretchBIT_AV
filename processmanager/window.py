@@ -513,6 +513,12 @@ class ProcessWindow(QMainWindow):
         category_id = classify(p, bool(res and res.status == "match"))
         category = BY_ID.get(category_id)
         tip = category.title if category else ""
+        from scanner import risk
+        observed = risk.process_result(p.pid, p.created)
+        if observed is not None:
+            tip += ("\n" if tip else "") + (
+                f"Параллельная оценка процесса {observed.score}/100 · {observed.level}\n"
+                f"{observed.details()}. Только наблюдение.")
         if p.protected:
             tip += ("\n" if tip else "") + f"Защищён: {p.protect_reason or 'критический процесс Windows'}"
         elif p.sys_account:
@@ -825,6 +831,9 @@ class ProcessWindow(QMainWindow):
         self._scan_unavailable += res.status in ("denied", "error", "timeout")
         p, item = self.procs.get(key), self.items.get(key)
         if p and item:
+            if getattr(res, "risk_groups", ()):
+                from scanner import risk
+                risk.process(p.pid, p.created, memory=res.risk_groups)
             self._fill(item, p)
             if res.status == "match":
                 self._scan_matches.append(f"{p.name} (PID {p.pid}): {', '.join(res.matches)}")

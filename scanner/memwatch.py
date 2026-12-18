@@ -278,6 +278,8 @@ class MemWatch:
         if result is None or result.status not in ("match", "signed", "check", "tool"):
             return False
         level = "threat" if result.status == "match" else "suspicious"
+        from scanner import risk
+        risk.process(proc["pid"], proc.get("created"), memory=getattr(result, "risk_groups", ()))
         info = {"pid": proc["pid"], "name": proc["name"], "exe": proc.get("exe", ""),
                 "level": level, "matches": list(result.matches), "reason": reason,
                  "text": f"память: {result.text()} — {reason}"}

@@ -105,5 +105,10 @@ def run(operations, job):
             # Только имена правил/статус, не совпавшие строки или дамп процесса.
             result.matches = result.matches[:256]
             result.tiers = dict(list(result.tiers.items())[:256])
-            return asdict(result)
+            if getattr(result, "risk_groups", None):
+                from scanner import risk
+                risk.process(pid, item["created"], memory=result.risk_groups)
+            response = asdict(result)
+            response.pop("risk_groups", None)  # схема IPC остаётся прежней
+            return response
     raise ValueError("Неизвестная операция процесса")

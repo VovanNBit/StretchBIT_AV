@@ -411,7 +411,6 @@ class SettingsPage(_UiPage):
             self.lbl_ecores.setText("Недоступно: в этом процессоре нет энергоэффективных "
                                     "ядер (" + cpucores.describe() + ").")
         self.chk_ecores.setToolTip(ecore_text)
-        self.chk_revocation = child(ui, QCheckBox, "chkRevocation")
         self.locks = {key: child(ui, QCheckBox, name) for key, name in (
             ("lock/protection", "chkLockProtection"), ("lock/network", "chkLockNetwork"),
             ("lock/restore_point", "chkLockRestorePoint"), ("lock/sfc_dism", "chkLockSfcDism"),
@@ -442,7 +441,7 @@ class SettingsPage(_UiPage):
                      self.chk_on_top, self.cmb_theme, self.spn_threshold,
                      self.spn_workers, self.spn_interval,
                      self.chk_decoys, self.cmb_scan_mode, self.chk_ecores,
-                     self.chk_revocation, self.chk_launch, self.chk_stealer, self.chk_amsi,
+                     self.chk_launch, self.chk_stealer, self.chk_amsi,
                      self.chk_pslog, self.chk_pslog_all,
                      self.chk_schedule, self.cmb_schedule_kind, self.cmb_schedule_period,
                      self.time_schedule, *self.locks.values())
@@ -473,7 +472,6 @@ class SettingsPage(_UiPage):
         self.spn_interval.valueChanged.connect(lambda v: self._save("process/interval", v))
         self.cmb_scan_mode.currentIndexChanged.connect(self._on_scan_mode)
         self.chk_ecores.toggled.connect(lambda v: self._save("scan/ecores_only", v))
-        self.chk_revocation.toggled.connect(lambda v: self._save("scan/revocation", v))
         for key, box in self.locks.items():
             box.toggled.connect(lambda v, k=key: self._save(k, v))
         # сброс снимает и запреты: только после пароля
@@ -641,7 +639,6 @@ class SettingsPage(_UiPage):
         self.cmb_scan_mode.setCurrentIndex(self._modes.index(mode) if mode in self._modes else 1)
         self._show_mode_hint()
         self.chk_ecores.setChecked(cfg.get("scan/ecores_only") and self.chk_ecores.isEnabled())
-        self.chk_revocation.setChecked(cfg.get("scan/revocation"))
         for key, box in self.locks.items():
             box.setChecked(cfg.get(key))
         for widget in self._all:

@@ -57,15 +57,19 @@ def write_frame(stream, obj) -> None:
 
 
 def _handle(kind: str, path: Path, options: dict, rules):
+    from scanner import risk
     from scanner.engine import analyze, read_small
     from scanner.hashing import data_hashes, file_hashes
     if kind == "hash":
         return file_hashes(path)
     data = read_small(path, path.stat().st_size)  # до 32 МБ: одно чтение на все слои
+    evidence = risk.Evidence() if options.get("shadow") else None
     reason = analyze(path, rules, options.get("heuristics", True), options.get("threshold"),
-                     options.get("revocation"), data=data)
+                     data=data, evidence=evidence)
     from scanner import archive
-    reason = archive.pack(reason, path, data, rules)  # вложенные файлы ZIP (scanner/archive.py)
+    reason = archive.pack(reason, path, data, rules, evidence=evidence)
+    if evidence is not None:
+        reason = "shadow", reason, evidence.wire()
     if kind == "analyze":
         return reason
     return (data_hashes(data) if data is not None else file_hashes(path)), reason

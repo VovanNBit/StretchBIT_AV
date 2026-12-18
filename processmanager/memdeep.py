@@ -274,21 +274,23 @@ def _assess(report: MemoryReport) -> None:
 def assess_modules(modules: list[Module]) -> None:
     """Подписи модулей. Медленно: вызывать из фонового потока."""
     from pathlib import Path
-    from scanner.signature import describe, inspect_signature
+    from scanner.signature import REV_OK, VALID, describe, inspect_signature, trusted_fast
     cache: dict[str, tuple] = {}
     for m in modules:
         key = os.path.normcase(m.path)
         if key not in cache:
             try:
-                info = inspect_signature(Path(m.path))
-                cache[key] = (describe(info) or "—", info.status)
+                path = Path(m.path)
+                info = trusted_fast(path, inspect_signature(path))
+                status = "unknown" if info.status == VALID and info.revocation != REV_OK else info.status
+                cache[key] = (describe(info) or "—", status)
             except Exception:
                 cache[key] = ("—", "")
         m.sig, m.sig_status = cache[key]
         low = key.lower()
-        if m.sig_status == "invalid":
+        if m.sig_status in ("invalid", "revoked"):
             m.level = "suspicious"
-            m.reasons.append("подпись недействительна")
+            m.reasons.append("сертификат отозван" if m.sig_status == "revoked" else "подпись недействительна")
         elif m.sig_status == "unsigned":
             m.level = "check"
             m.reasons.append("нет подписи")

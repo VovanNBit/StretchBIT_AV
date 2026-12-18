@@ -185,6 +185,7 @@ class LaunchGuard:
         self._trace = None
         self._seen: dict[int, float] = {}  # pid → время создания (опрос)
         self._names: dict[int, str] = {}   # pid → имя (для цепочек: родитель уже мог выйти)
+        self._observations = {}
         self.checked = 0
         self.blocked = 0
         self._reported: set[tuple[str, str]] = set()  # (родитель, команда): не повторять
@@ -314,7 +315,9 @@ class LaunchGuard:
         from scanner import pool as scan_pool
         signatures, rules, whitelist = self._bases
         result = {}
-        for path, reason, error in scan_pool.check_files(paths, signatures, rules, whitelist):
+        self._observations.clear()
+        for path, reason, error in scan_pool.check_files(paths, signatures, rules, whitelist,
+                                                        observations=self._observations):
             result[path] = None if error is not None else reason
         return result
 
@@ -333,6 +336,7 @@ class LaunchGuard:
     def _check_existing(self, pids: list[int]) -> None:
         from analyzer.folderview import classify
         from processmanager import ntsnap
+        from scanner import risk
         exes: dict[str, list[int]] = {}
         for pid in pids:
             if self._own(pid, -1) or self._stop.is_set():
@@ -341,6 +345,10 @@ class LaunchGuard:
             if exe:
                 exes.setdefault(exe, []).append(pid)
         for exe, reason in self._verdict(list(exes)).items():
+            image = self._observations.get(exe)
+            if image is not None:
+                for pid in exes[exe]:
+                    risk.process(pid, risk.started(pid, exe), image=image)
             level, text = classify(reason)
             if level in ("threat", "suspicious"):
                 self._emit(level, {"pid": exes[exe][0], "name": os.path.basename(exe),
@@ -359,6 +367,8 @@ class LaunchGuard:
         import ownproc
         if ownproc.is_own_process(pid, exe):  # любая версия программы и её файлы
             return  # окно программы, её рабочие процессы и ядра из папки установки
+        from scanner import risk
+        created = risk.started(pid, exe)
         name = os.path.basename(exe)
         self._names[pid] = name
         parent = self._names.get(ppid, "")
@@ -377,6 +387,7 @@ class LaunchGuard:
             STORY.identify(pid, exe, cmdline)
             targets = [exe] + script_args(cmdline)
             verdicts = self._verdict(targets)
+            risk.process(pid, created, image=self._observations.get(exe))
             self.checked += 1
             for target in targets:
                 level, text = classify(verdicts.get(target))
@@ -410,6 +421,7 @@ class LaunchGuard:
                 signed = _signed(parent_exe) if parent_exe else None
                 key = (origin, " ".join(cmdline))
                 if encoded_suspicious(origin, signed) and key not in self._reported:
+                    risk.process(pid, created, behavior=15)
                     self._reported.add(key)
                     decoded = decode_command(cmdline)
                     self._emit("suspicious", {
@@ -418,6 +430,7 @@ class LaunchGuard:
                                 f"{origin or parent or 'неизвестный процесс'}: так прячут команды "
                                 f"загрузчики" + (f". Команда: {decoded}" if decoded else "")})
             if shadow_wipe(cmdline):
+                risk.process(pid, created, behavior=40)
                 origin, _parent_exe = real_parent(ppid)
                 key = ("shadow", origin, " ".join(cmdline))
                 if key not in self._reported:
@@ -430,6 +443,7 @@ class LaunchGuard:
                                 f"{' '.join(cmdline)[:200]}"})
             chain = chain_reason(parent, name)
             if chain:
+                risk.process(pid, created, behavior=15)
                 self._emit("suspicious", {"pid": pid, "name": name, "exe": exe, "text": chain,
                                           "killed": False})
         finally:
@@ -437,17 +451,9 @@ class LaunchGuard:
                 _resume(pid)
 
 
-_signed_cache: dict[str, bool] = {}
-
-
 def _signed(exe: str) -> bool:
-    if exe not in _signed_cache:
-        try:
-            from scanner.signature import VALID, inspect_signature
-            _signed_cache[exe] = inspect_signature(Path(exe)).status == VALID
-        except Exception:
-            _signed_cache[exe] = False
-    return _signed_cache[exe]
+    from scanner.signature import verified_image
+    return verified_image(Path(exe))
 
 
 def _psutil_process(pid: int):

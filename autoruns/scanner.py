@@ -10,7 +10,6 @@ from pathlib import Path
 from autoruns.model import Entry, raise_level
 from processmanager.origin import command_exe, disabled_names
 from scanner.engine import check_file
-from scanner.engine import revocation_enabled
 from scanner.signature import check_revocation, describe, inspect_signature
 import syscmd
 
@@ -409,8 +408,7 @@ def assess(e: Entry, ctx: Context) -> None:
         cached = ctx.cache.get(exe)
         if cached is None:
             sig = inspect_signature(Path(exe))
-            if revocation_enabled():
-                sig = check_revocation(Path(exe), sig)
+            sig = check_revocation(Path(exe), sig)
             verdict = ctx.verdicts.get(exe)
             if verdict is None:
                 try:

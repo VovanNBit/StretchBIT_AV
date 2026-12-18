@@ -104,13 +104,14 @@ def kernel_process(pid: int, ppid: int, exe: str) -> bool:
 @dataclass
 class MemResult:
     status: str  # clean | match | signed | check | tool | denied | timeout | error | kernel | own
-    # signed: совпадение в процессе с действительной подписью — скорее ложное
+    # signed: подпись образа проверена, происхождение кода в памяти не подтверждено
     matches: list[str] = field(default_factory=list)
     message: str = ""
     scanned: int = 0  # байт проверено
     cached: bool = False      # не сканировался: системный процесс не изменился (memcache)
     checked_at: float = 0.0   # когда проверен на самом деле (для cached)
     tiers: dict[str, str] = field(default_factory=dict)  # без строк/дампов памяти
+    risk_groups: tuple[str, ...] = ()
 
     def text(self) -> str:
         if self.status == "clean" and self.cached:
@@ -268,26 +269,27 @@ def match_status(found: list) -> str:
 def match_result(matches: list, scanned: int = 0) -> MemResult:
     """Оба режима памяти: исключения, очереди и тип вычисляются до потери метаданных."""
     active = [m for m in matches if not overrides.rule_disabled(m.rule)]
+    from scanner import risk
+    evidence = risk.Evidence()
+    evidence.rules(active)
     return MemResult(match_status(active), list(dict.fromkeys(m.rule for m in active)),
-                     scanned=scanned, tiers={f"{getattr(m, 'namespace', '')}:{m.rule}":
+                     scanned=scanned, risk_groups=tuple(sorted(evidence.groups)),
+                     tiers={f"{getattr(m, 'namespace', '')}:{m.rule}":
                                               rule_tier(m) for m in active})
 
 
 def by_signature(res: MemResult, exe: str) -> MemResult:
-    """Подпись программы процесса: совпадение у подписанной — «проверить» (signed), только
-    вторая очередь у подписанной — не учитывается (чисто)."""
+    """Подпись образа на диске не подтверждает происхождение кода в памяти."""
     if res.status not in ("match", "check", "tool") or not exe:
         return res
-    from scanner.signature import VALID, inspect_signature
+    from scanner.signature import VALID, REV_OK, inspect_signature, trusted_fast
     try:
-        valid = inspect_signature(Path(exe)).status == VALID
+        path = Path(exe)
+        info = trusted_fast(path, inspect_signature(path))
     except OSError:
         return res
-    if valid:
-        # Подпись снимает только явно вторую очередь, не слабое правило/инструмент.
-        second = bool(res.tiers) and all(tier == CONFIRM for tier in res.tiers.values())
-        res.status = "clean" if res.status == "check" and second else (
-            "signed" if res.status == "match" else res.status)
+    if info.status == VALID and info.revocation == REV_OK and res.status == "match":
+        res.status = "signed"
     return res
 
 

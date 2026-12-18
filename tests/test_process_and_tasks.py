@@ -39,6 +39,8 @@ def test_enricher_caches_results(tmp_path, monkeypatch):
     monkeypatch.setattr(enrich, "CACHE_FILE", tmp_path / "cache.json")
     monkeypatch.setattr(enrich, "inspect_signature",
                         lambda path: SignatureInfo("valid", "ACME", "embedded"))
+    monkeypatch.setattr(enrich, "trusted_fast",
+                        lambda path, info: SignatureInfo("valid", info.publisher, info.source, "ok"))
     exe = tmp_path / "a.exe"
     exe.write_bytes(b"MZ")
     enricher = enrich.Enricher(workers=1)

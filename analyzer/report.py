@@ -11,8 +11,7 @@ import pefile
 from scanner.features import entropy
 from scanner.heuristics import API_GROUPS, PEReport, analyze_pe, get_threshold
 from scanner.signature import SignatureInfo, check_revocation, inspect_signature
-from scanner import overrides
-from scanner.engine import revocation_enabled
+from scanner import overrides, risk
 from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner, weak_match
 from scanner.yara_policy import TOOL, match_kind, matches_kind
 from scanner.yara_engine import MAX_FILE_SIZE, match_details
@@ -296,6 +295,7 @@ class FileReport:
     verdict: str
     level: str  # threat | suspicious | clean | info
     code: CodeView | None = None
+    shadow: risk.Assessment | None = None
 
 
 # этапы анализа: (начало шкалы в процентах, название) — для progress(процент, этап)
@@ -324,9 +324,7 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
     notes, masquerade = _name_notes(path.name, ext, key, title)
 
     stage("signature")
-    signature = inspect_signature(path)
-    if revocation_enabled():
-        signature = check_revocation(path, signature)  # отозванный сертификат — не доверяем
+    signature = check_revocation(path, inspect_signature(path))
     whitelisted = sha256 in whitelist
     hash_match = stat.st_size > 0 and any(  # VirusShare: только MD5
         h in signatures and not overrides.hash_ignored(h) for h in (sha256, md5))
@@ -414,9 +412,19 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
         verdict, level = "Подозрительно: " + notes[0], "suspicious"
 
     code = build_code_view(path, key, ext, pe)
+    evidence = risk.Evidence(checked=("хэш",))
+    if hash_match and not overrides.file_excluded(sha256, "hash"):
+        evidence.sha256_hit = sha256 in signatures and not overrides.hash_ignored(sha256)
+        evidence.md5_hit = not evidence.sha256_hit
+    evidence.signed(signature)
+    if rules is not None and not yara_skipped and not overrides.file_excluded(sha256, "yara"):
+        evidence.rules(matches, tiers)
+    if heuristics.is_pe:
+        evidence.heuristics(heuristics)
+    shadow = None if whitelisted else risk.record_file(sha256, evidence, level, source="analyzer")
 
     return FileReport(
-        path=str(path), name=path.name, ext=ext, size=stat.st_size,
+        path=str(path), name=path.name, ext=ext, size=stat.st_size, shadow=shadow,
         created=_fmt_time(stat.st_ctime), modified=_fmt_time(stat.st_mtime),
         accessed=_fmt_time(stat.st_atime), type_key=key, file_type=title, notes=notes,
         md5=md5, sha1=sha1, sha256=sha256, entropy=entropy(head),

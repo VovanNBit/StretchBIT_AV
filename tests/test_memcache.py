@@ -66,8 +66,10 @@ def test_ordinary_apps_and_matches_not_cached(child, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="только Windows")
-def test_real_system_process_is_system():
+def test_real_system_process_is_system(monkeypatch):
     import os
+    from scanner import signature
+    monkeypatch.setattr(signature, "_revocation_code", lambda path, source: 0)
     exe = os.path.join(os.environ["SystemRoot"], "System32", "notepad.exe")
     assert memcache.is_system(SimpleNamespace(exe=exe, masq=False))
     assert not memcache.is_system(SimpleNamespace(exe=exe, masq=True))  # подделка имени

@@ -100,6 +100,11 @@ def _db() -> sqlite3.Connection | None:
     return conn
 
 
+def _certificate_version(version):
+    # Суточная граница только для решений, где проверялась подпись. Суффикс входит в MAC.
+    return f"{version}|cert={int(time.time() // 86400)}"
+
+
 def get(path, st: os.stat_result, version: str) -> tuple[str, str | None] | None:
     """(sha256, причина или None), если файл с тех пор не менялся и базы те же."""
     global _hits, _misses
@@ -117,7 +122,8 @@ def get(path, st: os.stat_result, version: str) -> tuple[str, str | None] | None
             except (sqlite3.Error, OverflowError, ValueError):
                 return None
             row = found and tuple(found)
-        if row and row[0] == st.st_size and row[1] == st.st_mtime_ns and row[2] == version \
+        if row and row[0] == st.st_size and row[1] == st.st_mtime_ns \
+                and (row[2] == version or row[2] == _certificate_version(version)) \
                 and row[5] == change_time(path) \
                 and row[6] == _mac(key, row[0], row[1], row[5], row[2], row[3], row[4]):
             _hits += 1
@@ -129,11 +135,14 @@ def get(path, st: os.stat_result, version: str) -> tuple[str, str | None] | None
 INT64 = 2 ** 63
 
 
-def put(path, st: os.stat_result, version: str, sha256: str, reason: str | None) -> None:
+def put(path, st: os.stat_result, version: str, sha256: str, reason: str | None,
+        *, certificate=False) -> None:
     # время изменения за пределами 64-битного числа SQLite (бывает у файлов с «битой» датой):
     # такой файл просто не кэшируется
     if not (-INT64 <= st.st_mtime_ns < INT64 and 0 <= st.st_size < INT64):
         return
+    if certificate:
+        version = _certificate_version(version)
     key = _key(path)
     ctime = change_time(path)
     mac = _mac(key, st.st_size, st.st_mtime_ns, ctime, version, sha256, reason)

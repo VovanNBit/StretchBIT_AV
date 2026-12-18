@@ -107,9 +107,7 @@ def explain_file(path: Path, signatures, rules) -> list[Hit]:
     if not raw:
         return []
     sig = inspect_signature(path)
-    from scanner.engine import revocation_enabled
-    if revocation_enabled():
-        sig = check_revocation(path, sig)
+    sig = check_revocation(path, sig)
     partner = ""
     if sig.status != VALID:
         found = signed_partner(path)

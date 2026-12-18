@@ -499,7 +499,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
                 self._schedule_due = 0.0
                 self._hide_schedule_bar()
             self.check_schedule()
-        elif key in ("scan/mode", "scan/ecores_only", "scan/revocation"):
+        elif key in ("scan/mode", "scan/ecores_only"):
             scan_pool.apply_settings()
 
     def apply_on_top(self, on: bool):

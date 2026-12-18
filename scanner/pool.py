@@ -24,9 +24,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from scanner import archive, cpucores, overrides, verdict_cache
-from scanner import media
-from scanner.engine import cache_version, finding, hash_verdict, revocation_enabled
+from scanner import media, risk
+from scanner.engine import cache_version, finding, hash_verdict, observe_file
 from scanner.heuristics import get_threshold
+from scanner.signature import REV_UNKNOWN
 from scanner.worker import read_frame, write_frame
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -315,10 +316,8 @@ def _configured_size() -> int:
 
 def apply_settings() -> None:
     """Перечитать режим проверки и «Только E-ядра» (после изменения настроек)."""
-    from scanner import engine
     from ui import settings as cfg
     cpucores.set_efficient_only(bool(cfg.get("scan/ecores_only")))
-    engine.set_revocation(bool(cfg.get("scan/revocation")))
     if _pool is not None:
         _pool.resize(_configured_size())
 
@@ -359,9 +358,34 @@ def privileged_retry(path, error, whitelist=None):
         return None, OSError(f"{error}; системная проверка недоступна: {denied}")
 
 
+def _complete(job, signatures, whitelist, version, observations=None):
+    """Единый разбор ответа для очереди и потока, включая раздельный расчёт хэшей."""
+    if "full" in job.parts:
+        (digest, md5), analyzed = job.parts["full"]
+    elif job.media:
+        (digest, md5), analyzed = job.parts["hash"], None
+    else:
+        (digest, md5), analyzed = job.parts["hash"], job.parts["analyze"]
+    evidence = risk.Evidence()
+    if isinstance(analyzed, tuple) and len(analyzed) == 3 and analyzed[0] == "shadow":
+        _, analyzed, signals = analyzed
+        evidence = risk.Evidence.from_wire(signals)
+    analyzed = archive.resolve(analyzed, signatures, hash_verdict)
+    reason = overrides.filter_reason(
+        digest, hash_verdict(job.st.st_size, digest, md5, signatures) or analyzed)
+    if version and evidence.revocation != REV_UNKNOWN:
+        verdict_cache.put(job.p, job.st, version, digest, reason, certificate=bool(evidence.signature))
+    excluded = whitelist and digest in whitelist
+    if not excluded:
+        assessment = observe_file(digest, evidence, reason, version)
+        if observations is not None:
+            observations[job.path] = assessment
+    return job.path, None if excluded else finding(reason, digest, job.p), None
+
+
 def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
                 heuristics: bool = True, cancel: threading.Event | None = None,
-                pool: ScanPool | None = None):
+                pool: ScanPool | None = None, *, observations=None):
     """Проверяет файлы в рабочих процессах. Генератор: (путь, причина или None, ошибка
     OSError или None) в порядке готовности. Ответ по неизменённым файлам берётся из кэша сразу.
 
@@ -370,7 +394,7 @@ def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
     pool = pool or get_pool()
     version = cache_version(signatures, rules, heuristics)
     options = {"heuristics": heuristics, "threshold": get_threshold(),
-               "revocation": revocation_enabled()}
+               "shadow": True}
     results: queue.Queue = queue.Queue()
     jobs: list[_Job] = []
     for path in paths:
@@ -387,6 +411,8 @@ def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
             cached = verdict_cache.get(p, st, version)
             if cached is not None:
                 digest, reason = cached
+                if observations is not None and not (whitelist and digest in whitelist):
+                    observations[str(path)] = risk.file_result(digest, version)
                 yield str(path), None if whitelist and digest in whitelist else finding(reason, digest, p), None
                 continue
         job = _Job(str(path), p, st)
@@ -433,18 +459,7 @@ def check_files(paths, signatures, rules, whitelist: set[str] | None = None,
                 reason, error = privileged_retry(job.path, job.error, whitelist)
                 yield job.path, reason, error
                 continue
-            if "full" in job.parts:
-                (digest, md5), analyzed = job.parts["full"]
-            elif job.media:
-                (digest, md5), analyzed = job.parts["hash"], None
-            else:
-                (digest, md5), analyzed = job.parts["hash"], job.parts["analyze"]
-            analyzed = archive.resolve(analyzed, signatures, hash_verdict)
-            reason = overrides.filter_reason(
-                digest, hash_verdict(job.st.st_size, digest, md5, signatures) or analyzed)
-            if version:
-                verdict_cache.put(job.p, job.st, version, digest, reason)
-            yield job.path, None if whitelist and digest in whitelist else finding(reason, digest, job.p), None
+            yield _complete(job, signatures, whitelist, version, observations)
     finally:
         for future in futures:
             future.cancel()  # отмена или выход из генератора: ждущие задачи не нужны
@@ -464,7 +479,7 @@ def check_stream(paths, signatures, rules, whitelist: set[str] | None = None,
     pool = pool or get_pool()
     version = cache_version(signatures, rules, heuristics)
     options = {"heuristics": heuristics, "threshold": get_threshold(),
-               "revocation": revocation_enabled()}
+               "shadow": True}
     window = window or max(16, pool.size * 8)
     results: queue.Queue = queue.Queue()
     inflight: dict[int, tuple[_Job, list[Future]]] = {}
@@ -536,18 +551,7 @@ def check_stream(paths, signatures, rules, whitelist: set[str] | None = None,
                 reason, error = privileged_retry(job.path, job.error, whitelist)
                 yield job.path, reason, error
                 continue
-            if "full" in job.parts:
-                (digest, md5), analyzed = job.parts["full"]
-            elif job.media:
-                (digest, md5), analyzed = job.parts["hash"], None
-            else:
-                (digest, md5), analyzed = job.parts["hash"], job.parts["analyze"]
-            analyzed = archive.resolve(analyzed, signatures, hash_verdict)
-            reason = overrides.filter_reason(
-                digest, hash_verdict(job.st.st_size, digest, md5, signatures) or analyzed)
-            if version:
-                verdict_cache.put(job.p, job.st, version, digest, reason)
-            yield job.path, None if whitelist and digest in whitelist else finding(reason, digest, job.p), None
+            yield _complete(job, signatures, whitelist, version)
     finally:
         for _, futures in inflight.values():
             for future in futures:

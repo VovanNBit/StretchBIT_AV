@@ -14,12 +14,11 @@ Suspicious, правила с низкой оценкой). Совпадение
 программой (DLL sideloading) — известный приём вредоносов.
 """
 import os
-import threading
 from pathlib import Path
 
 import pefile
 
-from scanner.signature import VALID, inspect_signature
+from scanner.signature import verified_image as _is_signed
 from scanner.yara_policy import (  # noqa: F401 — прежний API для потребителей и тестов
     CONFIRM, STRONG, WEAK, rule_tier, weak_match,
 )
@@ -27,24 +26,6 @@ from scanner.yara_policy import (  # noqa: F401 — прежний API для п
 PE_EXTS = (".exe", ".dll", ".sys", ".ocx", ".cpl", ".drv", ".scr", ".efi")
 MAX_SIBLINGS = 300            # в папках вроде System32 строки не ищем: слишком много файлов
 MAX_READ = 32 * 1024 * 1024   # сколько байт файла просматривается в поиске имён
-
-_lock = threading.Lock()
-_signed: dict[tuple[str, int, int], bool] = {}  # (путь, размер, mtime) -> подпись действительна
-
-
-def _is_signed(path: Path) -> bool:
-    try:
-        st = path.stat()
-    except OSError:
-        return False
-    key = (os.path.normcase(str(path)), st.st_size, st.st_mtime_ns)
-    with _lock:
-        if key in _signed:
-            return _signed[key]
-    valid = inspect_signature(path).status == VALID
-    with _lock:
-        _signed[key] = valid
-    return valid
 
 
 def imports(path: Path) -> set[str]:

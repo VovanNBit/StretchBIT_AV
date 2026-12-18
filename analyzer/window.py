@@ -298,11 +298,17 @@ class FileView(QWidget):
                         "для системных файлов нет.",
             "invalid": "Подпись есть, но недействительна: файл изменён после подписи "
                        "или издатель не доверенный.",
+            "revoked": "Сертификат отозван. Подпись не даёт доверия.",
         }.get(sig.status, "Проверка подписи недоступна в этой системе.")
         rows = [("Статус", STATUS_TEXT.get(sig.status, sig.status)),
                 ("Издатель", sig.publisher or "не определён"),
                 ("Источник подписи", SOURCE_TEXT.get(sig.source, "—")),
+                ("Проверка отзыва", {"ok": "Не отозван", "revoked": "Отозван",
+                                     "unknown": "Не удалось подтвердить"}.get(sig.revocation, "—")),
                 ("Пояснение", explain)]
+        if sig.driver_policy is not None:
+            rows.insert(-1, ("Политика подписи драйверов Windows",
+                             "Подтверждена" if sig.driver_policy else "Не подтверждена"))
         for key, value in rows:
             item = QTreeWidgetItem([key, value])
             if key == "Статус":
@@ -320,6 +326,14 @@ class FileView(QWidget):
             tree.addTopLevelItem(item)
             return item
 
+        if r.shadow is not None:
+            result = r.shadow
+            add("Параллельная оценка", f"{result.score}/100 · {result.level}",
+                result.details() + ". Учтены " + ", ".join(result.checked)
+                + ". Не влияет на действия защиты.", None)
+            if result.first or result.second:
+                add("Вклад YARA", f"I  +{result.first}/60     II  +{result.second}/25",
+                    "Сильные правила входят в I очередь. Остальные — во II.", None)
         add("Белый список", "Да" if r.whitelisted else "Нет",
             "Файл восстановлен пользователем" if r.whitelisted else "", MARK if r.whitelisted else None)
         add("База хэшей", "Совпадение" if r.hash_match else "Нет совпадений",

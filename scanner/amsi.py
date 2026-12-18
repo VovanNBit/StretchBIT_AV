@@ -92,15 +92,26 @@ def _decode(data: bytes) -> str:
 
 def scan_content(data: bytes, name: str = "", signatures=None, rules=None) -> Verdict:
     """Проверка содержимого скрипта (без канала — её же вызывают тесты)."""
+    from scanner import risk
+    evidence = risk.Evidence()
+    verdict = _check_content(data, name, signatures, rules, evidence)
+    # Содержимое буфера не отождествляем с файлом или его интерпретатором.
+    risk.record_file(None, evidence, verdict.level, source="amsi")
+    return verdict
+
+
+def _check_content(data, name, signatures, rules, evidence):
     if not data:
         return Verdict("clean")
     from scanner import overrides
     sha = hashlib.sha256(data).hexdigest()
     if signatures and sha in signatures and not overrides.hash_ignored(sha):
+        evidence.sha256_hit = True
         return Verdict("threat", "хэш содержимого в базе сигнатур")
     text = _decode(data)
     bypass = BYPASS_RE.search(text) or BYPASS_RE.search(squash(text))
     if bypass:
+        evidence.behavior = 40
         return Verdict("threat", f"попытка отключить AMSI («{bypass.group(0)[:60]}»)")
     if rules is None:
         return Verdict("clean")
@@ -115,6 +126,7 @@ def scan_content(data: bytes, name: str = "", signatures=None, rules=None) -> Ve
         matches += [m for m in match_details(rules, path, timeout=YARA_TIMEOUT, data=utf8)
                     if m.rule not in names]
     tiers = {id(m): rule_tier(m) for m in matches}
+    evidence.rules(matches, tiers)
     strong = [m.rule for m in matches if tiers[id(m)] == STRONG]
     if strong:
         return Verdict("threat", "правила YARA: " + ", ".join(strong[:5]))

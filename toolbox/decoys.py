@@ -460,8 +460,8 @@ def _exe(pid: int) -> str:
 
 def _signed(exe: str) -> bool:
     try:
-        from scanner.signature import VALID, inspect_signature
-        return inspect_signature(Path(exe)).status == VALID
+        from scanner.signature import guard_signed
+        return guard_signed(Path(exe))
     except Exception:
         return False
 

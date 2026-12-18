@@ -32,7 +32,6 @@ EXAMPLES = [
 def release_policy(monkeypatch):
     data = json.loads((ROOT / "signatures/release_overrides.json").read_text(encoding="utf-8"))
     monkeypatch.setattr(overrides, "load", lambda: data)
-    monkeypatch.setattr(engine, "_revocation", False)
     monkeypatch.setattr(engine, "inspect_signature", lambda path: SimpleNamespace(status="unsigned"))
     monkeypatch.setattr(engine, "_partner", lambda path: None)
     return data
@@ -230,7 +229,7 @@ def test_strong_evidence_still_wins_in_both_memory_modes(full, monkeypatch, tmp_
     path = tmp_path / "sample.yar"  # расширение не освобождает от сильного обнаружения
     path.write_bytes(data)
     monkeypatch.setattr(engine, "inspect_signature", lambda p: SimpleNamespace(status="unsigned"))
-    reason = engine.analyze(path, rules, heuristics=False, revocation=False)
+    reason = engine.analyze(path, rules, heuristics=False)
     assert reason.startswith("YARA: ") and "Strong" in reason
     assert engine.automatic_action(reason)
 
@@ -257,14 +256,16 @@ def test_signed_process_cannot_hide_weak_metadata_as_clean(monkeypatch):
     from processmanager import memscan
     from scanner import signature
 
-    monkeypatch.setattr(signature, "inspect_signature", lambda p: SimpleNamespace(status="valid"))
+    monkeypatch.setattr(signature, "inspect_signature", lambda p: signature.SignatureInfo("valid"))
+    monkeypatch.setattr(signature, "check_revocation", lambda p, sig: signature.SignatureInfo(
+        sig.status, revocation=signature.REV_OK))
     monkeypatch.setattr(overrides, "rule_confirm", lambda name: name == "ExplicitSecond")
     low = policy.RuleMatch("LowPriority", meta={"author": "Elastic Security", "severity": 1})
     result = memscan.by_signature(memscan.match_result([low]), r"C:\test\example.exe")
     assert result.status == "check"
     second = policy.RuleMatch("ExplicitSecond")
     result = memscan.by_signature(memscan.match_result([second]), r"C:\test\example.exe")
-    assert result.status == "clean"
+    assert result.status == "check" and result.matches == ["ExplicitSecond"]
 
 
 def test_journal_shows_tool_check_and_threat_separately(tmp_path, monkeypatch):
@@ -328,7 +329,7 @@ def test_same_rule_name_in_two_namespaces_cannot_hide_strong_metadata(tmp_path, 
     path = tmp_path / "example.txt"
     path.write_bytes(data)
     monkeypatch.setattr(engine, "inspect_signature", lambda p: SimpleNamespace(status="unsigned"))
-    assert engine.automatic_action(engine.analyze(path, rules, heuristics=False, revocation=False))
+    assert engine.automatic_action(engine.analyze(path, rules, heuristics=False))
     assert amsi.scan_content(data, rules=rules).level == "threat"
 
 

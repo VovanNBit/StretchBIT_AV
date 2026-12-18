@@ -14,11 +14,11 @@ from networkmonitor.domains import load_domains, load_ja3, looks_generated, look
 from networkmonitor.ioc import load_ip_blocklist
 from networkmonitor.tls import TlsEvent, TlsWatcher
 from scanner import exclusions
-from scanner.engine import check_file, revocation_enabled
+from scanner.engine import check_file
 from scanner.hashing import load_all_signatures
 from scanner.whitelist import trusted_hashes
 from processmanager.memscan import shared_rules
-from scanner.signature import VALID, check_revocation, describe, inspect_signature
+from scanner.signature import REV_OK, VALID, check_revocation, describe, inspect_signature
 from processmanager.story import STORY
 
 # правила, срабатывание которых у своей или подписанной программы — не повод пугать
@@ -97,7 +97,7 @@ class NetworkMonitor:
         self._rules = None
         self._reported: set[tuple] = set()
         self._verdicts: dict[tuple, str] = {}
-        self._sigs: dict[tuple, tuple[str, bool, str | None]] = {}  # текст, действ., издатель
+        self._sigs: dict[tuple, tuple[str, bool, str | None, float]] = {}  # текст, доверие, издатель, срок
         self._digests: dict[tuple, str] = {}
         self._excl: tuple[float, dict] = (0.0, {})
 
@@ -197,15 +197,17 @@ class NetworkMonitor:
             key = (exe, path.stat().st_mtime)
         except OSError:
             return "", False
-        if key not in self._sigs:
+        if key not in self._sigs or time.monotonic() >= self._sigs[key][3]:
+            if len(self._sigs) >= 4096:
+                self._sigs.clear()
+            expires = time.monotonic() + 300
             try:
                 info = inspect_signature(path)
-                if revocation_enabled():
-                    info = check_revocation(path, info)
-                valid = info.status == VALID
-                self._sigs[key] = (describe(info), valid, info.publisher if valid else None)
+                info = check_revocation(path, info)
+                valid = info.status == VALID and info.revocation == REV_OK
+                self._sigs[key] = (describe(info), valid, info.publisher if valid else None, expires)
             except Exception:
-                self._sigs[key] = ("", False, None)
+                self._sigs[key] = ("", False, None, expires)
         return self._sigs[key][:2]
 
     def program_key(self, exe: str) -> str:
@@ -298,6 +300,9 @@ class NetworkMonitor:
         else:
             pname, pexe = "", ""
         name, exe = name or pname, exe or pexe
+        from scanner import risk
+        if pid not in self._own:
+            risk.process(pid, created, network=35 if level == "critical" else 15)
         if rule in QUIET_RULES and self.quiet_reason(pid, name, exe):
             return
         verdict = self._verdict(exe)

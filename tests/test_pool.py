@@ -18,14 +18,20 @@ def test_pool_checks_small_and_split_files(tmp_path, monkeypatch):
     signatures = {hashlib.sha256(bad.read_bytes()).hexdigest(),
                   hashlib.md5(big.read_bytes()).hexdigest()}
     scan = pool.ScanPool(2)
+    observations = {}
     try:
         results = {p: (reason, error) for p, reason, error in pool.check_files(
-            [bad, big, clean, tmp_path / "missing.bin"], signatures, None, pool=scan)}
+            [bad, big, clean, tmp_path / "missing.bin"], signatures, None, pool=scan,
+            observations=observations)}
     finally:
         scan.shutdown()
     assert results[str(bad)] == ("hash match", None)
     assert results[str(big)] == ("hash match (MD5)", None)
     assert results[str(clean)] == (None, None)
+    assert observations[str(bad)].score == 100
+    assert observations[str(big)].score == 60
+    assert observations[str(clean)].score == 0
+    assert str(tmp_path / "missing.bin") not in observations
     assert isinstance(results[str(tmp_path / "missing.bin")][1], OSError)
 
 

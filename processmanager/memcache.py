@@ -41,7 +41,6 @@ class _Entry:
 
 _lock = threading.Lock()
 _entries: dict[tuple[int, float], _Entry] = {}
-_system_exes: dict[tuple, bool] = {}
 
 
 def exe_stamp(exe: str) -> tuple | None:
@@ -57,17 +56,9 @@ def is_system(p) -> bool:
     windir = os.environ.get("SystemRoot", r"C:\Windows").lower().rstrip("\\") + "\\"
     if not p.exe or getattr(p, "masq", False) or not p.exe.lower().startswith(windir):
         return False
-    stamp = exe_stamp(p.exe)
-    if stamp is None:
-        return False
-    if stamp not in _system_exes:
-        from pathlib import Path
-        from scanner.signature import VALID, inspect_signature
-        try:
-            _system_exes[stamp] = inspect_signature(Path(p.exe)).status == VALID
-        except OSError:
-            _system_exes[stamp] = False
-    return _system_exes[stamp]
+    from pathlib import Path
+    from scanner.signature import verified_image
+    return verified_image(Path(p.exe))
 
 
 def fingerprint(pid: int) -> str | None:

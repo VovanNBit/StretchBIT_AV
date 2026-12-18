@@ -1,37 +1,23 @@
 import re
 from pathlib import Path
 
-from scanner import media, overrides, verdict_cache
+from scanner import media, overrides, risk, verdict_cache
 from scanner.hashing import data_hashes, file_hashes
 from scanner.heuristics import analyze_pe, get_threshold
 from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner, weak_match
 from scanner.yara_engine import match_details, rules_version
 from scanner.yara_policy import TOOL, matches_kind
-from scanner.signature import (INVALID, REVOKED, UNSIGNED, VALID, check_revocation, trusted_fast,
-                               inspect_signature)
+from scanner.signature import (INVALID, REVOKED, REV_OK, REV_UNKNOWN, UNSIGNED, VALID,
+                               check_revocation, trusted_fast, inspect_signature)
 
-ENGINE_VERSION = "12"  # единая политика YARA и отдельный тип «инструмент»
+ENGINE_VERSION = "13"  # обязательная проверка отзыва
 # файлы до этого размера читаются один раз: хэши, YARA и эвристика берут байты из памяти
 ONE_READ_LIMIT = 32 * 1024 * 1024  # меняется вместе с логикой проверки: старые вердикты в кэше не годятся
 
-# проверять отзыв сертификата, прежде чем по подписи признать срабатывание ложным
-# (настройка scan/revocation; нужен интернет, без связи подпись считается как раньше)
-_revocation = True
-
-
-def set_revocation(on: bool) -> None:
-    global _revocation
-    _revocation = bool(on)
-
-
-def revocation_enabled() -> bool:
-    return _revocation
-
-
-def _trusted_signature(p: Path, sig, revocation: bool):
-    """Подпись, которой можно снять срабатывание: действительна и сертификат не отозван."""
-    if sig.status == VALID and revocation:
-        sig = check_revocation(p, sig)
+def _trusted_signature(p: Path, evidence):
+    sig = check_revocation(p, inspect_signature(p))
+    if evidence is not None:
+        evidence.signed(sig)
     return sig
 
 
@@ -55,8 +41,7 @@ def cache_version(signatures, rules, heuristics: bool = True) -> str | None:
     if hashes is None or ruleset is None:
         return None
     threshold = get_threshold() if heuristics else "-"
-    return (f"{ENGINE_VERSION}|{hashes}|{ruleset}|{overrides.version()}|{threshold}"
-            f"|{int(_revocation)}")
+    return f"{ENGINE_VERSION}|{hashes}|{ruleset}|{overrides.version()}|{threshold}"
 
 
 class Finding(str):
@@ -89,6 +74,7 @@ def check_file(p: Path, signatures, rules=None,
         if cached is not None:
             digest, reason = cached
             return None if whitelist and digest in whitelist else finding(reason, digest, p)
+    evidence = risk.Evidence()
     kind = media.plain_media(p, st.st_size)  # видео и аудио: без YARA и эвристики
     if kind and st.st_size > media.MEDIA_HASH_LIMIT:
         digest, reason = "", None  # крупный медиафайл целиком не читается
@@ -100,9 +86,9 @@ def check_file(p: Path, signatures, rules=None,
         found = hash_verdict(st.st_size, digest, md5, signatures)
         if found is None and not kind:
             from scanner import archive
-            found = analyze(p, rules, heuristics, data=data)
+            found = analyze(p, rules, heuristics, data=data, evidence=evidence)
             # вложенные файлы ZIP: правила — сразу, хэши сверяются с базами здесь же
-            found = archive.resolve(archive.pack(found, p, data, rules), signatures,
+            found = archive.resolve(archive.pack(found, p, data, rules, evidence=evidence), signatures,
                                     hash_verdict)
         reason = overrides.filter_reason(digest, found)
     after = p.stat()
@@ -110,9 +96,22 @@ def check_file(p: Path, signatures, rules=None,
                               value.st_mtime_ns, value.st_ctime_ns)
     if identity(st) != identity(after):
         raise OSError("Файл изменился во время проверки; нужна повторная проверка")
-    if version:
-        verdict_cache.put(p, st, version, digest, reason)
+    if version and evidence.revocation != REV_UNKNOWN:
+        verdict_cache.put(p, st, version, digest, reason, certificate=bool(evidence.signature))
+    if digest:
+        observe_file(digest, evidence, reason, version)
     return finding(reason, digest, p)
+
+
+def observe_file(digest, evidence, reason, version=None):
+    """Только после проверки стабильности файла и применения локальных исключений."""
+    evidence.checked += ("хэш",)
+    # Совпадение хэша вложения не означает совпадения хэша самого архива.
+    evidence.md5_hit = reason == "hash match (MD5)"
+    evidence.sha256_hit = reason == "hash match"
+    if evidence.groups and overrides.file_excluded(digest, "yara"):
+        evidence.groups = frozenset()
+    return risk.record_file(digest, evidence, reason_level(reason) if reason else "clean", version=version)
 
 
 def hash_verdict(size: int, digest: str, md5: str, signatures) -> str | None:
@@ -256,19 +255,20 @@ def _large_program(p: Path, data: bytes | None) -> bool:
 
 
 def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = None,
-            revocation: bool | None = None, data: bytes | None = None) -> str | None:
+            *, data: bytes | None = None, evidence: risk.Evidence | None = None) -> str | None:
     """Слои без хэшей: YARA, эвристика PE, подпись и связь с подписанной программой.
     Выполняется и в рабочих процессах (scanner.pool), поэтому настройки передаются явно."""
     threshold = get_threshold() if threshold is None else threshold
-    revocation = _revocation if revocation is None else revocation
     sig = None
     partner = False  # False: связь ещё не искали
     if _large_program(p, data):
         # Быстрый путь. При действительной подписи совпадения YARA и эвристика всё равно
         # отбрасываются (ниже), а YARA — 88% времени проверки файла: крупную подписанную
         # программу правилами не проверяем. Отозванный сертификат — обычный путь.
-        sig = trusted_fast(p, inspect_signature(p), revocation)
-        if sig.status == VALID:
+        sig = trusted_fast(p, inspect_signature(p))
+        if evidence is not None:
+            evidence.signed(sig)
+        if sig.status == VALID and sig.revocation == REV_OK and sig.driver_policy is not False:
             return None
     # Вторая очередь даёт «проверить». Только сильное правило или хэш разрешает
     # автоматическое действие: сочетание слабых/эвристических признаков этого не меняет.
@@ -281,11 +281,13 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
             # кроме http — это способ запуска, а не признак вредоноса
             matches = [m for m in matches if not m.rule.startswith("Methodology_")]
         tiers = {id(m): rule_tier(m) for m in matches}
+        if evidence is not None:
+            evidence.rules(matches, tiers)
         confirm = [m.rule for m in matches if tiers[id(m)] == CONFIRM]
         confirm_kind = matches_kind([m for m in matches if tiers[id(m)] == CONFIRM])
         first = [m for m in matches if tiers[id(m)] != CONFIRM]
         if first:
-            sig = sig or _trusted_signature(p, inspect_signature(p), revocation)
+            sig = sig or _trusted_signature(p, evidence)
             names = ", ".join(m.rule for m in first)
             also = f" (подтверждают: {', '.join(confirm)})" if confirm else ""
             strong = any(tiers[id(m)] == STRONG for m in first)
@@ -304,8 +306,10 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
                     return prefix + names + also
     if heuristics:
         report = analyze_pe(p, data)
+        if evidence is not None:
+            evidence.heuristics(report)
         if report.score >= threshold:
-            sig = sig or _trusted_signature(p, inspect_signature(p), revocation)
+            sig = sig or _trusted_signature(p, evidence)
             if sig.status == VALID:
                 return None  # подписан доверенным издателем: эвристику не применяем
             if partner is False:
@@ -323,7 +327,7 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
         # действительной подписи самого файла — не учитывается. Библиотека подписанной
         # программы — тоже «проверить»: подпись соседа снимает подозрение, но подмену
         # библиотеки не исключает (пожелание 15.11.2026: проверку довести до конца)
-        sig = sig or _trusted_signature(p, inspect_signature(p), revocation)
+        sig = sig or _trusted_signature(p, evidence)
         if sig.status != VALID:
             if partner is False:
                 partner = _partner(p)
