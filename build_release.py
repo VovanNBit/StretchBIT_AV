@@ -1,9 +1,12 @@
-"""Сборка: python build_release.py [--zip] [--installer] [--sign] [--no-windivert] [--isolated]
+"""Сборка: python build_release.py [--test | --release] [--zip] [--installer] [--sign] [--no-windivert] [--isolated]
+
+--test собирает только тестовую редакцию, --release только релизную. Без них
+обе редакции используют один запуск PyInstaller.
 
 --isolated создаёт подкаталоги версии в dist и release без импорта локальных отметок
 и исключений. Сначала подготовить SDK через tools/build_native_bridge.py.
 
-1. PyInstaller по StretchBIT.spec → dist/StretchBIT: StretchBIT.exe и папка app со всем остальным.
+1. PyInstaller по StretchBIT.spec → dist/StretchBIT (для --test сразу dist/StretchBIT-test).
 2. Рядом кладутся ядра VPN (vpn/bin), инструменты декомпилятора (tools/bin) и из signatures —
    только файлы из Git (release_exclusions.json, release_overrides.json). Скачанных баз в
    сборке нет: первый запуск сразу их обновляет (db/last_update = 0). Файлов этого
@@ -35,6 +38,7 @@
 Журналы, карантин, кэш в сборку не попадают; настройки, журнал действий, профили VPN и пароль
 администратора — в %APPDATA%\\StretchBitConfiguration[-test] (userdata.py), не в папке программы.
 """
+import argparse
 import glob
 import hashlib
 import json
@@ -58,6 +62,24 @@ def output_dir():
 
 
 EDITIONS = {"release": NAME, "test": f"{NAME}-test"}   # версия → папка в dist
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Сборка StretchBIT. По умолчанию собираются обе редакции.",
+                                     allow_abbrev=False)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--test", dest="edition", action="store_const", const="test",
+                       help="только тестовая редакция")
+    group.add_argument("--release", dest="edition", action="store_const", const="release",
+                       help="только релизная редакция")
+    parser.add_argument("--zip", action="store_true", help="создать ZIP")
+    parser.add_argument("--installer", action="store_true", help="создать установщик Inno Setup")
+    parser.add_argument("--isolated", action="store_true", help="каталоги версии без импорта локальных отметок")
+    parser.add_argument("--sign", action="store_true", help="подписать EXE и библиотеки AMSI")
+    parser.add_argument("--no-windivert", action="store_true", help="собрать без WinDivert")
+    return parser.parse_args()
+
+
 def _installed_test() -> Path:
     """Установленная тестовая версия: Program Files (с 1.0.0) или прежнее C:\\Utils."""
     new = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / f"{NAME}-test"
@@ -147,10 +169,13 @@ def build_amsi() -> None:
                    cwd=ROOT)
 
 
-def run_pyinstaller() -> None:
+def run_pyinstaller(edition: str) -> Path:
+    # Аргументы после -- получает сам spec. Имя EXE у обеих редакций одинаковое.
+    spec_args = ["--", "--test"] if edition == "test" else []
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                     "--distpath", str(DIST.parent), "--workpath", str(ROOT / "build" / "pyinstaller"),
-                    str(ROOT / "StretchBIT.spec")], check=True, cwd=ROOT)
+                    str(ROOT / "StretchBIT.spec"), *spec_args], check=True, cwd=ROOT)
+    return DIST.parent / EDITIONS[edition]
 
 
 def copy_vpn_cores(app: Path) -> None:
@@ -265,15 +290,15 @@ def write_sums(files: list[Path]) -> Path:
     return out
 
 
-def make_editions() -> dict[str, Path]:
-    """dist/StretchBIT → релизная; её копия dist/StretchBIT-test → тестовая."""
+def make_editions(source: Path, editions: tuple[str, ...]) -> dict[str, Path]:
+    """Копировать готовую папку только при сборке сразу двух редакций."""
     folders = {}
-    for edition, folder in EDITIONS.items():
-        target = DIST.parent / folder
-        if target != DIST:
+    for edition in editions:
+        target = source.parent / EDITIONS[edition]
+        if target != source:
             if target.exists():
                 shutil.rmtree(target)
-            shutil.copytree(DIST, target)
+            shutil.copytree(source, target)
         (target / "app" / "edition.txt").write_text(edition, encoding="utf-8")
         (target / "app" / "install-mode.json").write_text(
             '{"installed_with_service": false}\n', encoding="utf-8")
@@ -364,7 +389,9 @@ def make_installer(folder: Path, edition: str) -> Path:
 
 
 def main() -> None:
-    if "--installer" in sys.argv and find_iscc() is None:
+    args = parse_args()
+    editions = (args.edition,) if args.edition else tuple(EDITIONS)
+    if args.installer and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     check_windivert()
     from tools import package_decompiler
@@ -374,22 +401,24 @@ def main() -> None:
         merge_test_exclusions()
     output_dir().mkdir(exist_ok=True, parents=True)
     build_amsi()
-    run_pyinstaller()
-    copy_vpn_cores(DIST / "app")
-    copy_decompilers(DIST / "app")
-    copy_signatures(DIST / "app")
-    copy_windivert(DIST / "app")
-    sign([DIST / f"{NAME}.exe", *sorted((DIST / "app" / "native" / "amsi" / "bin").glob("*.dll"))])
+    source = run_pyinstaller(editions[0])
+    app = source / "app"
+    copy_vpn_cores(app)
+    copy_decompilers(app)
+    copy_signatures(app)
+    copy_windivert(app)
+    sign([source / f"{NAME}.exe", *sorted((app / "native" / "amsi" / "bin").glob("*.dll"))])
     made = []
-    for edition, folder in make_editions().items():
+    for edition, folder in make_editions(source, editions).items():
         package_decompiler.verify(folder / "app")
-        prepare_archive(folder)  # dist тоже пригоден для первого архивного запуска
+        if args.zip:
+            made.append(make_zip(folder))  # уже включает prepare_archive
+            print("Архив:", made[-1])
+        else:
+            prepare_archive(folder)  # dist тоже пригоден для первого архивного запуска
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
         print(f"Готово ({edition}): {folder} ({size:.0f} МБ)")
-        if "--zip" in sys.argv:
-            made.append(make_zip(folder))
-            print("Архив:", made[-1])
-        if "--installer" in sys.argv:
+        if args.installer:
             installer = make_installer(folder, edition)
             sign([installer])
             made.append(installer)

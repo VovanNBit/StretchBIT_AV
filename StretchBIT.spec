@@ -1,4 +1,4 @@
-# Сборка StretchBIT в папку dist/StretchBIT (PyInstaller 6+). Запускать через build_release.py:
+# Сборка в dist/StretchBIT или dist/StretchBIT-test (PyInstaller 6+). Запускать через build_release.py:
 # он ещё кладёт рядом ядра VPN и базы и упаковывает архив.
 #
 # contents_directory="app" — рядом с .exe только папка app, в ней всё остальное: библиотеки,
@@ -99,4 +99,5 @@ exe = EXE(
     upx=False,
     contents_directory="app",
 )
-coll = COLLECT(exe, a.binaries, a.datas, name=appinfo.APP_NAME, upx=False)
+folder = appinfo.APP_NAME + ("-test" if "--test" in sys.argv[1:] else "")
+coll = COLLECT(exe, a.binaries, a.datas, name=folder, upx=False)
