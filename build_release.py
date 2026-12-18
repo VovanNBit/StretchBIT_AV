@@ -2,6 +2,7 @@
 
 --test собирает только тестовую редакцию, --release только релизную. Без них
 обе редакции используют один запуск PyInstaller.
+--riz_source создаёт только архив исходников Rizin и rz-ghidra.
 
 --isolated создаёт подкаталоги версии в dist и release без импорта локальных отметок
 и исключений. Сначала подготовить SDK через tools/build_native_bridge.py.
@@ -77,7 +78,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--isolated", action="store_true", help="каталоги версии без импорта локальных отметок")
     parser.add_argument("--sign", action="store_true", help="подписать EXE и библиотеки AMSI")
     parser.add_argument("--no-windivert", action="store_true", help="собрать без WinDivert")
-    return parser.parse_args()
+    parser.add_argument("--riz_source", action="store_true", help="только архив исходников Rizin и rz-ghidra")
+    args = parser.parse_args()
+    if args.riz_source and (args.edition or args.zip or args.installer or args.sign or args.no_windivert):
+        parser.error("--riz_source запускается отдельно, допустим только дополнительный флаг --isolated")
+    return args
 
 
 def _installed_test() -> Path:
@@ -390,11 +395,18 @@ def make_installer(folder: Path, edition: str) -> Path:
 
 def main() -> None:
     args = parse_args()
+    from tools import package_decompiler
+    if args.riz_source:
+        package_decompiler.prepare_sources()
+        output_dir().mkdir(exist_ok=True, parents=True)
+        archive = package_decompiler.source_archive(output_dir() / f"{NAME}-{appinfo.VERSION}-rizin-source.zip")
+        print("Исходники:", archive)
+        print("Хэши:", write_sums([archive]))
+        return
     editions = (args.edition,) if args.edition else tuple(EDITIONS)
     if args.installer and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     check_windivert()
-    from tools import package_decompiler
     package_decompiler.prepare()
     if not ISOLATED:
         merge_test_baseline()
@@ -424,7 +436,6 @@ def main() -> None:
             made.append(installer)
             print("Установщик:", installer)
     if made:
-        made.append(package_decompiler.source_archive(output_dir() / f"{NAME}-{appinfo.VERSION}-rizin-source.zip"))
         print("Хэши:", write_sums(made))
 
 

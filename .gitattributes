@@ -1,0 +1,2 @@
+# The checked SHA-256 and git apply both use the original patch bytes.
+tools/ghidra_recovery.patch text eol=lf

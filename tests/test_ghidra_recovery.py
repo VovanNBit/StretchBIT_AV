@@ -14,7 +14,7 @@ from tools.build_native_bridge import ROOT
 pytestmark = pytest.mark.skipif(not rizin.recovery_available(), reason="нужна сборка ghidra-recovery")
 
 
-def decode(tmp_path, raw, budget=0):
+def decode(tmp_path, raw, budget=0, *, recovery_only=False):
     p = tmp_path / "input.bin"
     p.write_bytes(bytes.fromhex(raw))
     sdk = rizin.RECOVERY_SDK
@@ -26,12 +26,32 @@ def decode(tmp_path, raw, budget=0):
                 "e ghidra.lang=x86:LE:32:default:windows", "af @ 0x1000", "pdgj @ 0x1000",
                 "e ghidra.recover=true", f"e ghidra.partiallimit={budget}", "pdgj @ 0x1000",
                 "e ghidra.recover=false", "e ghidra.partiallimit=0", "pdgj @ 0x1000"]
+    if recovery_only:
+        commands = commands[:4] + commands[5:8]
     result = subprocess.run([cwd / "rizin.exe", "-NN", "-q", "-a", "x86", "-b", "32", "-m", "0x1000",
                              "-e", "scr.color=0", "-e", "pdb.autoload=0", "-c", "; ".join(commands), p],
                             cwd=cwd, env=env, capture_output=True, timeout=30, check=True)
-    before, after, reset = [json.loads(row) for row in result.stdout.splitlines() if row.strip()]
+    rows = [json.loads(row) for row in result.stdout.splitlines() if row.strip()]
+    if recovery_only:
+        assert len(rows) == 1
+        return rows[0]
+    before, after, reset = rows
     assert before.get("code") == reset.get("code") and before.get("errors") == reset.get("errors")
     return before, after
+
+
+@pytest.mark.parametrize("end", ["b8 2a 00 00 00 c3", "85 c0 74 01 40 c3"])
+def test_long_fallthrough_ending_in_control_flow_is_not_cut(tmp_path, end):
+    old, new = decode(tmp_path, "40 " * 600 + end)
+    assert new["code"] == old["code"] and "Partial result" not in new["code"]
+
+
+def test_proven_overflow_preserves_partial_listing_and_diagnostic(tmp_path):
+    # Только восстановление. Обычный проход здесь строил бы 100 000 инструкций.
+    new = decode(tmp_path, "40 " * 100001 + "c3", recovery_only=True)
+    assert "Partial result: Flow exceeded maximum allowable instructions" in new["code"]
+    assert "Retried with a 256 instruction budget" in new["code"]
+    assert "halt_missing(" in new["code"] and "halt_baddata(" not in new["code"]
 
 
 @pytest.mark.parametrize("prefix,addresses", [

@@ -90,7 +90,8 @@ def hexdump(data: bytes, base: int = 0) -> str:
 
 
 def read_text(path: Path) -> tuple[str, str]:
-    data = path.read_bytes()[:MAX_TEXT_BYTES]
+    with path.open("rb") as stream:
+        data = stream.read(MAX_TEXT_BYTES)
     if data.startswith(b"\xef\xbb\xbf"):
         return data.decode("utf-8-sig", "replace"), "UTF-8 с BOM"
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):

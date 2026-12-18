@@ -61,8 +61,7 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats):
         return target
 
     def sources(path):
-        path.write_bytes(b"sources")
-        return path
+        pytest.fail("Обычная сборка не должна создавать архив исходников")
 
     monkeypatch.setattr(build.subprocess, "run", compile_app)
     monkeypatch.setattr(build, "find_iscc", lambda: "ISCC.exe")
@@ -93,3 +92,34 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats):
     sums = (out / "SHA256SUMS").read_text().splitlines()
     assert sorted(sums) == sorted(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}"
                                   for f in out.iterdir() if f.name != "SHA256SUMS")
+
+
+def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["build_release.py", "--riz_source"])
+    monkeypatch.setattr(build, "output_dir", lambda: tmp_path)
+    checked = []
+    monkeypatch.setattr(package_decompiler, "prepare_sources", lambda: checked.append(True))
+    monkeypatch.setattr(package_decompiler, "prepare", lambda: pytest.fail("Запущена компиляция"))
+    old = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}.zip"
+    old.write_bytes(b"app")
+    build.write_sums([old])
+
+    def sources(path):
+        path.write_bytes(b"source")
+        return path
+
+    monkeypatch.setattr(package_decompiler, "source_archive", sources)
+    build.main()
+    archive = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}-rizin-source.zip"
+    assert checked == [True] and old.read_bytes() == b"app"
+    assert archive.read_bytes() == b"source"
+    assert sorted((tmp_path / "SHA256SUMS").read_text().splitlines()) == sorted(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in (old, archive))
+
+
+@pytest.mark.parametrize("flag", ["--test", "--release", "--zip", "--installer", "--sign", "--no-windivert"])
+def test_riz_source_is_separate(monkeypatch, flag):
+    monkeypatch.setattr(sys, "argv", ["build_release.py", "--riz_source", flag])
+    with pytest.raises(SystemExit) as exc:
+        build.parse_args()
+    assert exc.value.code == 2

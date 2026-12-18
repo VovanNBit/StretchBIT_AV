@@ -260,3 +260,43 @@ def test_initial_walk_is_chunked_not_a_blocking_complete_scan(tmp_path):
     assert len(mon._pending) == 64
     assert mon._seed_pending(existing) is None
     assert len(mon._pending) == 65
+
+
+def test_busy_lane_reuses_size_until_next_write(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    mon = make_monitor(tmp_path, settle=0)
+    pool = SimpleNamespace(submit=lambda *_a, **_kw: Future())
+    pools = dict.fromkeys(monitor.SCAN_SLOTS, pool)
+    active = {}
+    stat = Mock(return_value=SimpleNamespace(st_size=1))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        for i in range(20):
+            for j in range(64):
+                mon._pending[tmp_path / str(i * 64 + j)] = (0, 0)
+            mon._dispatch_ready(pools, active)
+    assert len(active) == 2 and len(mon._pending) == 1278 and stat.call_count == 1280
+    changed = next(iter(mon._pending))
+    mon._enqueue(changed)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", lambda p: SimpleNamespace(st_size=monitor.LARGE_FILE_SIZE))
+        mon._dispatch_ready(pools, active)
+    assert active[changed][1] == "large"
+
+
+def test_seed_limit_pauses_iterator_but_accepts_live_events(tmp_path, monkeypatch):
+    mon = make_monitor(tmp_path)
+    monkeypatch.setattr(monitor, "SEED_LIMIT", 2)
+    files = [tmp_path / str(i) for i in range(4)]
+    for p in files:
+        p.touch()
+    existing = iter(files)
+    assert mon._seed_pending(existing) is existing
+    mon._enqueue(files[-1])
+    assert mon._seed_pending(existing) is existing
+    assert list(mon._pending) == [files[0], files[1], files[3]]
+    assert next(existing) == files[2]

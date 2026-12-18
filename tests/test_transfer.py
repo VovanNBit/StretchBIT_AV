@@ -149,3 +149,71 @@ def test_installer_takes_data_before_removal():
     for action in ("RemoveLegacy(Old, False)", "RemoveLegacy(X86, True)", "RemoveOther();"):
         assert body.index("RequestTransfer();") < body.index("except") < body.index("exit;") < body.index(action)
     assert "transfer_from.txt" in text and "quarantine_data" in text
+
+
+@pytest.mark.parametrize("stamp", ["", "install1"])
+def test_failed_copy_is_not_published_and_can_be_retried(dirs, monkeypatch, stamp):
+    src, dst, root, saved = dirs
+    (src / "settings.ini").write_bytes(b"fresh")
+    (src / "whitelist.json").write_bytes(b"[]")
+    dst.mkdir()
+    if stamp:
+        (dst / "settings.ini").write_bytes(b"old")
+        (dst / transfer.DONE).write_bytes(b"prior")
+
+    def fail_copy(source, partial, **kwargs):
+        (partial / "whitelist.json").write_bytes(b"[]")
+        raise transfer.shutil.Error([(str(source / "settings.ini"), str(partial), "locked")])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transfer.shutil, "copytree", fail_copy)
+        assert "locked" in transfer.transfer(src, dst, root, stamp)[0]
+    assert not saved and not (dst / "whitelist.json").exists()
+    if stamp:
+        assert (dst / transfer.DONE).read_bytes() == b"prior"
+        assert (dst / "settings.ini").read_bytes() == b"old"
+    else:
+        assert not list(dst.iterdir())
+    transfer.transfer(src, dst, root, stamp)
+    assert (dst / "settings.ini").read_bytes() == b"fresh"
+    assert (dst / transfer.DONE).read_text() == (stamp or "auto")
+    assert saved == ["whitelist.json"]
+
+
+@pytest.mark.parametrize("fail_at", ["backup", "install", "marker"])
+def test_transfer_rolls_back_renames(dirs, monkeypatch, fail_at):
+    src, dst, root, saved = dirs
+    (src / "whitelist.json").write_bytes(b"[]")
+    dst.mkdir()
+    for name in ("settings.ini", "keep.txt"):
+        (src / name).write_bytes(b"new")
+        (dst / name).write_bytes(b"old")
+    original = transfer.os.replace
+    calls = []
+
+    def interrupted(a, b):
+        step = "backup" if a.parent == dst else "marker" if b.name == transfer.DONE else "install"
+        if "failed" not in calls and step == fail_at and (step == "marker" or step in calls):
+            calls.append("failed")
+            raise PermissionError("locked")
+        calls.append(step)
+        original(a, b)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transfer.os, "replace", interrupted)
+        assert "locked" in transfer.transfer(src, dst, root, "replace1")[0]
+    assert not (dst / transfer.DONE).exists() and not saved
+    for name in ("settings.ini", "keep.txt"):
+        assert (dst / name).read_bytes() == b"old"
+    transfer.transfer(src, dst, root, "replace1")
+    assert (dst / "settings.ini").read_bytes() == b"new"
+    assert saved == ["whitelist.json"]
+
+
+def test_transfer_logs_deferred_mirror_when_service_not_connected(dirs, monkeypatch):
+    src, dst, root, _ = dirs
+    (src / "whitelist.json").write_bytes(b"[]")
+    monkeypatch.setattr(trustseal, "saved", lambda p: False)
+    lines = transfer.transfer(src, dst, root)
+    assert (dst / "whitelist.json").read_bytes() == b"[]"
+    assert any("защищённая копия не обновлена" in line for line in lines)

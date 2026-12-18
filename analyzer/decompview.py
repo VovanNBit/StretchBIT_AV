@@ -432,6 +432,7 @@ class DecompileTab(QWidget):
     def _show(self, text: str, lang: str, note: str) -> None:
         if self._highlighter is not None:
             self._highlighter.setDocument(None)
+            self._highlighter.deleteLater()
             self._highlighter = None
         self.code.setPlainText(text)
         self._export_text = text if lang else ""

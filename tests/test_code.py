@@ -61,3 +61,40 @@ def test_zip_view_flags_executables(tmp_path):
 
 def test_hexdump():
     assert code.hexdump(b"ABC").startswith("00000000  41 42 43")
+
+
+def test_text_preview_bounds_the_read_itself():
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    class Stream(BytesIO):
+        def read(self, size=-1):
+            assert size == code.MAX_TEXT_BYTES
+            return super().read(size)
+
+    path = SimpleNamespace(open=lambda mode: Stream(b"x" * (code.MAX_TEXT_BYTES + 1)))
+    assert code.read_text(path)[0] == "x" * code.MAX_TEXT_BYTES
+
+
+def test_replacing_code_releases_previous_highlighters(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton
+    from analyzer.codeview import CodeTab, Highlighter
+    from analyzer.decompview import DecompileTab
+
+    app = QApplication.instance() or QApplication([])
+    for view in (CodeTab, DecompileTab):
+        host = SimpleNamespace(edit=QPlainTextEdit(), _highlighter=None, note=QLabel(),
+                               btn_export=QPushButton())
+        host.code = host.edit
+        for i in range(100):
+            language = "c" if i % 2 else "asm"
+            if view is CodeTab:
+                view._set_text(host, "return 0;", language)
+            else:
+                view._show(host, "return 0;", language, "")
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert host.edit.document().findChildren(Highlighter) == [host._highlighter]

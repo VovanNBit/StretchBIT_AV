@@ -10,7 +10,7 @@ from tools.build_native_bridge import GHIDRA, PLUGIN, RIZIN, ROOT, digest
 SDK = ROOT / "build/native-bridge-20261214"
 WORKER = ROOT / "build/rc1-native/worker"
 PATCH = ROOT / "tools/ghidra_recovery.patch"
-PATCH_HASH = "2c3b93a71cf813f0edaa27ac93e3e5b51b937a17c3e10a2216b6968484d0e531"
+PATCH_HASH = "8d46122cbd9d519a33f79761bdfeb421ac739b251ac3619efc3f5be0be04c089"
 STOCK = ROOT / "tools/bin/rizin"
 PLUGINS = Path("lib/rizin/plugins")
 LANGUAGES = PLUGINS / "rz_ghidra_sleigh"
@@ -55,12 +55,22 @@ def check_portable(paths):
             raise ValueError(f"В модуле {path.name} остался путь сборки")
 
 
-def prepare():
+def _check_sdk():
     if digest(PATCH) != PATCH_HASH:
         raise ValueError("Хэш патча не совпал с проверенной сборкой RC")
     sdk = json.loads((SDK / "build.json").read_bytes())
     if (sdk["rizin"], sdk["rz_ghidra"], sdk["ghidra"]) != (RIZIN, PLUGIN, GHIDRA):
         raise ValueError("Нужен проверенный SDK Rizin/Ghidra")
+
+
+def prepare_sources():
+    """Подготовить исходники с патчами без компиляции программы и движка."""
+    _check_sdk()
+    portable.sources()
+
+
+def prepare():
+    _check_sdk()
     if not portable.current():
         portable.build()
     if not portable.current():
@@ -110,7 +120,7 @@ def package(app):
     copy(PATCH, dest / "notices" / PATCH.name)
     (dest / "notices/versions.txt").write_text(
         f"Rizin {RIZIN}\nrz-ghidra {PLUGIN}\nGhidra {GHIDRA}\n"
-        "StretchBIT 2026-12-17: partial flow, instruction overlaps and stack recovery.\n"
+        "StretchBIT 2026-12-18: partial flow, bounded linear probe, instruction overlaps and stack recovery.\n"
         "ARM languages and sigdb: Cutter 2.5.0. See THIRD_PARTY.md.\n", encoding="utf-8")
     check_portable([*dest.rglob("*.dll"), dest / "bin/rizin.exe", base / "native-analysis/analysis-worker.exe"])
     verify(app)
@@ -149,7 +159,7 @@ def source_archive(target):
             out.write(path, "tools/" + path.name)
         out.writestr("BUILD.txt", f"Rizin {RIZIN}\nrz-ghidra {PLUGIN}\nGhidra {GHIDRA}\n"
                      "Windows x64, MSVC. See tools/build_native_bridge.py for Meson/CMake options and pins.\n"
-                     "The bundled rz-ghidra tree already includes ghidra_recovery.patch (StretchBIT, 2026-12-17).\n"
+                     "The bundled rz-ghidra tree already includes ghidra_recovery.patch (StretchBIT, 2026-12-18).\n"
                      "Rizin uses a relative data directory when STRETCHBIT_RZ_BUNDLED=1 and cwd is bin.\n"
                      "The exact portable build options are in tools/build_release_engine.py.\n"
                      "Run tools/build_native_bridge.py first in a fresh checkout with Git and MSVC.\n"

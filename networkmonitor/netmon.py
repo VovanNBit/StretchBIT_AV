@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,7 +24,8 @@ from processmanager.story import STORY
 # правила, срабатывание которых у своей или подписанной программы — не повод пугать
 # пользователя: адрес или домен из списка (общие CDN и сервисы туда тоже попадают), DGA
 QUIET_RULES = {"IOC", "DOMAIN", "SNI", "DGA"}
-MAX_NAMES = 50000     # адрес -> домен из ответов DNS
+MAX_NAMES = 50000  # пары (адрес, домен), включая разные имена одного CDN
+DNS_RETENTION = 30 * 60  # срок локальной истории, не TTL ответа сервера
 def _domain_verdict(what: str, found: tuple[str, str, str]) -> tuple[str, str]:
     """Текст и уровень для совпадения со списком доменов (domains.lookup_level)."""
     domain, source, level = found
@@ -103,6 +105,7 @@ class NetworkMonitor:
         self._ja3: dict[str, str] = {}
         self._names: dict[str, str] = {}          # адрес -> домен (из ответов DNS)
         self._addresses: dict[str, set[str]] = {}  # домен -> адреса из ответов DNS
+        self._dns_pairs = OrderedDict()
         self._procs: dict[int, tuple[str, str, float]] = {}
         self._own: set[int] = {os.getpid()}       # сама программа и её рабочие процессы
         self._seen: set[tuple] = set()            # оповещения DNS/TLS: (pid, правило, значение)
@@ -146,11 +149,26 @@ class NetworkMonitor:
     def _substatus(self, text: str) -> None:
         self._emit("substatus", text)
 
+    def _expire_dns(self, now):
+        while self._dns_pairs:
+            if len(self._dns_pairs) <= MAX_NAMES and next(iter(self._dns_pairs.values())) > now - DNS_RETENTION:
+                break
+            (ip, domain), _ = self._dns_pairs.popitem(last=False)
+            if self._names.get(ip) == domain:
+                del self._names[ip]
+            addresses = self._addresses[domain]
+            addresses.discard(ip)
+            if not addresses:
+                del self._addresses[domain]
+
     def domain_of(self, ip: str) -> str:
-        return self._names.get(ip, "")
+        with self._lock:
+            self._expire_dns(time.monotonic())
+            return self._names.get(ip, "")
 
     def addresses_of(self, domain: str) -> list[str]:
         with self._lock:
+            self._expire_dns(time.monotonic())
             return sorted(self._addresses.get(domain.lower(), ()))
 
     # ---------- файлы программ ----------
@@ -328,12 +346,14 @@ class NetworkMonitor:
             provenance += f"; PID {q.pid}: {why}"
         if q.results:
             with self._lock:
-                if len(self._names) > MAX_NAMES:
-                    self._names.clear()
-                    self._addresses.clear()
+                now = time.monotonic()
+                domain = q.name.lower()
                 for ip in q.results:
-                    self._names[ip] = q.name
-                self._addresses.setdefault(q.name, set()).update(q.results)
+                    self._names[ip] = domain
+                    self._addresses.setdefault(domain, set()).add(ip)
+                    self._dns_pairs[ip, domain] = now
+                    self._dns_pairs.move_to_end((ip, domain))
+                self._expire_dns(now)
         verdict, level = "", ""
         found = lookup_level(self._domains, q.name)
         if found:
@@ -472,9 +492,10 @@ class NetworkMonitor:
                 current_conns = {(c.pid, c.rip, c.rport, c.lport) for c in conns}
                 for c in conns:  # новые соединения — события для поиска маячков
                     if (c.pid, c.rip, c.rport, c.lport) not in self._conns and not c.inbound:
-                        target = self._names.get(c.rip) or c.rip
+                        domain = self.domain_of(c.rip)
+                        target = domain or c.rip
                         STORY.contacted(c.pid, f"{c.rip}:{c.rport}", "tcp",
-                                        self._names.get(c.rip, ""), now)
+                                        domain, now)
                         beacon = self.beacons.feed(c.name, c.exe, target, now, "tcp", pid=c.pid)
                         if beacon:
                             self._on_beacon(beacon)
@@ -488,7 +509,7 @@ class NetworkMonitor:
                         if key in self._reported:
                             continue
                         self._reported.add(key)
-                        domain = self._names.get(c.rip)
+                        domain = self.domain_of(c.rip)
                         if domain:
                             detail += f" (домен {domain})"
                         self._alert(level, rule, c.pid, f"{c.rip}:{c.rport}", detail,

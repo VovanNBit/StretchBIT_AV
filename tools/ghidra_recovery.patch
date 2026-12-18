@@ -189,7 +189,52 @@
 +    if (!glb->recoveryEnabled && addr < (*iter).first + (*iter).second.size)
        reinterpreted(addr);
      ++iter;
-@@ -601,16 +611,43 @@
+@@ -552,3 +562,4 @@
+   Address curaddr;
+   bool startbasic = true;
++  const uint4 entered = insn_count;
+   bool fallthruflag;
+@@ -556,4 +567,39 @@
+   for(;;) {
+     curaddr = addrlist.back();
++    // StretchBIT: after a long fall-through sequence, prove the SAME limit
++    // with Sleigh, without allocating function-wide ops and varnodes.
++    // Stop at the first uncertain edge. Never shorten a successful function.
++    if (insn_count - entered == 512 && glb->recoveryEnabled &&
++        (flags & error_toomanyinstructions) != 0 && !flowoverride_present &&
++        (flags & error_reinterpreted) == 0 && insn_count < insn_max) {
++      struct LinearProbe : PcodeEmit {
++        bool linear = true;
++        void dump(const Address &,OpCode op,VarnodeData *,VarnodeData *,int4) override {
++          switch(op) {
++            case CPUI_BRANCH: case CPUI_CBRANCH: case CPUI_BRANCHIND:
++            case CPUI_CALL: case CPUI_CALLIND: case CPUI_CALLOTHER: case CPUI_RETURN:
++              linear = false;
++              break;
++            default: break;
++          }
++        }
++      } probe;
++      Address cursor = curaddr;
++      uint4 count = insn_count;
++      try {
++        while(count < insn_max && cursor < bound) {
++          int4 len = glb->translate->oneInstruction(probe,cursor);
++          if (!probe.linear || len <= 0 || len > 15) break;
++          Address next = cursor + len;
++          if (!(cursor < next) || !(next < bound)) break;
++          cursor = next;
++          ++count;
++        }
++      } catch(const LowlevelError &) {
++        // Regular processing owns all decoder diagnostics and error policy.
++      }
++      if (count == insn_max)
++        throw AnalysisRetry(AnalysisRetry::budget,"Flow exceeded maximum allowable instructions");
++    }
+     addrlist.pop_back();
+     fallthruflag = processInstruction(curaddr,startbasic);
+@@ -601,16 +647,43 @@
  }
  
 +// Only for x86. Compare decoded half-open intervals in either visit order.

@@ -1,11 +1,12 @@
 """Единый листинг одного образа. Псевдокод выдаёт тот же контроллер, что и во вкладке."""
 from dataclasses import dataclass
+from contextlib import nullcontext
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from analyzer import rizin
-from analyzer.native_controller import IMPROVED, RECOVERY, STANDARD
+from analyzer.native_controller import IMPROVED, RECOVERY, STANDARD, NativeController
 from analyzer.native_profile import sha256_file
 from analyzer.unpack import Node
 
@@ -64,6 +65,12 @@ def export_listing(controller, nodes: tuple[Node, ...], mode, target: Path, canc
     if stamp and (target.samefile(source) or (original and target.samefile(original))):
         raise ValueError("Нельзя заменять исходный файл листингом.")
 
+    guard = controller.export_image(source, digest) if isinstance(controller, NativeController) else nullcontext()
+    with guard:
+        return _write_listing(controller, nodes, mode, target, cancel, progress, source, digest, stamp)
+
+
+def _write_listing(controller, nodes, mode, target, cancel, progress, source, digest, stamp):
     def verify_image():
         cancel.check()
         if sha256_file(source) != digest:

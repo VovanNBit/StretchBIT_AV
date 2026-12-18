@@ -29,7 +29,9 @@ SLEIGH = TOOLS / "rizin/lib/rizin/plugins/rz_ghidra_sleigh"
 _BUILD = Path(__file__).resolve().parents[1] / "build"
 RECOVERY_SDK = TOOLS / "rizin" if _PACKAGED else _BUILD / "native-bridge-20261214/prefix"
 RECOVERY_PLUGIN = (RECOVERY_SDK / "lib/rizin/plugins/core_ghidra.dll" if _PACKAGED
-                   else _BUILD / "ghidra-recovery/obj/core_ghidra.dll")
+                   else _BUILD / "rc2-native/plugin/core_ghidra.dll")
+if not _PACKAGED and not RECOVERY_PLUGIN.is_file():
+    RECOVERY_PLUGIN = _BUILD / "ghidra-recovery/obj/core_ghidra.dll"
 RECOVERY_SLEIGH = RECOVERY_SDK / "lib/rizin/plugins/rz_ghidra_sleigh"
 FULL_ANALYSIS_LIMIT = BASELINE.full_analysis_limit
 MAX_FUNCTIONS = BASELINE.max_functions

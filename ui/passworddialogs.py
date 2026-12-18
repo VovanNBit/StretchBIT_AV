@@ -1,4 +1,5 @@
 """Единые диалоги пароля/восстановления; worker запрашивает UI только через GUI-поток."""
+from contextlib import contextmanager
 import math
 import threading
 import time
@@ -21,6 +22,17 @@ def reset_link(parent, layout):
     return label
 
 
+@contextmanager
+def secret_form(dialog):
+    """Форма живёт до конца всех попыток ввода, в том числе при отмене и ошибке."""
+    try:
+        yield
+    finally:
+        for field in dialog.findChildren(QLineEdit):
+            field.clear()
+        dialog.deleteLater()
+
+
 class PasswordDialog(QDialog):
     def __init__(self, parent=None, *, title="Пароль администратора", default=False, recovery=True):
         super().__init__(parent)
@@ -28,6 +40,8 @@ class PasswordDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Введите текущий пароль администратора программы:"))
         self.edit = QLineEdit()
+        self.rejected.connect(self.edit.clear)
+        self.rejected.connect(self.deleteLater)
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.edit.setMaxLength(64)
         self.edit.setMinimumWidth(340)
@@ -62,19 +76,20 @@ def recover(parent):
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
-    while dialog.exec() == QDialog.DialogCode.Accepted:
-        try:
-            call("recover", code=edit.text())
-        except (OSError, ValueError) as error:
+    with secret_form(dialog):
+        while dialog.exec() == QDialog.DialogCode.Accepted:
+            try:
+                call("recover", code=edit.text())
+            except (OSError, ValueError) as error:
+                edit.clear()
+                QMessageBox.warning(dialog, "Сброс пароля", str(error))
+                continue
             edit.clear()
-            QMessageBox.warning(dialog, "Сброс пароля", str(error))
-            continue
-        edit.clear()
-        from service.passwordpolicy import DEFAULT_HINT
-        QMessageBox.information(parent, "Сброс пароля",
-                                f"Возвращён пароль по умолчанию: {DEFAULT_HINT}.\n"
-                                "Одноразовый код погашен.")
-        return True
+            from service.passwordpolicy import DEFAULT_HINT
+            QMessageBox.information(parent, "Сброс пароля",
+                                    f"Возвращён пароль по умолчанию: {DEFAULT_HINT}.\n"
+                                    "Одноразовый код погашен.")
+            return True
     return False
 
 
@@ -90,10 +105,10 @@ class RecoveryCodeDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Сохраните код в безопасном месте. Он показывается только сейчас.\n"
                                 "Код позволяет сбросить пароль и используется один раз."))
-        value = QLineEdit(code)
-        value.setReadOnly(True)
-        value.setMinimumWidth(360)
-        layout.addWidget(value)
+        self.value = QLineEdit(code)
+        self.value.setReadOnly(True)
+        self.value.setMinimumWidth(360)
+        layout.addWidget(self.value)
         copy = QPushButton("Скопировать код")
         copy.clicked.connect(lambda: QApplication.clipboard().setText(self.code))
         layout.addWidget(copy)
@@ -115,7 +130,11 @@ class RecoveryCodeDialog(QDialog):
 
     def done(self, result):
         if self.clock() >= self.deadline:
+            self.timer.stop()
+            self.code = ""
+            self.value.clear()
             super().done(result)
+            self.deleteLater()
 
     def closeEvent(self, event):
         if self.clock() < self.deadline:
@@ -137,17 +156,18 @@ def authorize(parent, scope, *, gate=None, reuse=True):
         from service.passwordpolicy import SCOPE_TITLES
         default = gate.has_default() if legacy_settings else not state["custom"]
         dialog = PasswordDialog(parent, title=SCOPE_TITLES[scope], default=default)
-        while dialog.exec() == QDialog.DialogCode.Accepted:
-            typed = dialog.edit.text()
-            dialog.edit.clear()
-            try:
-                if gate is not None:
-                    return gate.check(typed, scope=scope)
-                return bool(call("unlock", password=typed, scope=scope)["authorized"])
-            except (OSError, ValueError) as error:
-                QMessageBox.warning(dialog, "Пароль", str(error))
-            finally:
-                typed = ""
+        with secret_form(dialog):
+            while dialog.exec() == QDialog.DialogCode.Accepted:
+                typed = dialog.edit.text()
+                dialog.edit.clear()
+                try:
+                    if gate is not None:
+                        return gate.check(typed, scope=scope)
+                    return bool(call("unlock", password=typed, scope=scope)["authorized"])
+                except (OSError, ValueError) as error:
+                    QMessageBox.warning(dialog, "Пароль", str(error))
+                finally:
+                    typed = ""
     except (OSError, ValueError) as error:
         QMessageBox.warning(parent, "Пароль", str(error))
     return False

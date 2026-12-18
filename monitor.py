@@ -21,6 +21,7 @@ READ_RETRY_SECONDS = 1.0
 LARGE_FILE_SIZE = 8 * 1024 * 1024
 SCAN_SLOTS = {"small": 2, "large": 1}  # без копий YARA и неограниченного executor backlog
 SCAN_EXISTING = True  # при включении проверить файлы, которые уже лежат в папках пользователя
+SEED_LIMIT = 256  # опережение фонового обхода, для живых событий лимита нет
 
 # в системных папках файлы меняются постоянно (журналы, кэши, базы): там проверяем только
 # то, что может запуститься, — программы, библиотеки, драйверы, скрипты и ярлыки
@@ -177,6 +178,7 @@ class RealtimeMonitor:
 
         self._pending: dict[Path, tuple[float, int]] = {}  # путь -> (время события, попытки)
         self._recovered = set()
+        self._lanes = {}  # классификация отложенных путей до следующего события
         self._retry_after: dict[Path, tuple[float, int]] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -264,6 +266,7 @@ class RealtimeMonitor:
         with self._lock:
             self._pending = {p: v for p, v in self._pending.items() if self._wanted(p)}
             self._recovered.intersection_update(self._pending)
+            self._lanes = {p: lane for p, lane in self._lanes.items() if p in self._pending}
         self._emit("status", "Защита включена.")
         return replacement
 
@@ -292,6 +295,7 @@ class RealtimeMonitor:
         with self._lock:
             # каждое новое событие по файлу сдвигает время проверки вперёд
             self._recovered.discard(path)
+            self._lanes.pop(path, None)
             retry = self._retry_after.get(path)
             if retry is not None:
                 tries = max(tries, retry[1])
@@ -346,12 +350,17 @@ class RealtimeMonitor:
         for path, tries in self._take_ready():
             if self._stop.is_set():
                 break
-            try:
-                lane = "large" if path.stat().st_size >= LARGE_FILE_SIZE else "small"
-            except OSError:
-                lane = "small"  # _handle выдаст обычный retry/отсутствие файла
-            if path in active or used[lane] >= SCAN_SLOTS[lane]:
+            with self._lock:
+                lane = self._lanes.pop(path, None)
+            if lane is None and path not in active and any(used[k] < n for k, n in SCAN_SLOTS.items()):
+                try:
+                    lane = "large" if path.stat().st_size >= LARGE_FILE_SIZE else "small"
+                except OSError:
+                    lane = "small"  # _handle выдаст обычный retry/отсутствие файла
+            if path in active or lane is None or used[lane] >= SCAN_SLOTS[lane]:
                 with self._lock:
+                    if lane is not None and path not in self._pending:
+                        self._lanes[path] = lane
                     self._pending.setdefault(path, (time.monotonic() - self.settle, tries))
                 blocked.add(path)
                 continue
@@ -457,7 +466,9 @@ class RealtimeMonitor:
                 self._emit("error", f"Не удалось перечислить файлы {folder}: {e}")
 
     def _seed_pending(self, existing):
-        for _ in range(64):
+        with self._lock:
+            capacity = SEED_LIMIT - len(self._pending)
+        for _ in range(min(64, capacity)):
             try:
                 path = next(existing)
             except StopIteration:
@@ -530,7 +541,9 @@ class RealtimeMonitor:
                         self._emit("error", f"Не удалось перечитать базы: {e}")
                 blocked = self._dispatch_ready(executors, active)
                 if existing is not None:
-                    self._wake.set()  # продолжить обход после обслуживания живых событий
+                    with self._lock:
+                        if len(self._pending) < SEED_LIMIT:
+                            self._wake.set()  # при полной очереди разбудит завершение проверки
                 timeout = self._wait_timeout(blocked)
                 self._wake.wait(lost.timeout(timeout) if rescan is None else timeout)
         finally:

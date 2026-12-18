@@ -228,3 +228,45 @@ def test_new_image_during_dialog_does_not_start_export(tab, nodes, tmp_path, mon
     select(tab, nodes)
     tab.btn_export_all.click()
     assert not tab._exporting and tab.btn_export_all.isHidden() and not dest.exists()
+
+
+@pytest.mark.skipif(native_export.os.name != "nt", reason="Windows FILE_SHARE_READ")
+def test_export_pins_file_and_hashes_once_per_boundary(nodes, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from analyzer import native_controller as nc
+
+    source = Path(nodes[0].owner)
+    controller = nc.NativeController()
+    engine = SimpleNamespace(abort=lambda: None, analyzed=True, gui_code=lambda addr: ("void f() {}", ()))
+    monkeypatch.setattr(controller, "_standard_session", lambda *args: engine)
+    monkeypatch.setattr(nc.native_integration, "gui_preflight", lambda *args: "no-input")
+    hashes = Mock(wraps=sha256_file)
+    monkeypatch.setattr(native_export, "sha256_file", hashes)
+    monkeypatch.setattr(nc, "sha256_file", hashes)
+
+    def progress(*args):
+        with pytest.raises(PermissionError):
+            source.write_bytes(b"changed")
+
+    result = native_export.export_listing(controller, nodes, IMPROVED, tmp_path / "out.c",
+                                          Cancellation(), progress)
+    assert result.c == len(nodes) and hashes.call_count == 2
+    source.write_bytes(b"changed")
+    with pytest.raises(rizin.RizinError):
+        controller.render(nodes[0], IMPROVED, Cancellation())
+
+
+@pytest.mark.skipif(native_export.os.name != "nt", reason="Windows FILE_SHARE_READ")
+def test_export_cancel_releases_lock_and_busy_file_uses_full_checks(nodes, tmp_path, monkeypatch):
+    from analyzer import native_controller as nc
+
+    source = Path(nodes[0].owner)
+    controller = nc.NativeController()
+    token = Cancellation()
+    with pytest.raises(AnalysisCancelled):
+        native_export.export_listing(controller, nodes, IMPROVED, tmp_path / "out.c",
+                                     token, lambda *_: token.cancel())
+    with source.open("r+b") as writer, controller.export_image(source, nodes[0].native_sha256):
+        writer.write(b"change")
+        writer.flush()
+        assert controller._digest(source) != nodes[0].native_sha256

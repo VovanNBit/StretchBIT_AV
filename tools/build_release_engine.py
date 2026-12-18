@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build/rc1-native"
+OUT = ROOT / "build/rc2-native"
 SDK = ROOT / "build/native-bridge-20261214"
 SCRIPTS = SDK / "venv/Scripts"
 PLUGIN = OUT / "plugin/core_ghidra.dll"

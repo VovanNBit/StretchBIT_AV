@@ -200,36 +200,35 @@ def socket_event(addr: bytes) -> tuple[int, int, int] | None:
 
 
 class SocketMap:
-    """Локальный порт -> (PID, имя, путь) по событиям CONNECT. Имя узнаётся сразу при
-    событии: короткоживущая программа может завершиться раньше, чем уйдёт ClientHello."""
+    """Короткоживущая привязка события CONNECT. Имя сохраняется вместе с событием."""
     MAX = 20000
+    TTL = 15.0
 
     def __init__(self):
-        self._ports: dict[int, tuple[int, float]] = {}
-        self._names: dict[int, tuple[str, str, float]] = {}
+        self._ports = {}
         self._lock = threading.Lock()
 
-    def add(self, port: int, pid: int) -> None:
-        name = self._name(pid)
+    def add(self, port: int, pid: int, remote_port: int = 0) -> None:
+        name, exe = self._name(pid)
         with self._lock:
-            if len(self._ports) > self.MAX:
+            if len(self._ports) >= self.MAX:
                 self._ports.clear()
-            self._ports[port] = (pid, time.monotonic())
-            self._names[pid] = (*name, time.monotonic())
+            self._ports[port] = (time.monotonic(), remote_port, (pid, name, exe))
 
-    def get(self, port: int) -> tuple[int, str, str] | None:
+    def get(self, port: int, remote_port: int = 0) -> tuple[int, str, str] | None:
         with self._lock:
             hit = self._ports.get(port)
-            if not hit:
+            if hit is None:
                 return None
-            name, exe, _ = self._names.get(hit[0], ("?", "", 0))
-        return hit[0], name, exe
+            if time.monotonic() - hit[0] >= self.TTL:
+                del self._ports[port]
+                return None
+            if remote_port and remote_port != hit[1]:
+                return None
+            return hit[2]
 
-    def _name(self, pid: int) -> tuple[str, str]:
-        with self._lock:
-            cached = self._names.get(pid)
-        if cached and time.monotonic() - cached[2] < 60:   # PID мог достаться другой программе
-            return cached[0], cached[1]
+    @staticmethod
+    def _name(pid: int) -> tuple[str, str]:
         if pid == 4:
             return "System", ""
         try:
@@ -245,40 +244,48 @@ class SocketMap:
 
 
 class _PortMap:
-    """Локальный порт TCP -> процесс (обновляется, когда порт не найден)."""
+    """Короткий снимок TCP. Устаревший или неоднозначный владелец не используется."""
+    TTL = 0.5
 
     def __init__(self):
-        self._ports: dict[int, int] = {}
-        self._names: dict[int, tuple[str, str]] = {}
-        self._updated = 0.0
+        self._ports = {}
+        self._updated = float("-inf")
+        self._snapshot_time = 0.0
 
     def refresh(self) -> None:
+        self._ports.clear()
+        self._updated = time.monotonic()
+        self._snapshot_time = time.time()
         try:
             conns = psutil.net_connections(kind="tcp")
-        except psutil.Error:
+        except (psutil.Error, OSError):
             return
-        self._ports = {c.laddr.port: c.pid for c in conns if c.laddr and c.pid}
-        self._updated = time.monotonic()
+        for c in conns:
+            if not c.laddr or not c.raddr:
+                continue
+            key = (c.laddr.port, c.raddr.ip, c.raddr.port)
+            if self._ports.setdefault(key, c.pid) != c.pid:
+                self._ports[key] = None
 
-    def process(self, port: int) -> tuple[int, str, str]:
-        pid = self._ports.get(port)
-        if pid is None and time.monotonic() - self._updated > 0.5:
+    def process(self, port: int, remote: str, remote_port: int) -> tuple[int, str, str]:
+        if time.monotonic() - self._updated >= self.TTL:
             self.refresh()
-            pid = self._ports.get(port)
+        pid = self._ports.get((port, remote, remote_port))
+        unknown = (0, "?", "")
         if not pid:
-            return 0, "?", ""
-        if pid not in self._names:
+            return unknown
+        try:
+            proc = psutil.Process(pid)
+            if proc.create_time() > self._snapshot_time:
+                return unknown
+            name = proc.name()
             try:
-                proc = psutil.Process(pid)
-                name = proc.name()
-                try:
-                    exe = proc.exe()
-                except psutil.Error:
-                    exe = ""
-            except psutil.Error:
-                name, exe = "?", ""
-            self._names[pid] = (name, exe)
-        return pid, *self._names[pid]
+                exe = proc.exe()
+            except psutil.AccessDenied:
+                exe = ""
+            return (pid, name, exe) if proc.is_running() else unknown
+        except (psutil.Error, OSError):
+            return unknown
 
 
 class TlsWatcher:
@@ -362,7 +369,7 @@ class TlsWatcher:
                     continue
                 ev = socket_event(addr.raw)
                 if ev and ev[0]:
-                    self.sockets.add(ev[1], ev[0])
+                    self.sockets.add(ev[1], ev[0], ev[2])
         finally:
             self._dll.WinDivertClose(self._socket_handle)
             self._socket_handle = None
@@ -400,7 +407,7 @@ class TlsWatcher:
                 hello = parse_client_hello(payload)
                 if hello is None:
                     continue
-                pid, name, exe = self.sockets.get(sport) or ports.process(sport)
+                pid, name, exe = self.sockets.get(sport, dport) or ports.process(sport, dst, dport)
                 try:
                     self.on_hello(TlsEvent(time.time(), pid, name, exe, f"{dst}:{dport}", hello))
                 except Exception:

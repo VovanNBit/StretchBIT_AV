@@ -294,6 +294,7 @@ class CodeTab(QWidget):
     def _set_text(self, text: str, language: str) -> None:
         if self._highlighter is not None:
             self._highlighter.setDocument(None)  # иначе подсветки накладываются друг на друга
+            self._highlighter.deleteLater()
         self.edit.setPlainText(text)
         self._highlighter = Highlighter(self.edit.document(), language)
 
@@ -409,3 +410,4 @@ class CodeTab(QWidget):
         view.setAcceptDrops(False)
         box.addWidget(view)
         dialog.exec()
+        dialog.deleteLater()

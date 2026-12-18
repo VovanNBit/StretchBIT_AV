@@ -4,7 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
 
@@ -40,6 +40,7 @@ def test_code_dialog_has_no_cross_copy_and_seven_second_close_guard(app):
     assert dialog.ok.isEnabled() and dialog.ok.text() == "Закрыть"
     dialog.ok.click()
     assert not dialog.isVisible() and dialog.result() == QDialog.DialogCode.Accepted
+    assert not dialog.code and not dialog.value.text() and not dialog.timer.isActive()
     app.clipboard().clear()
 
 
@@ -220,3 +221,43 @@ def test_legacy_migration_needs_current_password_and_uac_without_resurrecting_ol
     assert approvals == ["a" * 64] and legacy.path.exists()
     state["initialized"] = True  # даже после сброса/при custom=False старый файл не действует
     assert gate.legacy() is None
+
+
+def test_cancelled_password_forms_released(app):
+    parent = QWidget()
+    for _ in range(5):
+        dialog = dialogs.PasswordDialog(parent)
+        dialog.edit.setText("synthetic")
+        QTimer.singleShot(0, dialog.reject)
+        assert not dialog.exec()
+        assert not dialog.edit.text()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not parent.findChildren(dialogs.PasswordDialog)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_authorization_releases_prompt_after_result_or_exception(app, monkeypatch, fail):
+    parent = QWidget()
+
+    def answer(self):
+        self.edit.setText("synthetic")
+        return QDialog.DialogCode.Accepted
+
+    def fake_call(operation, **kw):
+        if operation == "status":
+            return {"custom": True}
+        assert kw["password"] == "synthetic"
+        if fail:
+            raise RuntimeError("interrupted")
+        return {"authorized": True}
+
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", answer)
+    monkeypatch.setattr(dialogs, "call", fake_call)
+    if fail:
+        with pytest.raises(RuntimeError):
+            dialogs.authorize(parent, "settings", reuse=False)
+    else:
+        assert dialogs.authorize(parent, "settings", reuse=False)
+    assert not parent.findChild(dialogs.PasswordDialog).edit.text()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not parent.findChildren(dialogs.PasswordDialog)

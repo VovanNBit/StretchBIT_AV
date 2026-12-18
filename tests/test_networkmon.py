@@ -78,3 +78,75 @@ def test_processes_without_exe_do_not_merge_by_name():
         assert detector.feed("System", "", "example.invalid", 100 + i * 60, "dns",
                              pid=4 if i % 2 else 12345) is None
     assert detector.current() == []
+
+
+def test_dns_pair_limit_and_expiry_keep_both_indexes_consistent(tmp_path, monkeypatch):
+    from networkmonitor import netmon
+    from networkmonitor.dns_etw import DnsQuery
+
+    mon = netmon.NetworkMonitor(tmp_path, tmp_path, tmp_path, lambda *_: None,
+                                watch_dns=False, watch_tls=False)
+    clock = [1.0]
+    monkeypatch.setattr(netmon, "MAX_NAMES", 32)
+    monkeypatch.setattr(netmon.time, "monotonic", lambda: clock[0])
+    ip = "192.0.2.1"
+
+    def record(i):
+        mon._on_dns(DnsQuery(100., 0, f"sample{i}.example", (ip,), final=False,
+                             identity_status="no_pid"))
+
+    for i in range(200):
+        record(i)
+    assert len(mon._dns_pairs) == len(mon._addresses) == 32
+    assert mon.domain_of(ip) == "sample199.example"
+    assert not mon.addresses_of("sample167.example")
+    clock[0] += 1
+    record(168)
+    clock[0] += netmon.DNS_RETENTION - 1
+    assert mon.addresses_of("SAMPLE168.example") == [ip] and len(mon._addresses) == 1
+    assert mon.domain_of(ip) == "sample168.example"
+    clock[0] += 1
+    assert mon.domain_of(ip) == "" and not mon._addresses and not mon._dns_pairs
+
+
+def test_tls_rechecks_port_owner_and_declines_uncertain_pid(monkeypatch):
+    from types import SimpleNamespace
+    from networkmonitor import tls
+
+    clock = [1.]
+    started = [0.]
+    monkeypatch.setattr(tls.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tls.time, "time", lambda: clock[0])
+    peer = SimpleNamespace(ip="192.0.2.1", port=443)
+    socket = SimpleNamespace(laddr=SimpleNamespace(port=40000), raddr=peer, pid=1)
+    snapshot = [socket]
+    monkeypatch.setattr(tls.psutil, "net_connections", lambda **kw: snapshot)
+    monkeypatch.setattr(tls.psutil, "Process", lambda pid: SimpleNamespace(
+        create_time=lambda: started[0], name=lambda: str(pid), exe=lambda: "test", is_running=lambda: True))
+    ports = tls._PortMap()
+    assert ports.process(40000, peer.ip, 443)[0] == 1
+    assert not ports.process(40000, "192.0.2.2", 443)[0]
+    assert not ports.process(40000, peer.ip, 8443)[0]
+    clock[0] += 99
+    socket.pid = 2
+    assert ports.process(40000, peer.ip, 443)[0] == 2
+    started[0] = clock[0] + .1
+    assert not ports.process(40000, peer.ip, 443)[0]
+    clock[0] += 1
+    snapshot.append(SimpleNamespace(laddr=socket.laddr, raddr=peer, pid=3))
+    assert not ports.process(40000, peer.ip, 443)[0]
+
+
+def test_socket_events_expire_and_do_not_reuse_process_names(monkeypatch):
+    from networkmonitor import tls
+
+    clock = [0.]
+    monkeypatch.setattr(tls.time, "monotonic", lambda: clock[0])
+    sockets = tls.SocketMap()
+    monkeypatch.setattr(sockets, "_name", lambda pid: (str(clock[0]), "test"))
+    sockets.add(40000, 2, 443)
+    assert sockets.get(40000, 443)[1] == "0.0" and not sockets.get(40000, 8443)
+    clock[0] += sockets.TTL
+    assert sockets.get(40000, 443) is None
+    sockets.add(40000, 2, 443)
+    assert sockets.get(40000, 443)[1] != "0.0"

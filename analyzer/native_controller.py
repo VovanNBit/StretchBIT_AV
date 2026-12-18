@@ -1,6 +1,8 @@
 """Единая декомпиляция с проверяемыми уточнениями и ограниченным кэшем."""
 from collections import OrderedDict
+from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import threading
 
@@ -46,6 +48,51 @@ class NativeController:
         self._generation = 0
         self._engine = None
         self._image = None
+        self._listing = threading.local()
+
+    @contextmanager
+    def export_image(self, source, digest):
+        """Для одной задачи экспорта закрепить прочитанный образ против записи и замены."""
+        if os.name != "nt":
+            yield
+            return
+        from service import winapi
+        path = source.resolve()
+        try:
+            handle = winapi.open_file(str(path), winapi.GENERIC_READ, winapi.FILE_SHARE_READ,
+                                      winapi.OPEN_EXISTING)
+        except OSError:
+            # Не удалось зафиксировать файл — сохраняем полные проверки каждой функции.
+            yield
+            return
+        try:
+            winapi.check_disk_file(handle)
+            fd = winapi.fd_from_handle(handle, write=False)
+        except BaseException:
+            winapi.close(handle)
+            raise
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not info.st_ino or not os.path.samestat(info, path.stat()):
+                yield
+                return
+            # Начальный и конечный SHA-256 выполняются внутри этой блокировки в export_listing.
+            self._listing.locked = (path, info, digest)
+            try:
+                yield
+            finally:
+                del self._listing.locked
+
+    def _digest(self, path):
+        locked = getattr(self._listing, "locked", None)
+        if not locked:
+            return sha256_file(path)
+        source, info, digest = locked
+        now = path.stat()
+        if (path != source or not os.path.samestat(info, now) or
+                (now.st_size, now.st_mtime_ns) != (info.st_size, info.st_mtime_ns)):
+            raise rizin.RizinError("Файл изменился во время экспорта")
+        return digest
 
     def clear(self):
         with self._lock:
@@ -142,7 +189,7 @@ class NativeController:
             raise ValueError("Неизвестный режим")
         cancel.check()
         path = Path(node.owner).resolve()
-        digest = sha256_file(path)
+        digest = self._digest(path)
         if node.native_sha256 and node.native_sha256 != digest:
             raise rizin.RizinError("Файл изменился. Откройте его заново.")
         key = (digest, int(node.ref, 16), mode, PROFILE if mode == IMPROVED else BASELINE.id)
@@ -175,7 +222,7 @@ class NativeController:
         else:
             text, lang, note = self._baseline(node, cancel)
         cancel.check()
-        if sha256_file(path) != digest:
+        if self._digest(path) != digest:
             raise rizin.RizinError("Файл изменился во время анализа; результат отброшен")
         if lang == "c":
             count = text.count("WARNING:")
@@ -202,7 +249,7 @@ class NativeController:
     def _baseline(self, node, cancel, recovery=False):
         cancel.check()
         path = Path(node.owner).resolve()
-        engine = self._standard_session(path, sha256_file(path), cancel, recovery)
+        engine = self._standard_session(path, self._digest(path), cancel, recovery)
         with cancel.bind(engine.abort):
             if recovery and not engine.analyzed:
                 if engine.input_sha256 != node.native_sha256 or json.loads(engine.cmd("iIj")).get("arch") != "x86":
