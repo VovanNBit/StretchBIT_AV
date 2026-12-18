@@ -22,12 +22,14 @@ from pathlib import Path
 from analyzer.native_profile import BASELINE, sha256_file
 from analyzer.unpack import NO_WINDOW, TOOLS
 
-RIZIN_DIR = TOOLS / "rizin"
+_PACKAGED = getattr(sys, "frozen", False)
+RIZIN_DIR = TOOLS / "rizin" / ("bin" if _PACKAGED else "")
 RIZIN = RIZIN_DIR / "rizin.exe"
-SLEIGH = RIZIN_DIR / "lib" / "rizin" / "plugins" / "rz_ghidra_sleigh"
+SLEIGH = TOOLS / "rizin/lib/rizin/plugins/rz_ghidra_sleigh"
 _BUILD = Path(__file__).resolve().parents[1] / "build"
-RECOVERY_SDK = _BUILD / "native-bridge-20261214/prefix"
-RECOVERY_PLUGIN = _BUILD / "ghidra-recovery/obj/core_ghidra.dll"
+RECOVERY_SDK = TOOLS / "rizin" if _PACKAGED else _BUILD / "native-bridge-20261214/prefix"
+RECOVERY_PLUGIN = (RECOVERY_SDK / "lib/rizin/plugins/core_ghidra.dll" if _PACKAGED
+                   else _BUILD / "ghidra-recovery/obj/core_ghidra.dll")
 RECOVERY_SLEIGH = RECOVERY_SDK / "lib/rizin/plugins/rz_ghidra_sleigh"
 FULL_ANALYSIS_LIMIT = BASELINE.full_analysis_limit
 MAX_FUNCTIONS = BASELINE.max_functions
@@ -103,7 +105,7 @@ def available() -> bool:
 
 
 def recovery_available():
-    return (not getattr(sys, "frozen", False) and RECOVERY_PLUGIN.is_file()
+    return (RECOVERY_PLUGIN.is_file()
             and (RECOVERY_SDK / "bin/rizin.exe").is_file() and RECOVERY_SLEIGH.is_dir())
 
 
@@ -151,14 +153,21 @@ class RizinSession:
         self._stderr = bytearray()
         self.stderr_truncated = False
         self.stderr_error = ""
+        # Все GUI-сеансы, включая проверку уточнений, используют один и тот же движок.
+        # Штатный SDK нужен только для независимых проверок из исходников.
+        recovery = recovery or _PACKAGED or (gui and recovery_available())
+        self.recovery = recovery
         args = [str(RIZIN), "-N", "-q0"]
         cwd, env = RIZIN_DIR, None
         if recovery:
-            if not gui or not recovery_available():
-                raise RizinError("Нет отдельной тестовой сборки Ghidra")
+            if not recovery_available():
+                raise RizinError("Неполный комплект декомпилятора Ghidra")
             cwd = RECOVERY_SDK / "bin"
             args = [str(cwd / "rizin.exe"), "-NN", "-q0"]
             env = dict(os.environ, RZ_NOPLUGINS="1")
+            if _PACKAGED:
+                # Переносимый Rizin ищет share относительно своего bin даже в пути с кириллицей.
+                env["STRETCHBIT_RZ_BUNDLED"] = "1"
             env["PATH"] = os.pathsep.join((str(cwd), str(RECOVERY_SDK / "lib"), env["PATH"]))
         settings = self.profile.settings
         if gui:
@@ -182,13 +191,19 @@ class RizinSession:
                 self._cancel_binding.__enter__()
             self.startup_stdout = self._read(self.limits.startup_timeout, "<startup>")
             if recovery:
-                self.cmd("L " + quote(RECOVERY_PLUGIN.as_posix()))
+                plugin = Path("../lib/rizin/plugins/core_ghidra.dll") if _PACKAGED else RECOVERY_PLUGIN
+                self.cmd("L " + quote(plugin.as_posix()))
                 if self.cmd("e ghidra.recover").strip() != "false":
-                    raise RizinError("Не удалось загрузить тестовый плагин Ghidra")
+                    raise RizinError("Не удалось загрузить модифицированный плагин Ghidra")
                 self.cmd("e ghidra.recover=true")
                 if self.cmd("e ghidra.recover").strip() != "true":
                     raise RizinError("Плагин не включил восстановление")
-            self.cmd("e ghidra.sleighhome=" + quote((RECOVERY_SLEIGH if recovery else SLEIGH).as_posix()))
+            sleigh = RECOVERY_SLEIGH if recovery else SLEIGH
+            if _PACKAGED:
+                sleigh = Path("../lib/rizin/plugins/rz_ghidra_sleigh")
+            if recovery and not _PACKAGED and json.loads(self.cmd("iIj")).get("arch") == "arm":
+                sleigh = SLEIGH  # локальный SDK содержит только описания x86
+            self.cmd("e ghidra.sleighhome=" + quote(sleigh.as_posix()))
             for setting in self.profile.plugin_settings:
                 self.cmd("e " + setting)
             if sha256_file(self.path) != self.input_sha256:

@@ -86,7 +86,8 @@ def test_gui_engine_switch_on_fixture(bits, addr):
     try:
         old = c.render(node, STANDARD, Cancellation())
         text, lang, note = c.render(node, RECOVERY, Cancellation())
-        assert lang == "c" and text.strip() and "Тестовая сборка" in note
+        assert lang == "c" and text.strip() and "Код Ghidra" in note
+        assert c._engine.recovery and c._engine.cmd("e ghidra.recover").strip() == "true"
         assert c.render(node, STANDARD, Cancellation()) == old
     finally:
         c.clear()

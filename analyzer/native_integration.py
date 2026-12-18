@@ -27,6 +27,9 @@ INTEGRATION_WORKER = (_ROOT / "tools/bin/native-analysis/analysis-worker.exe"
 _CHECKED_WORKER = _ROOT / "build/stage7-checks/worker/analysis-worker.exe"
 if not getattr(sys, "frozen", False) and _CHECKED_WORKER.is_file():
     INTEGRATION_WORKER = _CHECKED_WORKER
+_RC_WORKER = _ROOT / "build/rc1-native/worker/analysis-worker.exe"
+if not getattr(sys, "frozen", False) and _RC_WORKER.is_file():
+    INTEGRATION_WORKER = _RC_WORKER
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z", re.ASCII)
 
 

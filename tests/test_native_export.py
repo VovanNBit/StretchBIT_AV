@@ -168,17 +168,17 @@ def test_gui_export_group_selected_function_and_different_module(tab, nodes, tmp
     other = tmp_path / "other.dll"
     other.write_bytes(b"other")
     select(tab, functions(other))
-    tab.mode.setCurrentIndex(tab.mode.findData(IMPROVED))
+    assert not hasattr(tab, "mode")
     tab.tree.setCurrentItem(group.child(1))
     wait(tab)
     visible = tab.code.toPlainText()
     calls.clear()
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "out"), ""))
     tab.btn_export_all.click()
-    assert tab._exporting and not tab.tree.isEnabled() and not tab.mode.isEnabled()
+    assert tab._exporting and not tab.tree.isEnabled() and not tab.btn_export_all.isEnabled()
     assert not tab.listing_progress.isHidden()
     wait(tab)
-    assert not tab._exporting and tab.tree.isEnabled() and tab.mode.isEnabled()
+    assert not tab._exporting and tab.tree.isEnabled() and tab.btn_export_all.isEnabled()
     assert tab._export_text == visible == tab.code.toPlainText() and tab.btn_export.isEnabled()
     assert calls == [(n.owner, IMPROVED, n.ref) for n in nodes]
     assert (tmp_path / "out.c").read_text("utf-8").count("void f_") == 3

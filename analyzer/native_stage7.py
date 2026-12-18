@@ -1,4 +1,4 @@
-"""Изолированное окно/проверка тестовой сборки без служб, сканов и userdata."""
+"""Автопроверка декомпилятора без служб и сканов. Отдельное окно только в Test."""
 import json
 import os
 from pathlib import Path
@@ -7,20 +7,27 @@ import tempfile
 
 
 def main(argv):
-    from diag.edition import is_test
-    if not is_test():
+    from diag.edition import edition, is_test
+    if argv[1] != "--decompiler-check" and not is_test():
+        return 2
+    if argv[1] == "--decompiler-check" and len(argv) != 5:
         return 2
     os.environ.setdefault("STRETCHBIT_CONFIG_DIR", tempfile.mkdtemp(prefix="sbit-native-config-"))
     os.environ.setdefault("STRETCHBIT_SEAL_DIR", tempfile.mkdtemp(prefix="sbit-native-seal-"))
     from PySide6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget
     from analyzer.decompview import DecompileTab
-    from analyzer.native_controller import IMPROVED, STANDARD
+    from analyzer.native_controller import IMPROVED
     from analyzer.unpack import Node
     app = QApplication.instance() or QApplication([])
-    if argv[1] == "--native-stage7-check":
+    if argv[1] in ("--native-stage7-check", "--decompiler-check"):
         if len(argv) != 5:
             return 2
-        path, address, output = Path(argv[2]).resolve(), int(argv[3], 0), Path(argv[4]).resolve()
+        path, output = Path(argv[2]).resolve(), Path(argv[4]).resolve()
+        addresses = list(dict.fromkeys(int(a, 0) for a in argv[3].split(",")))
+        if not 1 <= len(addresses) <= 256 or output.suffix.lower() != ".json" or output.exists():
+            return 2
+        from analyzer.native_export import export_listing
+        from analyzer.native_tasks import Cancellation
         import time
         from analyzer.native_integration import INTEGRATION_WORKER
         from analyzer.native_worker import NativeWorker
@@ -46,19 +53,28 @@ def main(argv):
             root = Node(path.name, "pe", path=str(path), lang="native")
             tab.tree.setCurrentItem(tab._add(None, root))
             wait_for_tab()
-            item = next(i for i in tab._items.values() if i.data(0, NODE_ROLE).ref == hex(address))
-            for mode in (STANDARD, IMPROVED):
-                if mode == STANDARD:
-                    tab.tree.setCurrentItem(item)
-                else:
-                    tab.mode.setCurrentIndex(tab.mode.findData(mode))
+            nodes = []
+            if not tab._native._engine.recovery:
+                raise RuntimeError("Восстановление не включено")
+            for address in addresses:
+                item = next(i for i in tab._items.values() if i.data(0, NODE_ROLE).ref == hex(address))
+                nodes.append(item.data(0, NODE_ROLE))
+                events.clear()
+                tab.tree.setCurrentItem(item)
                 wait_for_tab()
-                assert tab.btn_export.isEnabled() and tab._export_text == tab.code.toPlainText()
-                results[mode] = {"text": tab._export_text, "language": tab._export_lang,
-                                 "note": tab.note.text()}
-            assert events == ([results[STANDARD]["text"]] if results[STANDARD]["language"] == "c" else [])
+                if not tab.btn_export.isEnabled() or tab._export_text != tab.code.toPlainText():
+                    raise RuntimeError("Текст редактора расходится с экспортом")
+                results[hex(address)] = {"text": tab._export_text, "language": tab._export_lang,
+                                         "note": tab.note.text(), "preview": events[:1]}
+            with tempfile.TemporaryDirectory() as tmp:
+                listing = export_listing(tab._native, tuple(nodes), IMPROVED, Path(tmp) / "check.c",
+                                         Cancellation(), lambda *_: None)
+                saved = listing.path.read_text(encoding="utf-8")
+                if any(r["language"] == "c" and r["text"] not in saved for r in results.values()):
+                    raise RuntimeError("Листинг расходится с отображённым текстом")
             with output.open("x", encoding="utf-8") as stream:
-                json.dump({"frozen": getattr(sys, "frozen", False), "preview": bool(events),
+                json.dump({"frozen": getattr(sys, "frozen", False), "edition": edition(),
+                           "listing": listing.summary(), "functions": len(root.children[0].children),
                            "session_messages": not tab.btn_messages.isHidden(),
                            "worker": INTEGRATION_WORKER.name, "results": results},
                           stream, ensure_ascii=False, indent=2)
@@ -66,7 +82,7 @@ def main(argv):
             tab.dispose()
         return 0
     window = QWidget()
-    window.setWindowTitle("StretchBIT — этап 7: сравнение декомпиляции (без сканирования)")
+    window.setWindowTitle("StretchBIT — проверка декомпиляции (без сканирования)")
     window.resize(1400, 850)
     layout = QVBoxLayout(window)
     from PySide6.QtWidgets import QPushButton

@@ -68,7 +68,7 @@ def test_fallback(node, monkeypatch, reason):
         return "base", reason
     monkeypatch.setattr(c, "_try_improve", run)
     text, lang, note = c.render(node, controller.IMPROVED, Cancellation())
-    assert text == "base" and lang == "c" and "Стандартный" in note
+    assert text == "base" and lang == "c"
     assert reason in note or "OSError" in note
     assert bool([k for k in c._cache if k[2] == controller.IMPROVED]) == (reason != "crash")
 
@@ -182,7 +182,7 @@ def tab():
 
 def test_gui_default_display_export_and_stale_reply(tab, tmp_path, monkeypatch):
     from analyzer.decompview import QFileDialog
-    assert tab.mode.currentData() == controller.STANDARD
+    assert not hasattr(tab, "mode")
     tab._on_code(tab._request, "int f() { return 1; }\n// WARNING: preserved", "c", "baseline")
     assert tab.btn_export.isEnabled()
     p = tmp_path / "export.c"
@@ -195,7 +195,7 @@ def test_gui_default_display_export_and_stale_reply(tab, tmp_path, monkeypatch):
     assert tab.code.toPlainText() == "" and not tab.btn_export.isEnabled()
 
 
-def test_gui_switch_navigation_stop_and_generations(tab, node, monkeypatch):
+def test_gui_unified_navigation_stop_and_generations(tab, node, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from analyzer.decompview import NODE_ROLE
     monkeypatch.setattr(tab._native, "render", lambda n, mode, token, preview=None: (mode + n.ref, "c", mode))
@@ -203,18 +203,29 @@ def test_gui_switch_navigation_stop_and_generations(tab, node, monkeypatch):
     tab.tree.setCurrentItem(item)
     tab._pending.result(timeout=3)
     QApplication.processEvents()
-    assert tab.code.toPlainText() == "standard0x1000"
-    for i in range(30):
-        tab.mode.setCurrentIndex((i + 1) % 2)
+    assert tab.code.toPlainText() == "improved0x1000"
+    for _ in range(30):
+        tab._load_code(node)
     tab._pending.result(timeout=3)
     QApplication.processEvents()
-    assert tab.code.toPlainText() == tab.mode.currentData() + node.ref
+    assert tab.code.toPlainText() == controller.IMPROVED + node.ref
     old = tab._request
     tab.stop()
     tab._on_code(old, "STALE", "c", "")
     assert tab.code.toPlainText() == "Анализ остановлен."
     tab._on_functions(tab._run - 1, tab._request, item.data(0, NODE_ROLE), [node], "stale")
     assert item.childCount() == 0
+
+
+@pytest.mark.parametrize("reason", ["Flow exceeded maximum allowable instructions", "Overlapping input varnodes"])
+def test_partial_ghidra_not_passed_to_refinement(node, monkeypatch, reason):
+    c = controller.NativeController()
+    code = f"// WARNING: Partial result: {reason}\nvoid f() {{ halt_missing(); }}"
+    fake = SimpleNamespace(analyzed=True, abort=lambda: None, gui_code=lambda _: (code, ()))
+    monkeypatch.setattr(c, "_standard_session", lambda *args: fake)
+    monkeypatch.setattr(c, "_try_improve", lambda *args: pytest.fail("partial result must stay intact"))
+    text, lang, note = c.render(node, controller.IMPROVED, Cancellation())
+    assert text == code and lang == "c" and "Частичный код" in note
 
 
 def test_preview_is_usable_while_work_is_pending(tab, node, monkeypatch):
@@ -226,7 +237,6 @@ def test_preview_is_usable_while_work_is_pending(tab, node, monkeypatch):
         assert token.event.wait(4)
         return "late", "c", "changed"
     monkeypatch.setattr(tab._native, "render", render)
-    tab.mode.setCurrentIndex(1)
     tab.tree.setCurrentItem(tab._add(None, node))
     assert ready.wait(2)
     QApplication.processEvents()

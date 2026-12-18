@@ -3,7 +3,6 @@ import ast
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import types
@@ -23,7 +22,9 @@ def main():
     inventory_only = sys.argv[1:] == ["--inventory-only"]
     if target.exists() and not inventory_only:
         raise SystemExit("dist/StretchBIT уже существует: не перезаписываем прежнюю сборку")
-    worker = BUILD / "worker/analysis-worker.exe"
+    from tools import package_decompiler
+    package_decompiler.prepare()
+    worker = package_decompiler.WORKER / "analysis-worker.exe"
     meta = json.loads(worker.with_name("build.json").read_bytes())
     worker_sha = hashlib.sha256(worker.read_bytes()).hexdigest()
     assert meta["status"] == "complete" and not meta["sanitize"] and not meta["storage_experiment"]
@@ -41,18 +42,6 @@ def main():
         release.copy_decompilers(app)
         release.copy_signatures(app)
         release.copy_windivert(app)
-        engine = app / "tools/bin/native-analysis"
-        engine.mkdir(exist_ok=True)
-        shutil.copy2(worker, engine / worker.name)
-        fields = ("kind", "schema_version", "standard", "build_id", "sources", "binary_sha256", "status")
-        manifest = {k: meta[k] for k in fields}
-        (engine / "build.json").write_text(json.dumps(manifest, indent=2), encoding="utf8")
-        for name in ("THIRD_PARTY.md", "third_party/expat/COPYING", "third_party/expat/siphash.h",
-                     "third_party/zydis/LICENSE", "third_party/zycore/LICENSE",
-                     "third_party/capstone/LICENSE.TXT", "third_party/capstone/LICENSE_LLVM.TXT"):
-            dest = engine / "notices" / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / "native/analysis" / name, dest)
     (app / "edition.txt").write_text("test", encoding="utf-8")
     (app / "install-mode.json").write_text('{"installed_with_service": false}\n', encoding="utf-8")
     (target / "Compare-decompilation.cmd").write_text(

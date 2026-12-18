@@ -38,6 +38,9 @@ def build(out: Path, *, vcvars: Path | None = None, sanitize: bool = False,
                if "=" in line and not line.startswith("=") for k, v in [line.split("=", 1)])
     for key in ("CL", "_CL_", "LINK", "_LINK_"):
         env.pop(key, None)
+    if not sanitize:
+        # Удалить абсолютный путь разработчика из __FILE__ в сторонних декодерах.
+        env["CL"] = f'/experimental:deterministic "/pathmap:{ROOT}=C:\\StretchBIT"'
     compiler = Path(env["VCTOOLSINSTALLDIR"]) / "bin/Hostx64/x64/cl.exe"
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)

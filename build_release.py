@@ -1,4 +1,7 @@
-"""Сборка: python build_release.py [--zip] [--installer] [--sign] [--no-windivert]
+"""Сборка: python build_release.py [--zip] [--installer] [--sign] [--no-windivert] [--isolated]
+
+--isolated создаёт подкаталоги версии в dist и release без импорта локальных отметок
+и исключений. Сначала подготовить SDK через tools/build_native_bridge.py.
 
 1. PyInstaller по StretchBIT.spec → dist/StretchBIT: StretchBIT.exe и папка app со всем остальным.
 2. Рядом кладутся ядра VPN (vpn/bin), инструменты декомпилятора (tools/bin) и из signatures —
@@ -46,7 +49,14 @@ import appinfo
 
 ROOT = Path(__file__).resolve().parent
 NAME = appinfo.APP_NAME
-DIST = ROOT / "dist" / NAME
+ISOLATED = "--isolated" in sys.argv
+DIST = ROOT / "dist" / (appinfo.VERSION if ISOLATED else "") / NAME
+
+
+def output_dir():
+    return ROOT / "release" / (appinfo.VERSION if ISOLATED else "")
+
+
 EDITIONS = {"release": NAME, "test": f"{NAME}-test"}   # версия → папка в dist
 def _installed_test() -> Path:
     """Установленная тестовая версия: Program Files (с 1.0.0) или прежнее C:\\Utils."""
@@ -139,7 +149,7 @@ def build_amsi() -> None:
 
 def run_pyinstaller() -> None:
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-                    "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build" / "pyinstaller"),
+                    "--distpath", str(DIST.parent), "--workpath", str(ROOT / "build" / "pyinstaller"),
                     str(ROOT / "StretchBIT.spec")], check=True, cwd=ROOT)
 
 
@@ -151,12 +161,15 @@ def copy_vpn_cores(app: Path) -> None:
 
 
 def copy_decompilers(app: Path) -> None:
-    """Инструменты вкладки «Декомпилятор» (tools/bin: UPX, pycdc, CFR, sbit-dotnet)."""
+    """Общие инструменты и один проверенный комплект Rizin, Ghidra и C++23."""
     src = ROOT / "tools" / "bin"
     if not (src / "dotnet" / "sbit-dotnet.exe").exists():
         print("! tools/bin без sbit-dotnet.exe — сначала python tools/build_tools.py")
     if src.is_dir():
-        shutil.copytree(src, app / "tools" / "bin", dirs_exist_ok=True)
+        shutil.copytree(src, app / "tools" / "bin", dirs_exist_ok=True,
+                        ignore=lambda folder, _: {"rizin", "native-analysis"} if Path(folder) == src else set())
+    from tools.package_decompiler import package
+    package(app)
 
 
 def copy_signatures(app: Path) -> None:
@@ -238,12 +251,12 @@ def sign(files: list[Path]) -> None:
 
 def write_sums(files: list[Path]) -> Path:
     """release/SHA256SUMS: «хэш  имя» (как sha256sum) — для проверки обновления."""
-    out = ROOT / "release" / "SHA256SUMS"
+    out = output_dir() / "SHA256SUMS"
     lines = {}
     if out.is_file():  # прежние строки других файлов этой версии остаются
         for line in out.read_text(encoding="utf-8").splitlines():
             parts = line.split(None, 1)
-            if len(parts) == 2 and (ROOT / "release" / parts[1].strip()).is_file():
+            if len(parts) == 2 and (output_dir() / parts[1].strip()).is_file():
                 lines[parts[1].strip()] = parts[0]
     for f in files:
         lines[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()
@@ -256,7 +269,7 @@ def make_editions() -> dict[str, Path]:
     """dist/StretchBIT → релизная; её копия dist/StretchBIT-test → тестовая."""
     folders = {}
     for edition, folder in EDITIONS.items():
-        target = ROOT / "dist" / folder
+        target = DIST.parent / folder
         if target != DIST:
             if target.exists():
                 shutil.rmtree(target)
@@ -299,7 +312,7 @@ def prepare_archive(folder: Path) -> None:
 
 def make_zip(folder: Path) -> Path:
     prepare_archive(folder)
-    out = ROOT / "release" / f"{folder.name}-{appinfo.VERSION}"
+    out = output_dir() / f"{folder.name}-{appinfo.VERSION}"
     out.parent.mkdir(exist_ok=True)
     return Path(shutil.make_archive(str(out), "zip", folder.parent, folder.name))
 
@@ -345,17 +358,21 @@ def make_installer(folder: Path, edition: str) -> Path:
                     f"/DAppNumericVersion={installer_numeric_version(appinfo.VERSION)}",
                     f"/DLegalFile={legal_file}", f"/DLegalRevision={legal_revision}",
                     f"/DInstallModeFile={mode_file}",
-                    f"/DSourceDir={folder}", f"/DOutputDir={ROOT / 'release'}",
+                    f"/DSourceDir={folder}", f"/DOutputDir={output_dir()}",
                     str(ROOT / "installer.iss")], check=True, cwd=ROOT)
-    return ROOT / "release" / f"{folder.name}-{appinfo.VERSION}-setup.exe"
+    return output_dir() / f"{folder.name}-{appinfo.VERSION}-setup.exe"
 
 
 def main() -> None:
     if "--installer" in sys.argv and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     check_windivert()
-    merge_test_baseline()
-    merge_test_exclusions()
+    from tools import package_decompiler
+    package_decompiler.prepare()
+    if not ISOLATED:
+        merge_test_baseline()
+        merge_test_exclusions()
+    output_dir().mkdir(exist_ok=True, parents=True)
     build_amsi()
     run_pyinstaller()
     copy_vpn_cores(DIST / "app")
@@ -365,6 +382,7 @@ def main() -> None:
     sign([DIST / f"{NAME}.exe", *sorted((DIST / "app" / "native" / "amsi" / "bin").glob("*.dll"))])
     made = []
     for edition, folder in make_editions().items():
+        package_decompiler.verify(folder / "app")
         prepare_archive(folder)  # dist тоже пригоден для первого архивного запуска
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
         print(f"Готово ({edition}): {folder} ({size:.0f} МБ)")
@@ -377,6 +395,7 @@ def main() -> None:
             made.append(installer)
             print("Установщик:", installer)
     if made:
+        made.append(package_decompiler.source_archive(output_dir() / f"{NAME}-{appinfo.VERSION}-rizin-source.zip"))
         print("Хэши:", write_sums(made))
 
 

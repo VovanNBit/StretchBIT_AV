@@ -4,7 +4,7 @@ import sys
 
 def dispatch(argv: list[str]) -> int | None:
     """Код завершения для служебного режима; None — продолжить пользовательский GUI."""
-    if len(argv) > 1 and argv[1] in ("--native-stage7-view", "--native-stage7-check"):
+    if len(argv) > 1 and argv[1] in ("--native-stage7-view", "--native-stage7-check", "--decompiler-check"):
         from analyzer.native_stage7 import main
         return main(argv)
     if "--undo" in argv:

@@ -1,4 +1,4 @@
-"""GUI orchestration only: isolated sessions, two profiles, bounded text LRU."""
+"""Единая декомпиляция с проверяемыми уточнениями и ограниченным кэшем."""
 from collections import OrderedDict
 import json
 from pathlib import Path
@@ -157,19 +157,19 @@ class NativeController:
         if mode == IMPROVED:
             shown, lang, note = self.render(node, STANDARD, cancel)
             cancel.check()
-            if lang != "c":
+            if lang != "c" or "WARNING: Partial result:" in shown:
                 return shown, lang, note
             if preview:
                 preview(shown, lang, note + " Проверяю возможные уточнения…")
             cancel.check()
             try:
                 text, reason = self._try_improve(path, digest, key[1], shown, cancel)
-                note = ("Стандартный код. " if text == shown else "") + reason + " "
+                note = reason + " "
             except Exception as exc:
                 cancel.check()
                 cacheable = False
                 text = shown
-                note = f"Стандартный код. Уточнение недоступно ({type(exc).__name__}). "
+                note = f"Код Ghidra. Уточнение недоступно ({type(exc).__name__}). "
         elif mode == RECOVERY:
             text, lang, note = self._baseline(node, cancel, recovery=True)
         else:
@@ -215,13 +215,11 @@ class NativeController:
                 raise rizin.RizinError("В отдельной сборке отсутствует эта точка входа")
             code, errors = engine.gui_code(address)
             if code.strip():
-                if recovery:
-                    if "Partial result: Flow exceeded" in code:
-                        return code, "c", "Частичный код Ghidra. Повторный разбор ограничен 256 инструкциями. "
-                    if "Partial result: Overlapping input" in code:
-                        return code, "c", "Частичный код Ghidra. Обращение через границу стека оставлено в памяти. "
-                    return code, "c", "Тестовая сборка Ghidra. "
-                return code, "c", "Стандартный код Ghidra. "
+                if "WARNING: Partial result: Flow exceeded" in code:
+                    return code, "c", "Частичный код Ghidra. Повторный разбор ограничен 256 инструкциями. "
+                if "WARNING: Partial result: Overlapping input" in code:
+                    return code, "c", "Частичный код Ghidra. Обращение через границу стека оставлено в памяти. "
+                return code, "c", "Код Ghidra. "
             note = "Ghidra не вернула псевдокод этой функции. "
             if any("Flow exceeded maximum allowable instructions" in s for s in errors):
                 note = "Ghidra достигла лимита инструкций при разборе этой функции. "

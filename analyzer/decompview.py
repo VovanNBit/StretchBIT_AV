@@ -16,12 +16,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPushButton, QSplitter, QTreeWidgetItem,
+    QApplication, QFileDialog, QHBoxLayout, QLabel, QMenu, QPushButton, QSplitter, QTreeWidgetItem,
     QDialog, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget,
 )
 
 from analyzer import decompile, unpack
-from analyzer.native_controller import IMPROVED, RECOVERY, STANDARD, NativeController
+from analyzer.native_controller import IMPROVED, NativeController
 from analyzer.native_export import export_listing
 from analyzer.native_tasks import AnalysisCancelled, Cancellation
 from analyzer.codeview import CodeEdit, Highlighter
@@ -138,23 +138,9 @@ class DecompileTab(QWidget):
         self.btn_bytecode.hide()
         self.code = CodeEdit()
         bar = QHBoxLayout()
-        self.mode = QComboBox()
-        self.mode.addItem("Стандартный", STANDARD)
-        self.mode.addItem("Улучшенный (тест)", IMPROVED)
-        self.mode.setToolTip("Сначала показывается стандартный код. Уточнения проверяются в фоне.")
-        from diag.edition import is_test
-        from analyzer.native_integration import INTEGRATION_WORKER
-        from analyzer.rizin import recovery_available
-        if is_test() and recovery_available() and INTEGRATION_WORKER.is_file():
-            self.mode.addItem("Восстановление Ghidra", RECOVERY)
-            self.mode.setToolTip("Улучшенный режим уточняет привязки. Восстановление Ghidra использует "
-                                 "отдельный движок для x86/x64 и отмечает частичные результаты.")
-        self.mode.setVisible(is_test() and INTEGRATION_WORKER.is_file())
-        self.mode.currentIndexChanged.connect(self._mode_changed)
         self.btn_export = QPushButton("Сохранить код…")
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self._export)
-        bar.addWidget(self.mode)
         bar.addWidget(self.btn_export)
         bar.addWidget(self.note, 1)
         bar.addWidget(self.btn_bytecode, 0, Qt.AlignmentFlag.AlignTop)
@@ -338,7 +324,7 @@ class DecompileTab(QWidget):
             if node.kind == "function":
                 self.btn_stop.show()
                 self._pending = self._executor.submit(
-                    self._native_job, self._request, node, self.mode.currentData(), self._native_cancel)
+                    self._native_job, self._request, node, IMPROVED, self._native_cancel)
             else:
                 threading.Thread(target=self._code_job, args=(self._request, node), daemon=True,
                                  name="decompile-code").start()
@@ -539,7 +525,7 @@ class DecompileTab(QWidget):
             self._export_text = text
             self._refresh_messages()
             self.btn_export.setEnabled(bool(text))
-            self.note.setText("Уточнение остановлено. Сохранён стандартный код.")
+            self.note.setText("Уточнение остановлено. Сохранён код Ghidra.")
         else:
             self._show("Анализ остановлен.", "", "")
         self._refresh_export_all()
@@ -552,11 +538,6 @@ class DecompileTab(QWidget):
         self._run += 1
         self._native.clear()
         self._executor.shutdown(wait=False, cancel_futures=True)
-
-    def _mode_changed(self):
-        node = self._node(self.tree.currentItem())
-        if node is not None and node.kind == "function":
-            self._load_code(node)
 
     def _native_job(self, request, node, mode, cancel):
         def preview(*value):
@@ -597,14 +578,13 @@ class DecompileTab(QWidget):
         self.btn_export_all.setVisible(group is not None)
         if group is not None:
             self.btn_export_all.setToolTip(
-                f"Сохранить все функции ({len(group.children)}) в выбранном режиме, включая ещё не открытые. "
+                f"Сохранить все функции ({len(group.children)}), включая ещё не открытые. "
                 "Если C недоступен, в комментариях останется ассемблер или причина отказа. "
-                "Улучшенный режим для больших программ может занять несколько часов.")
+                "Обработка больших программ может занять несколько часов.")
 
     def _set_exporting(self, active):
         self._exporting = active
         self.tree.setEnabled(not active)
-        self.mode.setEnabled(not active)
         self.btn_run.setEnabled(not active and self._path is not None)
         self.btn_export.setEnabled(not active and bool(self._export_text))
         self.btn_export_all.setEnabled(not active)
@@ -616,11 +596,11 @@ class DecompileTab(QWidget):
         if self._disposed or self._exporting or group is None or not group.children:
             return
         request = self._request
-        mode = self.mode.currentData()
+        mode = IMPROVED
         nodes = tuple(group.children)
         name = Path(nodes[0].owner).name
         target, _ = QFileDialog.getSaveFileName(
-            self, f"Все функции ({len(nodes)}) · {self.mode.currentText()}", name + ".c", "Листинг C (*.c)")
+            self, f"Все функции ({len(nodes)})", name + ".c", "Листинг C (*.c)")
         if not target or request != self._request or self._disposed or group is not self._selected_group():
             return
         path = Path(target)
@@ -632,7 +612,7 @@ class DecompileTab(QWidget):
         self._request += 1
         self._native_cancel = Cancellation()
         self._token_holder[0] = self._native_cancel
-        self.status.setText(f"Экспортирую {name} · {self.mode.currentText()}")
+        self.status.setText(f"Экспортирую {name}")
         self.listing_progress.setRange(0, len(nodes))
         self.listing_progress.setFormat("Подготовка…")
         self.listing_progress.setValue(0)
