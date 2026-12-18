@@ -129,7 +129,7 @@ main HEAD `2f1401f` и staging не менялись. Код main не commit/pu
 - [Доказательства и все16 случаев](../reviews/2026-12-15-nonfp-proof.json) · freeze/SHA (`myav/reports/native/nonfp-pilot-20261214/freeze.json`)
 - Четыре точных C-примера B/C (`myav/reports/native/nonfp-pilot-20261214/`)
 - [Регламент и статус](NATIVE_DEVELOPMENT.md) · [SDK-план с указателем продолжения](NATIVE_BRIDGE_SDK_PLAN.md)
-- [Статус GUI-этапа](NATIVE_GUI_STAGE7.md) · [рабочая память](../../../OPENCODE.md)
+- [Статус GUI-этапа](NATIVE_GUI_STAGE7.md) · [рабочая память](../../../AI_memory.md)
 - [Docs-копия отчёта](../../../ai/native/reviews/2026-12-15-nonfp-pilot.md)
 - [Docs-протокол](../../../ai/native/reviews/2026-12-15-nonfp-protocol.md) · [Docs-доказательства](../../../ai/native/reviews/2026-12-15-nonfp-proof.json)
 - [Docs-индекс](../../../ai/native/README.md) · [Docs-checkpoint](../../../ai/native/checkpoints/OPENCODE-2026-12-15-nonfp.md)

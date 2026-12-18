@@ -1,9 +1,9 @@
 # StretchBIT · указатель документации
 
-Рабочая ветка `docs/ai-reference` · обновлено 18 декабря 2026 года.
+Рабочая ветка `docs/ai-reference` · обновлено 19 декабря 2026 года.
 [Предрелизная проверка 2.0.0-rc.1 и замеры ОЗУ](audits/RC_2.0.0-rc.1.md). Код продукта находится в `myav`. Правки основной программы приняты. Этап 6 закрыт. [Этап 7 на ручной приёмке](native/current/NATIVE_GUI_STAGE7_REPORT.md) · [Как проверить сборку](native/current/NATIVE_GUI_ACCEPTANCE.md).
 
-**Начать с [памяти агента](../OPENCODE.md), [регламента](WORKFLOW.md) и [карты кода](architecture/PROJECT.md).**
+**Начать с [памяти агента](../AI_memory.md), [регламента](WORKFLOW.md) и [карты кода](architecture/PROJECT.md).**
 Для проверки изменений 17 декабря открыть [итоги исправлений](audits/FIXES_2026-12-17.md) и [исходный аудит](audits/AUDIT_2026-12-17.md).
 
 ## Программа
@@ -15,7 +15,7 @@
 | Сравнить оценку ядра и действующий вердикт | [Две очереди YARA, память, поведение, подписи и результаты тестов](audits/THREAT_RISK_SHADOW.md) |
 | Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
 | Разобраться в диагностике и согласии | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
-| Найти прежние решения и отложенные идеи | [Решения проекта](operations/PROJECT_DECISIONS.md) · [Состояние на 25 ноября](operations/STATUS_2026-11-25.md) |
+| Найти прежние решения и отложенные идеи | [Будущие реализации](../AI_memory.md#будущие-реализации) · [Решения проекта](operations/PROJECT_DECISIONS.md) · [Состояние на 25 ноября](operations/STATUS_2026-11-25.md) |
 | Обновить документы или разобраться в рабочих копиях | [Ветки, каталоги и публикация](operations/DOCUMENTATION_BRANCH.md) |
 
 ## Аудиты и исправления

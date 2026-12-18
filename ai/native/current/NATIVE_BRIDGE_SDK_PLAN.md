@@ -150,7 +150,7 @@ Smoke запускался с `-NN`, отключённой автозагруз
 - [Статус GUI-итерации](NATIVE_GUI_STAGE7.md)
 - [Доказательства сборки и проверок](../reviews/2026-12-14-bridge-sdk-proof.json)
 - Контрольные SHA до сборки (`myav/reports/native/bridge-sdk-20261214/before.json`)
-- [Рабочая память main](../../../OPENCODE.md)
+- [Рабочая память main](../../../AI_memory.md)
 - Статус тестового worktree (`myav-native-stage7/OPENCODE.md`)
 - [Docs-копия отчёта](../../../ai/native/reviews/2026-12-14-bridge-sdk.md)
 - [Docs-копия доказательств](../../../ai/native/reviews/2026-12-14-bridge-sdk-proof.json)
