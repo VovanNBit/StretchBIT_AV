@@ -29,3 +29,19 @@ test_service.py, test_yara_tiers.py, test_feeds_mirror.py.
 - `mainwindow/databases.py` и `updater.py` обновляют базы. `updatecheck.py` сравнивает версии приложения. `recovery/activity.py` ведёт историю действий.
 
 [Результаты проверки этих модулей](../audits/FIXES_2026-12-17.md) · [Указатель](../README.md)
+
+## Сборка редакций
+
+В рабочей копии поверх `8287031` выбор редакции в `build_release.py` отделён от формата поставки. Ключи `--test` и `--release` взаимоисключающие.
+
+| Что собрать | Команда |
+|---|---|
+| Только Test | `python build_release.py --test --zip --installer` |
+| Только Release | `python build_release.py --release --zip --installer` |
+| Обе редакции | `python build_release.py --zip --installer` |
+
+Можно оставить любой один формат. Без флагов формата сборщик готовит каталоги в `dist`. Для сборки без импорта локальных отметок и исключений добавить `--isolated`. Тогда каталоги в `dist` и `release` разделены по версиям.
+
+При выборе Test сборщик передаёт `--test` в `StretchBIT.spec` после разделителя `--`. PyInstaller сразу создаёт `StretchBIT-test`. Имя исполняемого файла всегда `StretchBIT.exe`. При сборке обеих редакций PyInstaller запускается один раз. У каждой редакции свои маркер и манифест. Архив исходников Rizin и SHA256SUMS общие. Сборка одной редакции сохраняет готовую папку, ZIP, установщик и строки хэшей второй.
+
+Проверки выбора редакции и формата находятся в `tests/test_build_editions.py`.
