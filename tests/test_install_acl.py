@@ -81,7 +81,8 @@ def test_installer_rights_and_location():
     assert "/grant *S-1-5-32-545:(OI)(CI)M" not in text
     assert "*S-1-5-32-545:(OI)(CI)RX" in text
     assert '#define InstallDir "{autopf}\\StretchBIT"' in text
-    assert "UsePreviousAppDir=no" in text and "MoveOldInstall();" in text
+    assert "UsePreviousAppDir=no" in text and "StageData(Old, False)" in text
+    assert "StageData(X86, False)" in text
 
 
 def test_installer_does_not_overwrite_loaded_windivert():

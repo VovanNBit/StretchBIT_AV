@@ -144,6 +144,8 @@ def test_only_in_frozen_build():
 def test_installer_takes_data_before_removal():
     text = (ROOT / "installer.iss").read_text(encoding="utf-8")
     body = text[text.index("function PrepareToInstall"):]
-    assert body.index("DeactivateOther();") < body.index("TakeOtherData();") < \
-        body.index("RemoveOther();") < body.index("RequestTransfer();")
+    assert body.index("PauseFolder(Other);") < body.index("StageData(Other, True);") < \
+        body.index("RequestTransfer();") < body.index("RemoveOther();")
+    for action in ("RemoveLegacy(Old, False)", "RemoveLegacy(X86, True)", "RemoveOther();"):
+        assert body.index("RequestTransfer();") < body.index("except") < body.index("exit;") < body.index(action)
     assert "transfer_from.txt" in text and "quarantine_data" in text

@@ -83,7 +83,8 @@ def test_installer_handles_other_edition():
     assert "config {#OtherService} start= demand" in text
     assert "stop {#OtherService}" in text
     # тихая установка другую версию не удаляет
-    assert "not WizardSilent then\n  begin\n    TakeOtherData();\n    RemoveOther();" in text
+    assert "TransferOther := OtherFound and (OtherPage.SelectedValueIndex = 0) and not WizardSilent;" in text
+    assert "if TransferOther then\n    RemoveOther();" in text
 
 
 def test_single_instance_name_per_edition():

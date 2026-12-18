@@ -205,72 +205,166 @@ begin
   end;
 end;
 
-{ копия папки данных (robocopy: коды 0–7 — успех) }
+{ DirExists не отличает отсутствие от отказа в доступе. Не переходить по ссылкам
+  старой установки и не принимать ошибку чтения за пустую папку. }
+function DataAttributes(Name: String): Integer;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+function ReplaceDataFile(Src, Dst: String; Flags: Integer): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function DataExists(const Name: String; IsDir: Boolean): Boolean;
+var
+  Attr, Err: Integer;
+begin
+  Attr := DataAttributes(Name);
+  Result := Attr <> -1;
+  if not Result then
+  begin
+    Err := DLLGetLastError;
+    if (Err <> 2) and (Err <> 3) then
+      RaiseException(Name + ': ' + SysErrorMessage(Err));
+  end
+  else if ((Attr and $400) <> 0) or (((Attr and $10) <> 0) <> IsDir) then
+    RaiseException('Ссылка или неподходящий тип файла: ' + Name);
+end;
+
+{ До копирования исключить подмену и конфликты. После — проверить каждый
+  исходный файл, включая пропущенные robocopy из-за совпадения размера и даты. }
+procedure CheckTree(const Src, Dst: String; Required: Boolean);
+var
+  Entry: TFindRec;
+  FromPath, ToPath: String;
+  IsDir: Boolean;
+begin
+  if not DataExists(Dst, True) and Required then
+    RaiseException('Не создан каталог ' + Dst);
+  if not FindFirst(Src + '\*', Entry) then
+    RaiseException('Не удалось прочитать каталог ' + Src);
+  try
+    repeat
+      if (Entry.Name <> '.') and (Entry.Name <> '..') then
+      begin
+        FromPath := Src + '\' + Entry.Name;
+        ToPath := Dst + '\' + Entry.Name;
+        IsDir := (Entry.Attributes and $10) <> 0;
+        if not DataExists(FromPath, IsDir) then
+          RaiseException('Исчез источник ' + FromPath);
+        if IsDir then
+          CheckTree(FromPath, ToPath, Required)
+        else if DataExists(ToPath, False) then
+        begin
+          if GetSHA256OfFile(FromPath) <> GetSHA256OfFile(ToPath) then
+            RaiseException('Не совпадает содержимое файлов ' + FromPath + ' и ' + ToPath);
+        end
+        else if Required then
+          RaiseException('Не скопирован файл ' + FromPath);
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
 procedure CopyData(const Src, Dst: String);
 var
   Code: Integer;
 begin
-  if DirExists(Src) then
-    Exec(ExpandConstant('{sys}\robocopy.exe'),
-         '"' + Src + '" "' + Dst + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP', '', SW_HIDE,
-         ewWaitUntilTerminated, Code);
+  if not DataExists(Src, True) then
+    exit;
+  CheckTree(Src, Dst, False);
+  if not Exec(ExpandConstant('{sys}\robocopy.exe'),
+         '"' + Src + '" "' + Dst + '" /E /XC /XN /XO /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP',
+         '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    RaiseException('Не удалось запустить robocopy: ' + SysErrorMessage(Code));
+  if (Code < 0) or (Code >= 8) then
+    RaiseException('Ошибка robocopy при переносе ' + Src + ' (код ' + IntToStr(Code) + ')');
+  CheckTree(Src, Dst, True);
 end;
 
-{ прежнее место установки (C:\Utils\SBIT): данные — в новую папку, старая копия убирает за
-  собой (сеть после VPN, брандмауэр, ETW, автозапуск, меню Проводника, провайдер AMSI) — её
-  же «--uninstall --silent», настройки в AppData остаются; затем папка удаляется }
-procedure MoveOldInstall();
+{ Локальные хэши не входят в дистрибутив. Заменять базу только целиком, после
+  сохранения объединённого списка рядом с ней. }
+procedure MergeHashes(const Src, Dst: String);
 var
-  Old, App: String;
-  Code: Integer;
+  I: Integer;
+  Theirs, Ours: TStringList;
+  Temp: String;
 begin
-  Old := '{#OldDir}';
-  App := ExpandConstant('{app}');
-  if (not DirExists(Old + '\app')) or (CompareText(Old, App) = 0) then
+  if not DataExists(ExtractFileDir(Src), True) or not DataExists(Src, False) then
     exit;
-  ForceDirectories(Old + '\app\cache');
-  SaveStringToFile(Old + '\app\cache\no_restart', 'setup', False);
-  ForceDirectories(App + '\app');
-  CopyData(Old + '\app\quarantine_data', App + '\app\quarantine_data');
-  CopyData(Old + '\app\logs', App + '\app\logs');
-  CopyData(Old + '\app\reports', App + '\app\reports');
-  if FileExists(Old + '\{#ExeName}') then
-    Exec(Old + '\{#ExeName}', '--uninstall --silent', Old, SW_HIDE, ewWaitUntilTerminated, Code);
-  DelTree(Old, True, True, True);
-  RemoveDir(ExtractFileDir(Old));  { C:\Utils — только если пустая }
+  if not DataExists(ExtractFileDir(Dst), True) and not ForceDirectories(ExtractFileDir(Dst)) then
+    RaiseException('Не создан каталог для ' + Dst);
+  Temp := Dst + '.transfer.tmp';
+  if DataExists(Temp, False) then
+    RaiseException('Осталась незавершённая копия ' + Temp);
+  Theirs := TStringList.Create;
+  Ours := TStringList.Create;
+  try
+    Theirs.LoadFromFile(Src);
+    if DataExists(Dst, False) then
+      Ours.LoadFromFile(Dst);
+    for I := 0 to Theirs.Count - 1 do
+      if (Trim(Theirs[I]) <> '') and (Ours.IndexOf(Theirs[I]) < 0) then
+        Ours.Add(Theirs[I]);
+    try
+      Ours.SaveToFile(Temp);
+      if not ReplaceDataFile(Temp, Dst, 1) then
+        RaiseException('Не удалось сохранить ' + Dst);
+    finally
+      DeleteFile(Temp);
+    end;
+  finally
+    Theirs.Free;
+    Ours.Free;
+  end;
 end;
 
-{ установка 32-битным установщиком (до 64-битного режима) — в «Program Files (x86)»: данные
-  переносятся, папка и запись «Приложения» в WOW6432Node удаляются. Деинсталлятор прежней копии
-  НЕ запускается: он снял бы общие для обеих версий правила брандмауэра «SBIT» и прочее, а
-  служба, ловушки и меню Проводника переходят к новой копии сами (--service-install и запуск) }
-procedure MoveX86Install();
+function StageData(const Dir: String; Other: Boolean): Boolean;
 var
-  Old, App: String;
+  App, Src, Dst, Suffix: String;
 begin
-  Old := ExpandConstant('{commonpf32}\{#AppKey}');
+  Result := False;
   App := ExpandConstant('{app}');
-  if (not DirExists(Old + '\app')) or (CompareText(Old, App) = 0) then
+  if Dir = '' then
+    RaiseException('Не удалось определить папку установленной версии.');
+  if not Other and (CompareText(Dir, App) = 0) then
     exit;
-  ForceDirectories(Old + '\app\cache');
-  SaveStringToFile(Old + '\app\cache\no_restart', 'setup', False);
-  ForceDirectories(App + '\app');
-  CopyData(Old + '\app\quarantine_data', App + '\app\quarantine_data');
-  CopyData(Old + '\app\logs', App + '\app\logs');
-  CopyData(Old + '\app\reports', App + '\app\reports');
-  DelTree(Old, True, True, True);
-  RegDeleteKeyIncludingSubkeys(HKLM32,
-    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppKey}_is1');
+  Src := Dir + '\app';
+  Dst := App + '\app';
+  if not DataExists(Dir, True) or not DataExists(Src, True) then
+  begin
+    if Other then
+      RaiseException('Не найден каталог другой версии ' + Src);
+    exit;
+  end;
+  if (Pos(Lowercase(AddBackslash(Dir)), Lowercase(AddBackslash(App))) = 1) or
+     (Pos(Lowercase(AddBackslash(App)), Lowercase(AddBackslash(Dir))) = 1) then
+    RaiseException('Папки установок пересекаются: ' + Dir + ' и ' + App);
+  if not DataExists(Dst, True) and not ForceDirectories(Dst) then
+    RaiseException('Не удалось создать ' + Dst);
+  Suffix := '';
+  if Other then
+  begin
+    { Не писать через junction в промежуточной папке и не смешивать
+      одноимённые журналы разных редакций. }
+    DataExists(Dst + '\logs', True);
+    DataExists(Dst + '\reports', True);
+    Suffix := '\from-{#OtherKey}';
+  end;
+  CopyData(Src + '\quarantine_data', Dst + '\quarantine_data');
+  CopyData(Src + '\logs', Dst + '\logs' + Suffix);
+  CopyData(Src + '\reports', Dst + '\reports' + Suffix);
+  MergeHashes(Src + '\signatures\hashes.txt', Dst + '\signatures\hashes.txt');
+  Result := True;
 end;
 
 { служба держит StretchBIT.exe открытым: остановить до замены файлов. net stop ждёт, пока
   служба остановится; службы нет или не работает — код ошибки, это не мешает }
-procedure StopService();
+function StopService(): Boolean;
 var
   Code: Integer;
 begin
-  Exec(ExpandConstant('{sys}\net.exe'), 'stop {#ServiceName}', '', SW_HIDE,
-       ewWaitUntilTerminated, Code);
+  Result := Exec(ExpandConstant('{sys}\net.exe'), 'stop {#ServiceName}', '', SW_HIDE,
+                 ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
 { Не считать установку успешной, если процесс установки ядра завершился ошибкой. }
@@ -304,9 +398,18 @@ begin
        '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-procedure CloseRunning();
+procedure PauseFolder(const Dir: String);
+var
+  Cache: String;
 begin
-  CloseFolder(ExpandConstant('{app}'));
+  if (Dir = '') or not DataExists(Dir, True) or not DataExists(Dir + '\app', True) then
+    exit;
+  Cache := Dir + '\app\cache';
+  if not DataExists(Cache, True) then
+    ForceDirectories(Cache);
+  DataExists(Cache + '\no_restart', False);
+  SaveStringToFile(Cache + '\no_restart', 'setup', False);
+  CloseFolder(Dir);
 end;
 
 { ---------- другая версия (релизная/тестовая) ---------- }
@@ -373,96 +476,91 @@ begin
   end;
 end;
 
-{ данные удаляемой версии, которые лежат в её папке программы (деинсталлятор удалит папку):
-  карантин — файлы, которых здесь ещё нет; своя база хэшей (удалённое из карантина) —
-  недостающие строки. Остальное (AppData, данные службы в ProgramData) остаётся на месте и
-  переносится самой программой при первом запуске — по метке app\transfer_from.txt
-  (service/transfer.py): метку меняют только администраторы }
-procedure TakeOtherData();
-var
-  Code, I: Integer;
-  Dir, Mine: String;
-  Theirs, Ours: TStringList;
-begin
-  Dir := OtherDir();
-  if (Dir = '') or not DirExists(Dir + '\app') then
-    exit;
-  Mine := ExpandConstant('{app}\app');
-  ForceDirectories(Mine + '\signatures');
-  if DirExists(Dir + '\app\quarantine_data') then
-    Exec(ExpandConstant('{sys}\robocopy.exe'),
-         '"' + Dir + '\app\quarantine_data" "' + Mine + '\quarantine_data" /E /XC /XN /XO ' +
-         '/R:1 /W:1 /NFL /NDL /NJH /NJS /NP', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if FileExists(Dir + '\app\signatures\hashes.txt') then
-  begin
-    Theirs := TStringList.Create;
-    Ours := TStringList.Create;
-    try
-      Theirs.LoadFromFile(Dir + '\app\signatures\hashes.txt');
-      if FileExists(Mine + '\signatures\hashes.txt') then
-        Ours.LoadFromFile(Mine + '\signatures\hashes.txt');
-      for I := 0 to Theirs.Count - 1 do
-        if (Trim(Theirs[I]) <> '') and (Ours.IndexOf(Theirs[I]) < 0) then
-          Ours.Add(Theirs[I]);
-      Ours.SaveToFile(Mine + '\signatures\hashes.txt');
-    finally
-      Theirs.Free;
-      Ours.Free;
-    end;
-  end;
-end;
-
-{ просьба перенести данные удалённой версии: отметка времени — один перенос на установку }
+{ AppData и ProgramData переносит service/transfer.py при первом запуске. }
 procedure RequestTransfer();
+var
+  Marker: String;
 begin
-  ForceDirectories(ExpandConstant('{app}\app'));
-  SaveStringToFile(ExpandConstant('{app}\app\transfer_from.txt'),
-                   GetDateTimeString('yyyymmddhhnnss', #0, #0), False);
+  Marker := ExpandConstant('{app}\app\transfer_from.txt');
+  DataExists(Marker, False);
+  if not SaveStringToFile(Marker, GetDateTimeString('yyyymmddhhnnss', #0, #0), False) then
+    RaiseException('Не удалось записать запрос переноса ' + Marker);
 end;
 
-{ оставить: служба — ручной запуск и остановлена, окно и сторож той версии закрыты (метка
-  no_restart — чтобы сторож её не вернул). Службы нет — sc/net просто вернут ошибку }
-procedure DeactivateOther();
+{ Удаление разрешено только после проверки ВСЕХ источников. У старой x86-копии
+  не запускаем деинсталлятор, чтобы сохранить общие правила брандмауэра. }
+procedure RemoveLegacy(const Dir: String; X86: Boolean);
 var
   Code: Integer;
-  Dir: String;
 begin
-  Exec(ExpandConstant('{sys}\sc.exe'), 'config {#OtherService} start= demand', '', SW_HIDE,
-       ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\net.exe'), 'stop {#OtherService}', '', SW_HIDE,
-       ewWaitUntilTerminated, Code);
-  Dir := OtherDir();
-  if (Dir <> '') and DirExists(Dir + '\app') then
+  if not X86 and FileExists(Dir + '\{#ExeName}') then
+    Exec(Dir + '\{#ExeName}', '--uninstall --silent', Dir, SW_HIDE, ewWaitUntilTerminated, Code);
+  if not DelTree(Dir, True, True, True) then
   begin
-    ForceDirectories(Dir + '\app\cache');
-    SaveStringToFile(Dir + '\app\cache\no_restart', 'setup', False);
-    CloseFolder(Dir);
+    Log('Не удалось удалить прежний каталог ' + Dir);
+    exit;
   end;
+  if X86 then
+    RegDeleteKeyIncludingSubkeys(HKLM32,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppKey}_is1')
+  else
+    RemoveDir(ExtractFileDir(Dir));  { C:\Utils — только если пустая }
 end;
 
-{ перед заменой файлов программу закроют: её сторож (selfguard.py) не должен вернуть её }
+procedure ResumeService(const Name: String);
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\net.exe'), 'start ' + Name, '', SW_HIDE,
+              ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Log('Не удалось возобновить службу ' + Name);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Old, X86, Other: String;
+  MoveOld, MoveX86, TransferOther, Stopped, OtherStopped: Boolean;
+  Code: Integer;
 begin
   Result := '';
-  StopService();
-  if DirExists(ExpandConstant('{app}\app')) then
-  begin
-    ForceDirectories(ExpandConstant('{app}\app\cache'));
-    SaveStringToFile(ExpandConstant('{app}\app\cache\no_restart'), 'setup', False);
+  Old := '{#OldDir}';
+  X86 := ExpandConstant('{commonpf32}\{#AppKey}');
+  Other := OtherDir();
+  TransferOther := OtherFound and (OtherPage.SelectedValueIndex = 0) and not WizardSilent;
+  Stopped := StopService();
+  OtherStopped := False;
+  try
+    PauseFolder(ExpandConstant('{app}'));
+    PauseFolder(Old);
+    PauseFolder(X86);
+    MoveOld := StageData(Old, False);
+    MoveX86 := StageData(X86, False);
+    OtherStopped := Exec(ExpandConstant('{sys}\net.exe'), 'stop {#OtherService}', '', SW_HIDE,
+                         ewWaitUntilTerminated, Code) and (Code = 0);
+    PauseFolder(Other);
+    if TransferOther then
+    begin
+      StageData(Other, True);
+      RequestTransfer();
+    end;
+  except
+    Result := 'Перенос прерван. Прежние установки не удалены. ' + GetExceptionMessage;
+    Log(Result);
+    if Stopped then
+      ResumeService('{#ServiceName}');
+    if OtherStopped then
+      ResumeService('{#OtherService}');
+    exit;
   end;
-  CloseRunning();
-  MoveOldInstall();
-  MoveX86Install();
-  { тихая установка (/SILENT) другую версию не удаляет — только переводит в ручной запуск }
-  { сначала служба и окно той версии останавливаются (её файлы больше не меняются), затем
-    её данные — сюда, и только потом её удаление }
-  DeactivateOther();
-  if OtherFound and (OtherPage.SelectedValueIndex = 0) and not WizardSilent then
-  begin
-    TakeOtherData();
+  { Тихая установка оставляет другую версию в ручном режиме. }
+  Exec(ExpandConstant('{sys}\sc.exe'), 'config {#OtherService} start= demand', '', SW_HIDE,
+       ewWaitUntilTerminated, Code);
+  if MoveOld then
+    RemoveLegacy(Old, False);
+  if MoveX86 then
+    RemoveLegacy(X86, True);
+  if TransferOther then
     RemoveOther();
-    RequestTransfer();
-  end;
 end;
 
 { окно перед удалением: флажок «Удалить все настройки пользователя» }
