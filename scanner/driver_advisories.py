@@ -1,11 +1,14 @@
 """Проверка по публичным записям CVE в потоке проверки GUI, вне системного брокера."""
 import http.client
 import json
+import platform
+import re
+import sys
 import time
 from contextlib import closing
 from datetime import date
 
-from scanner.drivers import CVE_ID, MATCH_NAME, Driver, version_parts
+from scanner.drivers import CVE_ID, MATCH_NAME, Driver, vendor_key, version_parts, windows_component
 
 MAX_RECORD = 512 * 1024
 MAX_LOOKUPS = 6
@@ -35,31 +38,75 @@ def _identity(value) -> str:
     return "" if text in ("n/a", "unknown", "*", "-", "unspecified") else text
 
 
-def _status(product: dict, version: tuple[int, ...]) -> str:
-    """CVE 5. Не экстраполируем произвольные схемы версий, платформы и изменения внутри диапазона."""
+def _windows_release() -> tuple[str, str, tuple[int, ...]] | None:
+    """Название выпуска, архитектура и сборка клиентской Windows из локальной системы."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+    os_version = sys.getwindowsversion()
+    if os_version.product_type != 1 or os_version.major != 10:
+        return None
+    arch = {"amd64": "x64-based systems", "arm64": "arm64-based systems",
+            "x86": "32-bit systems"}.get(platform.machine().casefold())
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
+            build = int(winreg.QueryValueEx(key, "CurrentBuild")[0])
+            revision = int(winreg.QueryValueEx(key, "UBR")[0])
+            release = _identity(winreg.QueryValueEx(key, "DisplayVersion")[0])
+    except (OSError, TypeError, ValueError):
+        return None
+    if not arch or build != os_version.build or revision < 0 or not re.fullmatch(r"[0-9]{2}h[12]", release):
+        return None
+    product = f"windows {11 if build >= 22000 else 10} version {release}"
+    return product, arch, (10, 0, build, revision)
+
+
+def _contains(item: dict, version: tuple[int, ...], windows: bool) -> bool | None:
+    """None означает, что схема сравнения не поддерживается, даже при defaultStatus."""
+    start = version_parts(item.get("version"))
+    inclusive = "lessThanOrEqual" in item
+    if not inclusive and "lessThan" not in item:
+        return version == start if start else None
+    if inclusive and "lessThan" in item:
+        return None
+    if item.get("version") in ("0", "0.0.0"):
+        start = (0, 0, 0, 0)
+    end = item.get("lessThanOrEqual" if inclusive else "lessThan")
+    stop = version_parts(end)
+    if not start or (end != "*" and (not stop or stop < start)):
+        return None
+    kind = item.get("versionType")
+    if windows:
+        # Только числовая ветка Windows, границы из бюллетеня Microsoft.
+        if (kind != "custom" or not stop or stop[:3] != version[:3]
+                or start[:3] not in (version[:3], (10, 0, 0))
+                or not all(re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", v)
+                           for v in (item["version"], end))):
+            return None
+    elif kind == "custom":
+        # В произвольной схеме достоверно только совпадение с включённой
+        # границей. На этом основании нельзя снять предупреждение.
+        if (stop and item.get("status") == "affected"
+                and (version == start < stop or inclusive and version in (start, stop))):
+            return True
+        return None
+    elif kind != "semver":
+        return None
+    return version >= start and (end == "*" or version < stop or (inclusive and version == stop))
+
+
+def _status(product: dict, version: tuple[int, ...], *, windows=False) -> str:
+    """CVE 5. Не экстраполируем неподдерживаемые схемы версий и условия."""
     versions = product.get("versions")
-    if not isinstance(versions, list) or not versions or product.get("platforms"):
+    if not isinstance(versions, list) or not versions or (not windows and product.get("platforms")):
         return "unknown"
     matches = set()
     for item in versions:
         if not isinstance(item, dict) or item.get("changes"):
             return "unknown"
-        start = version_parts(item.get("version"))
-        inclusive = "lessThanOrEqual" in item
-        if not inclusive and "lessThan" not in item:
-            if not start:
-                return "unknown"
-            inside = version == start
-        else:
-            if item.get("versionType") != "semver" or (inclusive and "lessThan" in item):
-                return "unknown"
-            if item.get("version") in ("0", "0.0.0"):
-                start = (0, 0, 0, 0)
-            end = item.get("lessThanOrEqual" if inclusive else "lessThan")
-            stop = version_parts(end)
-            if not start or (end != "*" and (not stop or stop < start)):
-                return "unknown"
-            inside = version >= start and (end == "*" or version < stop or (inclusive and version == stop))
+        inside = _contains(item, version, windows)
+        if inside is None:
+            return "unknown"
         status = item.get("status")
         if status not in ("affected", "unaffected", "unknown"):
             return "unknown"
@@ -74,11 +121,11 @@ def _status(product: dict, version: tuple[int, ...]) -> str:
 def _assess(driver: Driver, cna: dict) -> str:
     current = version_parts(driver.version)
     sample = version_parts(driver.entry.version)
-    company = _identity(driver.info.get("CompanyName"))
+    company = vendor_key(_identity(driver.info.get("CompanyName")))
     product = _identity(driver.info.get("ProductName"))
     if not (current and sample and company and product):
         return "unknown"
-    if driver.entry.company and company != _identity(driver.entry.company):
+    if driver.entry.company and company != vendor_key(driver.entry.company):
         return "unknown"
     # Версия приложения в бюллетене может не совпадать с версией файла .sys.
     if version_parts(driver.info.get("ProductVersion")) != current:
@@ -86,16 +133,33 @@ def _assess(driver: Driver, cna: dict) -> str:
     affected = cna.get("affected")
     if not isinstance(affected, list):
         return "unknown"
+    windows = windows_component(driver)
+    if windows:
+        provider = cna.get("providerMetadata")
+        release = _windows_release()
+        if not release or not isinstance(provider, dict) or _identity(provider.get("shortName")) != "microsoft":
+            return "unknown"
+        product, arch, system = release
+        if system[:3] != current[:3]:
+            return "unknown"
     results = set()
     for row in affected:
         if not isinstance(row, dict):
             return "unknown"
-        if company != _identity(row.get("vendor")) or product != _identity(row.get("product")):
+        if company != vendor_key(row.get("vendor")) or product != _identity(row.get("product")):
             continue
+        if windows:
+            platforms = row.get("platforms")
+            if not isinstance(platforms, list) or not platforms:
+                return "unknown"
+            if arch not in {_identity(p) for p in platforms}:
+                continue
         if any(row.get(k) for k in ("modules", "programFiles", "programRoutines", "cpes")):
             return "unknown"
-        status = _status(row, current)
-        if status == "unaffected" and _status(row, sample) != "affected":
+        status = _status(row, current, windows=windows)
+        if windows and _status(row, system, windows=True) != status:
+            return "unknown"
+        if status == "unaffected" and _status(row, sample, windows=windows) != "affected":
             return "unknown"
         results.add(status)
     return results.pop() if len(results) == 1 else "unknown"
@@ -111,6 +175,8 @@ def _result(driver: Driver, cve: str, data: dict) -> tuple[str, str]:
     status = _assess(driver, cna)
     text = {"affected": "версия затронута", "unaffected": "версия не затронута",
             "unknown": "нужно сверить с бюллетенем производителя"}[status]
+    if status == "unknown" and windows_component(driver):
+        text = "нет однозначного ответа для сборки и архитектуры Windows"
     published = cna.get("datePublic") or meta.get("datePublished")
     if isinstance(published, str):
         try:

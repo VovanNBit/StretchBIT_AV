@@ -287,6 +287,131 @@ def test_updater_keeps_previous_db_on_invalid_feed(tmp_path, monkeypatch):
     assert len(db) and db.by_auth[SHA].version == "1.4.6" and db.by_auth[SHA].cves == (CVE,)
 
 
+
+def test_live_feed_structure_and_existing_eight_columns(tmp_path, monkeypatch):
+    """Сокращённая структура API, вымышленные файлы и хэши."""
+    import updater
+    monkeypatch.setattr(updater, "FEEDS_DIR", tmp_path)
+    path = tmp_path / "loldrivers.tsv"
+    feed = [{"Category": "Vulnerable Driver", "CVEs": [CVE], "CVE": [""],
+             "KnownVulnerableSamples": [
+                 {"SHA256": SHA, "ResearchEvidence": {
+                     "Filename": "Sample.SYS", "Company": "Example", "FileVersion": "1.2 x64 built by: WinDDK",
+                     "ProductVersion": "2.0", "CVE": "CVE-2026-12346"}},
+                 {"Authentihash": {"SHA256": "f" * 64}, "ResearchEvidence": {
+                     "OriginalFilename": "Other.sys", "CompanyName": "Company", "FileVersion": "1, 0, 0, 0"}},
+                 {"SHA256": "e" * 64, "ResearchEvidence": None, "FileVersion": "1.0", "Company": "Legacy"}]}]
+    monkeypatch.setattr(updater, "_download", lambda *a, **kw: json.dumps(feed))
+    path.write_text("# LOLDrivers: sha256\tauthentihash\tcategory\tname\tdescription\nold\n")
+    assert updater.drivers_need_refresh() and updater.update_drivers()
+    assert not updater.drivers_need_refresh()
+    db = drivers.load_db(path)
+    entry = db.by_hash[SHA]
+    assert (entry.name, entry.company, entry.version) == ("sample.sys", "Example", "1.2 x64 built by: WinDDK")
+    assert entry.cves == (CVE, "CVE-2026-12346")
+    assert db.by_name["other.sys"][0].company == "Company"
+    assert db.by_hash["e" * 64].company == "Legacy"
+    path.write_text(drivers.DB_HEADER + "\n" + SHA + "\t\tvulnerable driver\told.sys\tinfo\t\t\t\n")
+    assert not updater.drivers_need_refresh()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("1.2 x64 built by: WinDDK", (1, 2, 0, 0)), ("1.2 x64", (1, 2, 0, 0)),
+    ("1, 2, 03, 4 built by: WinDDK", (1, 2, 3, 4)), ("1.2.3.4 (WinBuild.160101.0800)", (1, 2, 3, 4)),
+    ("1.2 Dev built by: WinDDK", None), ("1.x x64", None), ("1.2 x64 extra", None),
+])
+def test_driver_resource_versions(text, expected):
+    assert drivers.version_parts(text) == expected
+
+
+def test_vendor_alias_custom_boundaries_and_mixed_numbering(check, monkeypatch):
+    data = _record()
+    row = data["containers"]["cna"]["affected"][0]
+    row.update(vendor="Wellbia", versions=[{"versionType": "custom", "version": "10.0.10.1",
+                                            "lessThanOrEqual": "2023.12.7.7", "status": "affected"}])
+    monkeypatch.setattr(review, "_fetch", lambda *a: data)
+    for version, status in [("10.0.10.1", "affected"), ("2023.12.7.7", "affected"),
+                            ("10.0.11.0", "unknown"), ("2024.1.1.1", "unknown")]:
+        d = check(version, ("10.0.10.1", "2023.12.7.7"))
+        d.info["CompanyName"] = "Wellbia.com Co., Ltd."
+        d.entry.company = "Wellbia"
+        assert d.comparison == "unknown"
+        review.ReviewBatch().review(d)
+        assert d.level == "warning" and d.advisory == status
+    d = check("10.0.10.1", ("10.0.10.0",))
+    d.entry.company = d.info["CompanyName"] = "Wellbia Labs"
+    review.ReviewBatch().review(d)
+    assert d.advisory == "unknown"
+    row["versions"][0]["lessThan"] = row["versions"][0].pop("lessThanOrEqual")
+    assert review._status(row, (2023, 12, 7, 7)) == "unknown"
+
+
+@pytest.fixture
+def windows_case(tmp_path, monkeypatch):
+    monkeypatch.setattr(drivers, "_system_root", lambda: str(tmp_path))
+    path = tmp_path / "System32" / "drivers" / "sample.sys"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(SAMPLE)
+    version = "10.0.26100.120"
+    info = {"ProductName": "Операционная система Microsoft® Windows®", "CompanyName": "Microsoft Corporation",
+            "FileVersion": version + " (WinBuild.160101.0800)", "ProductVersion": version}
+    monkeypatch.setattr(drivers, "file_info", lambda p: info)
+    entry = drivers.DbEntry("vulnerable driver", path.name, "", "10.0.26100.100", "Microsoft", (CVE,))
+    db = drivers.Database(by_name={path.name: [entry]})
+    d = drivers.check(drivers.Driver(str(path)), db)
+    data = _record()
+    cna = data["containers"]["cna"]
+    cna["providerMetadata"] = {"shortName": "microsoft"}
+    row = cna["affected"][0]
+    row.update(vendor="Microsoft", product="Windows 11 Version 24H2", platforms=["x64-based Systems"],
+               versions=[{"version": "10.0.26100.0", "versionType": "custom",
+                          "lessThan": version, "status": "affected"}])
+    monkeypatch.setattr(review, "_windows_release", lambda: (
+        "windows 11 version 24h2", "x64-based systems", (10, 0, 26100, 120)))
+    monkeypatch.setattr(review, "_fetch", lambda *a: data)
+    return d, db, row
+
+
+def test_matching_windows_build_and_architecture(windows_case):
+    d, db, row = windows_case
+    assert d.comparison == "near"
+    review.ReviewBatch().review(d)
+    assert d.advisory == "unaffected" and d.level == "clean"
+    row["versions"][0]["lessThan"] = "10.0.26100.121"
+    review.ReviewBatch().review(d)
+    assert d.advisory == "affected" and d.level == "warning"
+    other = drivers.DbEntry("vulnerable driver", d.name, "", "10.0.26300.111", "Microsoft", (CVE,))
+    db.by_name[d.name].append(other)
+    drivers.check(d, db)
+    assert d.entry.version == "10.0.26100.100"
+    db.by_name[d.name] = [other]
+    drivers.check(d, db)
+    assert d.comparison == "branch" and "сборк" in d.verdict()
+
+
+@pytest.mark.parametrize("case", ["platform", "product", "system", "revision", "boundary", "missing", "no_default"])
+def test_windows_inconclusive_keeps_warning(windows_case, case, monkeypatch):
+    d, db, row = windows_case
+    if case == "platform":
+        row["platforms"] = ["ARM64-based Systems"]
+    elif case == "product":
+        row["product"] = "Windows Server 2025"
+    elif case == "system":
+        monkeypatch.setattr(review, "_windows_release", lambda: (
+            "windows 11 version 26h2", "x64-based systems", (10, 0, 26300, 120)))
+    elif case == "revision":
+        monkeypatch.setattr(review, "_windows_release", lambda: (
+            "windows 11 version 24h2", "x64-based systems", (10, 0, 26100, 118)))
+    elif case == "boundary":
+        row["versions"][0]["lessThan"] = "10.0.26200.120"
+    elif case == "missing":
+        monkeypatch.setattr(review, "_windows_release", lambda: None)
+    else:
+        row.pop("defaultStatus")
+    review.ReviewBatch().review(d)
+    assert d.level == "warning" and d.advisory == "unknown" and "Windows" in d.review
+
+
 @pytest.fixture
 def migration(tmp_path, monkeypatch):
     import updater

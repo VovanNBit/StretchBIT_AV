@@ -63,7 +63,7 @@ class Driver:
     excluded: bool = False   # пользователь доверяет (исключения, категория drivers)
     version: str = ""        # FileVersion из ресурсов файла
     info: dict = field(default_factory=dict)  # CompanyName, ProductName, FileDescription
-    comparison: str = ""    # near | distant | older | unknown
+    comparison: str = ""    # near | distant | older | branch | unknown
     installed_on: str = ""  # последняя установка устройства Windows, ISO-дата UTC
     advisory: str = ""      # affected | unaffected | unknown
     review: str = ""        # объяснение по данным CVE
@@ -99,6 +99,8 @@ class Driver:
                 return "Предупреждение — версия входит в уязвимый диапазон CVE"
             if self.entry.category == "malicious":
                 return "Предупреждение — совпало имя вредоносного драйвера"
+            if self.comparison == "branch":
+                return "Предупреждение — образец относится к другой сборке Windows"
             if self.comparison == "near":
                 return "Предупреждение — близкая версия, исправление не подтверждено"
             if self.comparison == "older":
@@ -119,7 +121,16 @@ class Database:
 
 
 CVE_ID = re.compile(r"CVE-[0-9]{4}-[0-9]{4,19}")
-_VERSION = re.compile(r"[vV]?([0-9]{1,9}(?:\s*[.,]\s*[0-9]{1,9}){1,3})(?:\s+\([^()]*\))?")
+_VERSION = re.compile(
+    r"v?([0-9]{1,9}(?:\s*[.,]\s*[0-9]{1,9}){1,3})"
+    r"(?:\s+(?:x64|x86|amd64|arm64))?(?:\s+built by:\s*WinDDK|\s+\([^()]*\))?", re.I)
+
+
+def vendor_key(value: str) -> str:
+    """Только конкретные варианты названий, без нечёткого поиска и отсечения доменов."""
+    key = " ".join(value.casefold().split()) if isinstance(value, str) else ""
+    return {"microsoft corporation": "microsoft",
+            "wellbia.com co., ltd.": "wellbia", "wellbia.com co., ltd": "wellbia"}.get(key, key)
 
 
 def version_parts(value: str) -> tuple[int, ...] | None:
@@ -138,6 +149,10 @@ def _cves(value) -> tuple[str, ...]:
         return ()
     return tuple(sorted({v.strip().upper() for v in value
                          if isinstance(v, str) and CVE_ID.fullmatch(v.strip().upper())}))
+
+
+def _record_cves(data: dict) -> set[str]:
+    return set(_cves(data.get("CVE"))) | set(_cves(data.get("CVEs")))
 
 
 def load_db(path: Path = DB_FILE) -> Database:
@@ -176,7 +191,7 @@ def convert_loldrivers(items: list[dict]) -> str:
         tag = tags[0] if isinstance(tags, list) and tags else ""
         commands = item.get("Commands")
         desc = _column(commands.get("Description"), 300) if isinstance(commands, dict) else ""
-        ids = _cves(item.get("CVE"))
+        ids = _record_cves(item)
         samples = item.get("KnownVulnerableSamples")
         if not isinstance(samples, list):
             continue
@@ -187,13 +202,16 @@ def convert_loldrivers(items: list[dict]) -> str:
             auth = sample.get("Authentihash")
             auth = _column(auth.get("SHA256")).lower() if isinstance(auth, dict) else ""
             evidence = sample.get("ResearchEvidence")
-            filename = evidence.get("Filename") if isinstance(evidence, dict) else ""
-            names = (sample.get("Filename"), filename, tag, sample.get("OriginalFilename"))
+            if not isinstance(evidence, dict):
+                evidence = {}
+            names = (sample.get("Filename"), evidence.get("Filename"), tag,
+                     sample.get("OriginalFilename"), evidence.get("OriginalFilename"))
             name = next((v for v in names if isinstance(v, str) and v.lower().endswith(".sys")),
                         next((v for v in names if v), ""))
-            version = _column(sample.get("FileVersion"), 80)
-            company = _column(sample.get("Company") or sample.get("CompanyName"))
-            cves = sorted(set(ids) | set(_cves(sample.get("CVE"))))
+            version = _column(sample.get("FileVersion") or evidence.get("FileVersion"), 80)
+            company = _column(sample.get("Company") or sample.get("CompanyName")
+                              or evidence.get("Company") or evidence.get("CompanyName"))
+            cves = sorted(ids | _record_cves(sample) | _record_cves(evidence))
             if re.fullmatch(r"[a-f0-9]{64}", sha) or re.fullmatch(r"[a-f0-9]{64}", auth):
                 rows.append("\t".join((sha, auth, category, _column(name).lower(), desc,
                                        version, company, ",".join(cves))))
@@ -380,27 +398,44 @@ def list_drivers() -> list[Driver]:
     return sorted(by_path.values(), key=lambda d: d.name.lower())
 
 
+def windows_component(driver: Driver) -> bool:
+    """Применять правила версий ОС только к штатным компонентам Windows."""
+    folder = os.path.join(_system_root(), "System32", "drivers")
+    product = " ".join(driver.info.get("ProductName", "").casefold().replace("®", "").split())
+    return (vendor_key(driver.info.get("CompanyName")) == "microsoft"
+            and product in {"microsoft windows operating system", "операционная система microsoft windows"}
+            and os.path.normcase(os.path.dirname(driver.path)) == os.path.normcase(folder))
+
+
 def _name_match(driver: Driver, db: Database) -> DbEntry | None:
     """Только имя не доказывает уязвимость. Сравниваем со всеми подходящими образцами."""
     entries = db.by_name.get(driver.name.lower(), [])
-    company = driver.info.get("CompanyName", "").strip().casefold()
+    company = vendor_key(driver.info.get("CompanyName"))
     windows = os.path.normcase(_system_root()) + os.sep
     if os.path.normcase(driver.path).startswith(windows):
         # Имена системных файлов пересекаются со сторонними драйверами.
-        entries = [e for e in entries if company and e.company.casefold() == company]
+        entries = [e for e in entries if company and vendor_key(e.company) == company]
     if not entries:
         return None
     driver.comparison = "unknown"
     malicious = next((e for e in entries if e.category == "malicious"), None)
     if malicious:
         return malicious
-    reference = max(entries, key=lambda e: version_parts(e.version) or ())
-    known = version_parts(reference.version)
     actual = version_parts(driver.version)
-    if (known and actual and all(version_parts(e.version) and e.category == "vulnerable driver"
-                                 and (not company or not e.company or e.company.casefold() == company)
-                                 for e in entries)):
-        if actual <= known:
+    versions = [(version_parts(e.version), e) for e in entries]
+    component = windows_component(driver)
+    # Для Windows сначала ищем самый поздний образец той же ветки сборки.
+    branch = [(v, e) for v, e in versions if component and actual and v and v[:3] == actual[:3]]
+    known, reference = max(branch or versions, key=lambda pair: pair[0] or ())
+    if (known and actual and all(v and e.category == "vulnerable driver"
+                                 and (not company or not e.company or vendor_key(e.company) == company)
+                                 for v, e in versions)):
+        if component and not branch:
+            driver.comparison = "branch"
+        elif any((1900 <= v[0] <= 2099) != (1900 <= actual[0] <= 2099) for v, _ in versions):
+            # Календарная и обычная нумерация не задают единого порядка.
+            driver.comparison = "unknown"
+        elif actual <= known:
             driver.comparison = "older"
         elif actual[0] > known[0] or actual[1] - known[1] >= 3:
             driver.comparison = "distant"
