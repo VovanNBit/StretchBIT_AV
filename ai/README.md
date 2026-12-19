@@ -13,6 +13,7 @@
 |---|---|
 | Выбрать редакцию, папку выпуска и хэши | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
 | Проверить, какие правила попадут в обе редакции | [Общие и личные исключения](architecture/PROJECT.md#общие-и-личные-исключения) · [Сетевые маячки](architecture/PROJECT.md#сетевые-маячки) |
+| Проверить версию драйвера и исправление уязвимости | [LOLDrivers, даты установки и CVE](architecture/PROJECT.md#уязвимые-драйверы) · [Замена прежней базы](architecture/PROJECT.md#переход-на-новый-формат-loldrivers) |
 | Найти настройки обычного GUI, dev_gui, Test и Release | [Профили конфигурации](architecture/PROJECT.md#профили-конфигурации) |
 | Запустить GUI и ядро из IDE без сборки | [dev_gui.py, UAC и проверка канала](architecture/SERVICE.md#запуск-из-ide-с-локальным-ядром) |
 | Понять границы GUI и службы | [Архитектура службы](architecture/SERVICE.md) · [Модель доступа](architecture/SECURITY.md) · [Разрешения инструментов](architecture/TOOL_PERMISSIONS.md) |
