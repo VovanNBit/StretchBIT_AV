@@ -15,10 +15,14 @@ def call(operation, **args):
 
 def _request_uac(ticket):
     """В командной строке только идентификатор заявки ядра."""
-    from service import elevate, winapi
+    from service import elevate
     if not getattr(sys, "frozen", False):
         raise PermissionError("Подтверждение доступа требует защищённой сборки и UAC")
-    handle = elevate.start(["--password-approve", ticket])
+    _wait_for_approval(elevate.start(["--password-approve", ticket]), ticket)
+
+
+def _wait_for_approval(handle, ticket):
+    from service import elevate, winapi
     if handle is None:
         raise ApprovalCancelled("Доступ не подтверждён")
     try:
@@ -75,12 +79,10 @@ def authorize_settings():
 
 def approve_main(argv):
     """Сброс пароля или временный доступ: только защищённый helper, до личных настроек."""
-    import ctypes
     import deployment
     import winacl
     from trustseal import is_admin
-    from service import client, elevate
-    from service.passwordpolicy import DURATIONS, SCOPE_TITLES, duration
+    from service import client
     if len(argv) != 3 or argv[1] != "--password-approve" or not is_admin() or \
             not getattr(sys, "frozen", False) or not winacl.admin_only(sys.executable)[0]:
         return 5
@@ -89,8 +91,16 @@ def approve_main(argv):
     connection = client.connect()
     if connection is None:
         return 1
+    return _approve_ticket(connection, argv[2])
+
+
+def _approve_ticket(connection, ticket):
+    """Проверить заявку через уже выбранный канал и закрыть подключение."""
+    import ctypes
+    from service import elevate
+    from service.passwordpolicy import DURATIONS, SCOPE_TITLES, duration
     try:
-        info = connection.call("access.approval_info", ticket=argv[2])
+        info = connection.call("access.approval_info", ticket=ticket)
         if info["kind"] == "reset" and info.get("scope") == "":
             text = "" if elevate.interactive_elevation(info) else (
                 "Снять пароль администратора StretchBIT и отозвать временные разрешения?\n\n"
@@ -106,7 +116,7 @@ def approve_main(argv):
             text += f"\n\nПользователь: {info['requester']}\nСеанс: {info['session']}"
             if ctypes.windll.user32.MessageBoxW(None, text, "StretchBIT: подтверждение доступа", 0x134) != 6:
                 return 5
-        connection.call("access.approve", ticket=argv[2])
+        connection.call("access.approve", ticket=ticket)
         return 0
     except (OSError, ValueError):
         return 1

@@ -37,11 +37,16 @@ a = Analysis(
         "scanner._native",   # importlib.import_module в processmanager/memscan.py
         "scanner.worker",
     ],
-    excludes=["tkinter", "pytest", "_pytest", "IPython", "matplotlib", "pybind11",
+    excludes=["dev_gui", "tkinter", "pytest", "_pytest", "IPython", "matplotlib", "pybind11",
               "analyzer.native_model", "analyzer.native_normalize",
               "analyzer.native_pcode", "analyzer.native_correlate"],
     noarchive=False,
 )
+# Только для IDE. Проверяется и импорт, и случайное добавление файла в данные.
+for _name, _source, _kind in a.pure + a.scripts + a.datas + a.binaries:
+    if any(Path(str(item)).name.lower().split(".")[0] == "dev_gui" for item in (_name, _source)):
+        raise SystemExit("dev_gui.py не должен входить в сборку StretchBIT")
+
 # Хэши/диапазоны функций именно включённых в эту сборку собственных модулей.
 # Абсолютные пути разработчика и исходный текст в карту не записываются.
 from diag.sourceindex import build as build_source_index

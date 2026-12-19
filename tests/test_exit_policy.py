@@ -120,10 +120,12 @@ def test_handoff_exit_without_restriction(handoff, monkeypatch):
 
 
 def test_password_prompt_usable_during_handoff(handoff, monkeypatch):
+    from service.passwordpolicy import ACCESS_VERSION
     from ui import passworddialogs as dialogs
 
     link, request = handoff
     enabled = []
+    warnings = []
 
     class Prompt(dialogs.PasswordDialog):
         def exec(self):
@@ -132,10 +134,14 @@ def test_password_prompt_usable_during_handoff(handoff, monkeypatch):
             return super().exec()
 
     monkeypatch.setattr(dialogs, "PasswordDialog", Prompt)
-    monkeypatch.setattr(dialogs, "call", lambda op, **kw: {"valid": False, "status": {"custom": True}}[op])
+    replies = {"valid": False, "status": {"version": ACCESS_VERSION, "custom": True, "initialized": True}}
+    monkeypatch.setattr(dialogs, "call", lambda op, **kw: replies[op])
+    # Неожиданное предупреждение должно провалить тест, а не блокировать offscreen.
+    monkeypatch.setattr(dialogs.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     request.side_effect = lambda scope, parent: dialogs.authorize(parent, scope)
     link.progress.close()
     QApplication.processEvents()
+    assert not warnings
     assert enabled == [True]
     assert link.progress.isVisible() and not link.window._quitting
 
