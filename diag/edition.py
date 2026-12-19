@@ -10,8 +10,11 @@
 import sys
 from pathlib import Path
 
+from appinfo import APP_NAME
+
 TEST, RELEASE = "test", "release"
 FILE = "edition.txt"
+DIST_MARKER = ".stretchbit-developer"
 _edition: str | None = None
 
 
@@ -30,6 +33,33 @@ def edition() -> str:
 
 def is_test() -> bool:
     return edition() == TEST
+
+
+def _developer_project() -> Path | None:
+    """Рабочая копия для общих списков. Никаких путей из профиля, cwd или маркера."""
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parents[1]
+    if not is_test():
+        return None
+    from deployment import installed_with_service
+    folder = Path(sys.executable).resolve().parent
+    if (folder.name != f"{APP_NAME}-test" or folder.parent.name != "dist"
+            or Path(sys._MEIPASS).resolve() != folder / "app"
+            or not (folder / DIST_MARKER).is_file() or installed_with_service(folder)):
+        return None
+    project = folder.parent.parent
+    if not all((project / name).is_file() for name in ("build_release.py", "dev_gui.py")):
+        return None
+    return project
+
+
+# Выбираем один раз при запуске. Режим Test сам по себе даёт только инструменты диагностики.
+_PROJECT = _developer_project()
+DATA_ROOT = _PROJECT or Path(__file__).resolve().parents[1]
+
+
+def edits_project() -> bool:
+    return _PROJECT is not None and is_test()
 
 
 def title() -> str:

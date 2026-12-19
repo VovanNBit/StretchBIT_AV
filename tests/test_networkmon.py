@@ -150,3 +150,31 @@ def test_socket_events_expire_and_do_not_reuse_process_names(monkeypatch):
     assert sockets.get(40000, 443) is None
     sockets.add(40000, 2, 443)
     assert sockets.get(40000, 443)[1] != "0.0"
+
+
+def test_only_own_release_checks_are_quiet(tmp_path, monkeypatch):
+    import os
+    import sys
+    from networkmonitor.beacon import Beacon, BeaconDetector, MIN_EVENTS
+    events = []
+    mon = _monitor(tmp_path, events)
+    monkeypatch.setattr(mon, "_signature", lambda exe: ("", False))
+    monkeypatch.setattr(mon, "_verdict", lambda exe: "")
+    for source, period in (("dns", 300), ("tls", 600)):
+        mon.beacons = BeaconDetector()
+        for i in range(MIN_EVENTS):
+            found = mon.beacons.feed("StretchBIT.exe", sys.executable, "api.github.com",
+                                     100 + i * period, source,
+                                     pid=os.getpid())
+            if found:
+                mon._on_beacon(found)
+    assert [kind for kind, _ in events] == ["beacon", "beacon"]
+    for pid, path, host in [(os.getpid() + 1, sys.executable, "api.github.com"),
+                            (os.getpid(), "other.exe", "api.github.com"),
+                            (os.getpid(), sys.executable, "api.github.com.example")]:
+        mon._on_beacon(Beacon("StretchBIT.exe", path, host, 300, 0, 6, 100, "dns", pid))
+    assert len([1 for kind, _ in events if kind == "alert"]) == 3
+    monkeypatch.setattr(mon, "_verdict", lambda exe: "test threat")
+    mon._on_beacon(Beacon("StretchBIT.exe", sys.executable, "api.github.com", 300, 0, 6,
+                          100, "dns", os.getpid()))
+    assert events[-1][0] == "alert" and events[-1][1].level == "critical"

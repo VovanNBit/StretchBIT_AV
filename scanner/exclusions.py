@@ -1,16 +1,9 @@
-"""Исключения: то, чему пользователь доверяет.
+"""Общие исключения проекта и личные исключения профиля.
 
-Два файла:
-• signatures/exclusions.json — локальные (автозапуск, находки проверки системы): зависят от
-  конкретного компьютера, в Git и релиз не попадают;
-• signatures/release_exclusions.json — RELEASE_CATEGORIES: заранее известные безвредные
-  файлы, которые базы помечают вредоносными (winws.exe и WinDivert из zapret, MsIo64.sys от
-  MSI): drivers — для окна уязвимых драйверов, programs — для всех проверок файлов
-  (whitelist.trusted_hashes). Хранится в Git и попадает в релиз. Белый список пользователя
-  (signatures/whitelist.json: файлы, возвращённые из карантина) — только на этом компьютере.
-• TEST_TO_RELEASE (network — программы без оповещений мониторинга сети): в тестовой версии
-  пишутся в релизный файл (разработчик исключает их для всех), в релизной — локально;
-  читаются из обоих.
+gui.py, dev_gui.py и локальная Test из dist изменяют списки проекта. В остальных
+копиях программы и драйверы из поставки остаются неизменными. Собственные исключения
+драйверов и сети там сохраняются в профиле. Доверие к программам по SHA-256 в профиле
+управляется отдельно через whitelist. Автозапуск и проверки системы всегда личные.
 """
 import json
 import os
@@ -20,13 +13,13 @@ from pathlib import Path
 
 import trustseal
 import userdata
+from diag import edition
 
 EXCLUSIONS_FILE = userdata.EXCLUSIONS_FILE  # папка конфигурации пользователя
-RELEASE_FILE = Path(__file__).resolve().parent.parent / "signatures" / "release_exclusions.json"
-RELEASE_CATEGORIES = {"drivers", "programs"}
-TEST_TO_RELEASE = {"network"}
+RELEASE_FILE = edition.DATA_ROOT / "signatures" / "release_exclusions.json"
+RELEASE_CATEGORIES = {"drivers", "programs", "network"}
 CATEGORY_TEXT = {"autoruns": "Автозапуск", "checks": "Проверка системы",
-                 "drivers": "Драйверы (в релизе)", "programs": "Программы (в релизе)",
+                 "drivers": "Драйверы", "programs": "Программы",
                  "network": "Мониторинг сети"}
 _lock = threading.Lock()
 
@@ -55,11 +48,8 @@ def hit_key(h) -> str:
 
 
 def _file(category: str) -> Path:
-    if category in RELEASE_CATEGORIES:
+    if category in RELEASE_CATEGORIES and edition.edits_project():
         return RELEASE_FILE
-    if category in TEST_TO_RELEASE:
-        from diag import edition
-        return RELEASE_FILE if edition.is_test() else EXCLUSIONS_FILE
     return EXCLUSIONS_FILE
 
 
@@ -75,13 +65,13 @@ def _read_file(path: Path) -> dict:
 
 
 def _read() -> dict:
-    """Оба файла вместе (TEST_TO_RELEASE — записи из обоих)."""
     data = _read_file(EXCLUSIONS_FILE)
+    # Не превращать произвольные записи профиля в доверенные хэши программ.
+    data.pop("programs", None)
     for category, entries in _read_file(RELEASE_FILE).items():
-        if category in RELEASE_CATEGORIES:
-            data[category] = entries
-        elif category in TEST_TO_RELEASE and isinstance(entries, dict):
-            data[category] = {**entries, **data.get(category, {})}
+        if category in RELEASE_CATEGORIES and isinstance(entries, dict):
+            local = data.get(category)
+            data[category] = {**(local if isinstance(local, dict) else {}), **entries}
     return data
 
 
@@ -110,6 +100,11 @@ def matches(data: dict, category: str, key: str, fp=None) -> bool:
 def add(category: str, key: str, title: str, detail: str = "", fp=None) -> None:
     with _lock:
         path = _file(category)
+        if path == RELEASE_FILE:
+            from diag.anon import anonymize_user
+            detail = anonymize_user(detail)
+        elif category == "programs":
+            raise PermissionError("Для личного доверия к программе используйте белый список")
         data = _read_file(path)
         data.setdefault(category, {})[key] = {
             "title": title, "detail": detail, "fp": fp,
@@ -119,16 +114,12 @@ def add(category: str, key: str, title: str, detail: str = "", fp=None) -> None:
 
 def remove(category: str, key: str) -> bool:
     with _lock:
-        paths = [_file(category)]
-        if category in TEST_TO_RELEASE:  # запись могла быть сделана в другой версии
-            paths = [EXCLUSIONS_FILE, RELEASE_FILE]
-        removed = False
-        for path in paths:
-            data = _read_file(path)
-            if data.get(category, {}).pop(key, None) is not None:
-                _save(data, path)
-                removed = True
-        return removed
+        path = _file(category)
+        data = _read_file(path)
+        if data.get(category, {}).pop(key, None) is None:
+            return False
+        _save(data, path)
+        return True
 
 
 def program_key(exe: str, publisher: str | None = None, sha256: str = "") -> str:
@@ -142,7 +133,9 @@ def items() -> list[dict]:
     """Плоский список для показа: категория, ключ, название, подробности, дата."""
     result = []
     for category, entries in load().items():
+        editable = _read_file(_file(category)).get(category, {}) if category in RELEASE_CATEGORIES else entries
         for key, item in entries.items():
-            result.append({"category": category, "key": key, "title": item.get("title", ""),
+            result.append({"category": category, "key": key, "editable": key in editable,
+                           "title": item.get("title", ""),
                            "detail": item.get("detail", ""), "added": item.get("added", "")})
     return sorted(result, key=lambda i: i["added"], reverse=True)

@@ -53,11 +53,15 @@ class FalsePositiveWindow(QMainWindow):
 
         central = QWidget()
         layout = QVBoxLayout(central)
+        from diag import edition
+        shared = edition.edits_project()
+        scope = ("Изменения попадут в будущие сборки обеих редакций." if shared else
+                 "Изменения действуют только в этом профиле.")
         hint = QLabel(
             "Проверяет файл или папку всеми слоями и показывает каждое срабатывание, даже "
             "подавленное подписью или исключением. Хэш, ошибочно попавший в базу, можно убрать: "
             "он перестанет срабатывать и после обновления баз. Правило YARA с ложными "
-            "срабатываниями можно отключить. Всё пишется в журнал действий и отменяется оттуда.")
+            "срабатываниями можно отключить. Отмена доступна в журнале действий. " + scope)
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -88,8 +92,9 @@ class FalsePositiveWindow(QMainWindow):
         self.sha256_button = QPushButton("Добавить в глобальные исключения")
         self.sha256_button.clicked.connect(self.add_sha256)
         hash_row.addWidget(self.sha256_button)
-        from diag import edition
-        self.sha256_button.setEnabled(edition.is_test())
+        for widget in (self.sha256_button, self.sha256_edit):
+            widget.setVisible(shared)
+            widget.setEnabled(shared)
         self.sha256_edit.returnPressed.connect(self.add_sha256)
         layout.addLayout(hash_row)
 
@@ -168,6 +173,8 @@ class FalsePositiveWindow(QMainWindow):
     # ---------- выбор и запуск ----------
     def add_sha256(self) -> None:
         import re
+        if not self.sha256_button.isEnabled():
+            return
         digest = self.sha256_edit.text().strip().lower()
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             QMessageBox.warning(self, "SHA-256", "Введите ровно 64 шестнадцатеричных символа.")
@@ -188,6 +195,7 @@ class FalsePositiveWindow(QMainWindow):
         self.status.setText("SHA-256 добавлен в глобальные исключения" if added
                             else "Этот SHA-256 уже исключён")
         self.sha256_edit.clear()
+        self.refresh_excluded()
         self.journal_changed.emit()
 
     def _pick_file(self):
@@ -455,10 +463,7 @@ class FalsePositiveWindow(QMainWindow):
 
     def refresh_excluded(self):
         self.excluded.clear()
-        # только свои исключения этого пользователя (overrides.json): глобальные исключения
-        # разработчика (signatures/release_overrides.json) работают поверх баз, но скрыты —
-        # как и release_exclusions.json (драйверы, программы, мониторинг сети)
-        data = overrides.read_file(overrides.OVERRIDES_FILE)
+        data = overrides.read_file(overrides.target_file())
         for digest, info in data["hashes"].items():
             item = QTreeWidgetItem(["Хэш", digest, info.get("source", ""), info.get("path", ""),
                                     info.get("added_at", "").replace("T", " ")])

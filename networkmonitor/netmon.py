@@ -1,11 +1,15 @@
 import os
+import sys
 import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import psutil
+
+import updatecheck
 
 from networkmonitor.beacon import Beacon, BeaconDetector
 from networkmonitor.connections import LOLBINS, Alert, analyze, snapshot
@@ -38,6 +42,7 @@ def _domain_verdict(what: str, found: tuple[str, str, str]) -> tuple[str, str]:
 DNS_STATUS = {0: "без адресов (другой тип записи)", 9003: "имя не существует",
               9501: "нет записей", 1460: "время ожидания истекло", 87: "отменён"}
 BEACON_FORGET = 3 * 3600
+UPDATE_HOST = urlsplit(updatecheck.API).hostname
 
 
 @dataclass(frozen=True)
@@ -430,8 +435,14 @@ class NetworkMonitor:
             # PID 4 — ядро Windows: регулярный системный трафик сам по себе не угроза.
             # Это не исключение для IOC/DOMAIN/SNI/JA3 и не доверие одному имени System.
             return
+        # Таймер обновлений GUI. Не доверяем имени EXE, дочерним процессам или всему GitHub.
+        if (b.pid == os.getpid() and b.source in ("dns", "tls")
+                and b.target.rstrip(".").casefold() == UPDATE_HOST
+                and (not b.exe or os.path.normcase(b.exe) == os.path.normcase(sys.executable))
+                and not self._verdict(b.exe or sys.executable)):
+            return
         _, signed = self._signature(b.exe)
-        if signed:
+        if signed and not self._verdict(b.exe):
             return  # обновления и телеметрия подписанных программ: только в списке
         pid = b.pid or next((pid for pid, (_, exe, _) in list(self._procs.items())
                             if exe and exe.lower() == b.exe.lower()), 0)

@@ -121,8 +121,7 @@ class NetworkMixin:
             self.open_analyzer(alert.exe)
 
     def _exclude_net_program(self, alert):
-        """Исключение программы из оповещений мониторинга сети. В тестовой версии
-        попадает в signatures/release_exclusions.json — и в релиз."""
+        """Исключение сетевых оповещений программы по издателю или SHA-256."""
         from diag import edition
         from scanner import exclusions
         key = self.net_monitor.program_key(alert.exe)
@@ -136,8 +135,8 @@ class NetworkMixin:
             return
         how = ("по издателю подписи" if "|pub:" in key
                else "по SHA-256: после обновления файла оповещения вернутся")
-        where = ("\n\nТестовая версия: исключение попадёт и в релизную."
-                 if edition.is_test() else "")
+        where = ("\n\nИсключение попадёт в будущие сборки обеих редакций."
+                 if edition.edits_project() else "\n\nИсключение сохранится только в этом профиле.")
         answer = QMessageBox.question(
             self, "Мониторинг сети",
             f"Не оповещать о сетевой активности {alert.name}?\n\n{alert.exe}\n\n"
@@ -145,8 +144,7 @@ class NetworkMixin:
             f"будут всё равно. Убрать — «Журнал» → «Исключения».{where}")
         if answer != QMessageBox.StandardButton.Yes:
             return
-        from diag.anon import anonymize_user  # файл может уйти в Git: без имени пользователя
-        exclusions.add("network", key, alert.name, anonymize_user(alert.exe))
+        exclusions.add("network", key, alert.name, alert.exe)
         activity.record("net_alert", f"Программа исключена из мониторинга сети: {alert.name}",
                         exe=alert.exe)
         self.exclusions_page.refresh()

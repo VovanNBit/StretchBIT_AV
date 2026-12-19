@@ -8,25 +8,72 @@ from pathlib import Path
 import pytest
 
 import build_release as build
+import updatecheck
 from tools import package_decompiler
 
 
-def test_edition_conflict_before_build(monkeypatch):
+@pytest.fixture(autouse=True)
+def opened(monkeypatch):
+    calls = []
+
+    def open_folder(path):
+        sums = Path(path) / "SHA256SUMS"
+        calls.append((Path(path), sums.read_bytes() if sums.exists() else None))
+
+    monkeypatch.setattr(build.os, "startfile", open_folder, raising=False)
+    return calls
+
+
+def test_edition_conflict_before_build(monkeypatch, opened):
     monkeypatch.setattr(sys, "argv", ["build_release.py", "--test", "--release", "--installer"])
     monkeypatch.setattr(build, "find_iscc", lambda: pytest.fail("Началась подготовка сборки"))
     with pytest.raises(SystemExit) as exc:
         build.main()
     assert exc.value.code == 2
+    assert not opened
 
 
-@pytest.mark.parametrize("editions", [("test",), ("release",), ("release", "test")])
-@pytest.mark.parametrize("formats", [(), ("--zip",), ("--installer",), ("--zip", "--installer")])
-def test_build_selection(tmp_path, monkeypatch, editions, formats):
-    flags = ["--" + editions[0]] if len(editions) == 1 else []
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--isolated", *flags, *formats])
+@pytest.mark.parametrize("edition_name", ["test", "release"])
+def test_shared_exclusions_only_from_project(tmp_path, monkeypatch, edition_name):
+    from scanner import exclusions, overrides
+    from diag import edition
+    installed = tmp_path / "Program Files" / build.EDITIONS["test"] / "app" / "signatures"
+    installed.mkdir(parents=True)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
     monkeypatch.setattr(build, "ROOT", tmp_path)
-    monkeypatch.setattr(build, "ISOLATED", True)
-    dist = tmp_path / "dist" / build.appinfo.VERSION
+    monkeypatch.setattr(edition, "_PROJECT", tmp_path)
+    signatures = tmp_path / "signatures"
+    monkeypatch.setattr(overrides, "RELEASE_FILE", signatures / "release_overrides.json")
+    monkeypatch.setattr(exclusions, "RELEASE_FILE", signatures / "release_exclusions.json")
+    monkeypatch.setattr(overrides, "OVERRIDES_FILE", tmp_path / "personal.json")
+    overrides.OVERRIDES_FILE.write_text('{"rules":{"personal":{}}}', encoding="utf-8")
+    (installed / "release_overrides.json").write_text('{"rules":{"installed":{}}}', encoding="utf-8")
+    (installed / "release_exclusions.json").write_text('{"network":{"installed":{}}}', encoding="utf-8")
+    overrides.disable_rule("shared")
+    exclusions.add("network", "shared", "sample")
+    (signatures / "overrides.json").write_text('{"rules":{"legacy":{}}}', encoding="utf-8")
+    app = tmp_path / "dist" / build.EDITIONS[edition_name] / "app"
+    build.copy_signatures(app)
+    target = app / "signatures"
+    assert {p.name for p in target.iterdir()} == set(build.RELEASE_SIGNATURES)
+    assert set(overrides.read_file(target / "release_overrides.json")["rules"]) == {"shared"}
+    assert set(json.loads((target / "release_exclusions.json").read_bytes())["network"]) == {"shared"}
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+@pytest.mark.parametrize("editions", [("test",), ("release",), ("release", "test")])
+@pytest.mark.parametrize("formats", [(), ("--zip",), ("--installer",), ("--zip", "--installer"),
+                                     ("--zip", "--installer", "--sha_R"),
+                                     ("--zip", "--installer", "--sha_T"),
+                                     ("--zip", "--no-open")])
+def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isolated):
+    flags = ["--" + editions[0]] if len(editions) == 1 else []
+    if isolated:
+        flags.append("--isolated")
+    monkeypatch.setattr(sys, "argv", ["build_release.py", *flags, *formats])
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "ISOLATED", isolated)
+    dist = tmp_path / "dist" / (build.appinfo.VERSION if isolated else "")
     monkeypatch.setattr(build, "DIST", dist / build.NAME)
     out = build.output_dir()
     out.mkdir(parents=True)
@@ -55,6 +102,7 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats):
 
     def installer(folder, edition):
         assert folder.name == build.EDITIONS[edition]
+        assert not (folder / build.DIST_MARKER).exists()
         installers.append(edition)
         target = out / f"{folder.name}-{build.appinfo.VERSION}-setup.exe"
         target.write_bytes(b"setup")
@@ -74,6 +122,7 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats):
     monkeypatch.setattr(package_decompiler, "source_archive", sources)
     build.main()
 
+    assert opened == ([] if "--no-open" in formats else [(out, (out / "SHA256SUMS").read_bytes())])
     assert compiles == [dist / build.EDITIONS[editions[0]]]
     assert verified == [build.EDITIONS[e] for e in editions]
     assert installers == (list(editions) if "--installer" in formats else [])
@@ -83,18 +132,89 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats):
         name = build.EDITIONS[edition]
         folder = dist / name
         assert (folder / "app/edition.txt").read_text() == edition
-        assert json.loads((folder / "archive-files.json").read_bytes())["edition"] == edition
+        manifest = json.loads((folder / "archive-files.json").read_bytes())
+        assert manifest["edition"] == edition and build.DIST_MARKER not in manifest["files"]
+        assert (folder / build.DIST_MARKER).exists() == (edition == "test" and not isolated)
         archive = out / f"{name}-{build.appinfo.VERSION}.zip"
         assert archive.exists() == ("--zip" in formats)
         if archive.exists():
             with zipfile.ZipFile(archive) as z:
                 assert z.read(f"{name}/app/edition.txt") == edition.encode()
+                assert f"{name}/{build.DIST_MARKER}" not in z.namelist()
     sums = (out / "SHA256SUMS").read_text().splitlines()
+    expected = [f for f in out.iterdir() if f.name != "SHA256SUMS"]
+    if "--sha_R" in formats:
+        expected = [f for f in expected if not f.name.startswith(f"{build.NAME}-test-")]
+    if "--sha_T" in formats:
+        expected = [f for f in expected if f.name.startswith(f"{build.NAME}-test-")]
     assert sorted(sums) == sorted(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}"
-                                  for f in out.iterdir() if f.name != "SHA256SUMS")
+                                  for f in expected)
 
 
-def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("isolated", [False, True])
+def test_sums_only_switch_editions_and_recompute_from_disk(tmp_path, monkeypatch, isolated, opened):
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "ISOLATED", isolated)
+    monkeypatch.setattr(build, "check_windivert", lambda: pytest.fail("Началась подготовка сборки"))
+    out = build.output_dir()
+    out.mkdir(parents=True)
+    version = build.appinfo.VERSION
+    release = [out / f"{build.NAME}-{version}{suffix}" for suffix in (".zip", "-setup.exe")]
+    test = [out / f"{build.NAME}-test-{version}{suffix}" for suffix in (".zip", "-setup.exe")]
+    source = out / f"{build.NAME}-{version}-rizin-source.zip"
+    other = out / f"{build.NAME}-0.0.1.zip"
+    for path in [*release, *test, source, other]:
+        path.write_bytes(path.name.encode())
+    sums = out / "SHA256SUMS"
+    sums.write_text(f"{'0' * 64}  {other.name}\n", encoding="utf-8")
+
+    def check(expected):
+        lines = sums.read_text(encoding="utf-8")
+        assert len(lines.splitlines()) == len(expected)
+        assert updatecheck.parse_sums(lines) == {
+            f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in expected}
+
+    argv = ["build_release.py", "--isolated"] if isolated else ["build_release.py"]
+    for flags, files in [(["--sha_R"], release), (["--sha_T"], test),
+                         (["--sha_R", "--sha_T"], release + test)]:
+        monkeypatch.setattr(sys, "argv", [*argv, *flags])
+        build.main()
+        check(files)
+    assert not opened
+    release[0].write_bytes(b"rebuilt")
+    test[1].unlink()
+    build.package_sums()
+    check([*release, test[0], source])
+
+
+def test_missing_selected_packages_preserve_existing_sums(tmp_path, monkeypatch, opened):
+    monkeypatch.setattr(build, "output_dir", lambda: tmp_path)
+    monkeypatch.setattr(sys, "argv", ["build_release.py", "--sha_T"])
+    release = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}.zip"
+    release.write_bytes(b"release")
+    sums = build.write_sums([release])
+    before = sums.read_bytes()
+    with pytest.raises(SystemExit, match="SHA256SUMS не изменён"):
+        build.main()
+    assert sums.read_bytes() == before
+    assert not opened
+
+
+def test_open_release_directory_and_handle_explorer_error(tmp_path, monkeypatch, opened, capsys):
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "ISOLATED", False)
+    build.open_output_dir()
+    assert opened == [(tmp_path / "release", None)]
+
+    def fail(path):
+        raise OSError("Explorer")
+
+    monkeypatch.setattr(build.os, "startfile", fail)
+    build.open_output_dir()
+    assert "Explorer" in capsys.readouterr().err
+
+
+def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatch, opened):
     monkeypatch.setattr(sys, "argv", ["build_release.py", "--riz_source"])
     monkeypatch.setattr(build, "output_dir", lambda: tmp_path)
     checked = []
@@ -110,6 +230,7 @@ def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatc
 
     monkeypatch.setattr(package_decompiler, "source_archive", sources)
     build.main()
+    assert not opened
     archive = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}-rizin-source.zip"
     assert checked == [True] and old.read_bytes() == b"app"
     assert archive.read_bytes() == b"source"
@@ -117,7 +238,8 @@ def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatc
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in (old, archive))
 
 
-@pytest.mark.parametrize("flag", ["--test", "--release", "--zip", "--installer", "--sign", "--no-windivert"])
+@pytest.mark.parametrize("flag", ["--test", "--release", "--zip", "--installer", "--sign", "--no-windivert",
+                                  "--sha_R", "--sha_T"])
 def test_riz_source_is_separate(monkeypatch, flag):
     monkeypatch.setattr(sys, "argv", ["build_release.py", "--riz_source", flag])
     with pytest.raises(SystemExit) as exc:

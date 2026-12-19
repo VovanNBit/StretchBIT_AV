@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from diag import edition
 from diag.log import get
 import datadirs
 
@@ -83,7 +84,7 @@ FEATURES: dict[str, Feature] = {f.id: f for f in [
 ]}
 WINDOW_FEATURES = {f.area: f.id for f in FEATURES.values() if f.kind == "session"}
 
-BASELINE_FILE = Path(__file__).resolve().parent / "baseline.json"
+BASELINE_FILE = edition.DATA_ROOT / "diag" / "baseline.json"
 RUNS_FILE = datadirs.LOGS / "feature_runs.json"
 SLOW_FACTOR = 5.0      # во столько раз дольше эталона — предупреждение
 SLOW_MIN_SEC = 30.0    # но не меньше, чем на столько секунд
@@ -248,7 +249,8 @@ def window_closed(class_name: str) -> None:
 # --- хранение ---------------------------------------------------------------------------
 def _load_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -288,17 +290,55 @@ def _remember(run: Run) -> None:
             pass
 
 
+def _personal_baseline() -> Path | None:
+    if edition.is_test() and not edition.edits_project():
+        import userdata
+        return userdata.CONFIG_DIR / "baseline.json"
+    return None
+
+
+def _read_baseline() -> dict:
+    data = _load_json(BASELINE_FILE)
+    personal = _personal_baseline()
+    if personal:
+        for fid, entry in _load_json(personal).items():
+            if entry is None:
+                data.pop(fid, None)
+            elif isinstance(entry, dict):
+                data[fid] = entry
+    return data
+
+
+def _set_mark(fid: str, entry: dict | None) -> None:
+    global _baseline
+    if not edition.is_test():
+        raise PermissionError("Отметки об исправности доступны только в Test")
+    with _lock:
+        personal = _personal_baseline()
+        path = personal or BASELINE_FILE
+        data = _load_json(path)
+        # В профиле храним только изменения. None скрывает отметку из поставки.
+        if entry is None and not personal:
+            data.pop(fid, None)
+        else:
+            data[fid] = entry
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        _baseline = None
+
+
 def baseline() -> dict[str, dict]:
     global _baseline
     with _lock:
         if _baseline is None:
-            _baseline = _load_json(BASELINE_FILE)
+            _baseline = _read_baseline()
         return dict(_baseline)
 
 
 def mark_ok(fid: str, note: str = "") -> dict:
     """Кнопка «✓ Исправно»: эталон из последнего успешного запуска на этом ПК."""
-    global _baseline
     import appinfo
     from diag import specs
     last = runs().get(fid, {}).get("last_ok") or {}
@@ -306,12 +346,7 @@ def mark_ok(fid: str, note: str = "") -> dict:
              "steps": last.get("steps", []), "duration": last.get("duration"),
              "variant": last.get("variant", ""),
              "pc": _pc_short(specs), "note": note, "had_run": bool(last)}
-    with _lock:
-        if _baseline is None:
-            _baseline = _load_json(BASELINE_FILE)
-        _baseline[fid] = entry
-        BASELINE_FILE.write_text(json.dumps(_baseline, ensure_ascii=False, indent=1),
-                                 encoding="utf-8")
+    _set_mark(fid, entry)
     log.info("Отмечено исправным: %s (шаги: %s, время: %s с)%s", title(fid),
              ", ".join(entry["steps"]) or "нет", entry["duration"],
              "" if last else " — без успешного запуска в этом сеансе")
@@ -319,13 +354,7 @@ def mark_ok(fid: str, note: str = "") -> dict:
 
 
 def unmark(fid: str) -> None:
-    global _baseline
-    with _lock:
-        if _baseline is None:
-            _baseline = _load_json(BASELINE_FILE)
-        if _baseline.pop(fid, None) is not None:
-            BASELINE_FILE.write_text(json.dumps(_baseline, ensure_ascii=False, indent=1),
-                                     encoding="utf-8")
+    _set_mark(fid, None)
     log.info("Отметка «исправно» снята: %s", title(fid))
 
 

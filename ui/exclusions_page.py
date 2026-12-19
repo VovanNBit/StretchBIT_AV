@@ -98,6 +98,9 @@ class ExclusionsPage(QWidget):
             row.setData(0, KEY_ROLE, item["key"])
             for col in range(3):
                 row.setToolTip(col, item["detail"] or item["title"])
+            if not item.get("editable", True):
+                row.setText(0, f"{item['title']} (только чтение)")
+                row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsSelectable)
             self.trees[tab_for(item)].addTopLevelItem(row)
         self.tabs.setTabVisible(TABS.index(OTHER_TAB), self.trees[OTHER_TAB].topLevelItemCount() > 0)
         for record in reversed(journal.read_all()):

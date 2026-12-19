@@ -186,3 +186,25 @@ def test_closed_by_installer_is_not_a_crash(tmp_path, monkeypatch, caplog):
         crash._check_previous_session()            # метка новее сеанса — закрыл установщик
         assert not any("аварийно" in r.getMessage() for r in caplog.records)
         assert any("установщиком" in r.getMessage() for r in caplog.records)
+
+
+def test_packaged_test_marks_only_its_profile(feats, monkeypatch):
+    import userdata
+    monkeypatch.setattr(edition, "_PROJECT", None)
+    monkeypatch.setattr(edition, "_edition", edition.TEST)
+    monkeypatch.setattr(userdata, "CONFIG_DIR", feats / "profile")
+    supplied = b'{"vpn.connect": {"version": "1"}}'
+    features.BASELINE_FILE.write_bytes(supplied)
+    assert features.baseline()["vpn.connect"]["version"] == "1"
+    features.unmark("vpn.connect")
+    features.mark_ok("scan.file")
+    assert "vpn.connect" not in features.baseline()
+    assert "scan.file" in features.baseline()
+    assert features.BASELINE_FILE.read_bytes() == supplied
+    monkeypatch.setattr(features, "_baseline", None)
+    monkeypatch.setattr(edition, "_PROJECT", feats)
+    assert set(features.baseline()) == {"vpn.connect"}
+    monkeypatch.setattr(edition, "_edition", edition.RELEASE)
+    with pytest.raises(PermissionError):
+        features.unmark("vpn.connect")
+    assert features.BASELINE_FILE.read_bytes() == supplied

@@ -1,11 +1,16 @@
-"""Сборка: python build_release.py [--test | --release] [--zip] [--installer] [--sign] [--no-windivert] [--isolated]
+"""Сборка: python build_release.py [--test | --release] [--zip] [--installer] [--sha_R] [--sha_T]
+          [--sign] [--no-windivert] [--isolated] [--no-open]
 
 --test собирает только тестовую редакцию, --release только релизную. Без них
 обе редакции используют один запуск PyInstaller.
+--sha_R и --sha_T выбирают хэши Release и Test в SHA256SUMS независимо от сборки.
+Сами по себе, в том числе с --isolated, они пересчитывают хэши готовых пакетов.
+Без этих ключей в список входят все готовые пакеты текущей версии и архив исходников.
 --riz_source создаёт только архив исходников Rizin и rz-ghidra.
+--no-open отключает открытие папки release после успешной сборки приложения.
 
---isolated создаёт подкаталоги версии в dist и release без импорта локальных отметок
-и исключений. Сначала подготовить SDK через tools/build_native_bridge.py.
+--isolated создаёт подкаталоги версии в dist и release без привязки Test
+к общим спискам проекта. Сначала подготовить SDK через tools/build_native_bridge.py.
 
 1. PyInstaller по StretchBIT.spec → dist/StretchBIT (для --test сразу dist/StretchBIT-test).
 2. Рядом кладутся ядра VPN (vpn/bin), инструменты декомпилятора (tools/bin) и из signatures —
@@ -15,9 +20,9 @@
 3. Две версии (diag/edition.py): dist/StretchBIT — релизная, dist/StretchBIT-test — тестовая
    (кнопки «✓ Исправно», «✎ Комментарий», страница «Тестирование», подробный журнал).
    Отличаются только файлом app/edition.txt.
-4. Эталон исправных функций diag/baseline.json входит в обе. Перед сборкой в него
-   добавляются отметки из установленной тестовой версии (Program Files\\StretchBIT-test), если там новее,
-   а в signatures/release_overrides.json и release_exclusions.json — её исключения.
+4. Исключения и эталон diag/baseline.json берутся только из проекта. С ними работают
+   gui.py, dev_gui.py и запущенная прямо из dist/StretchBIT-test локальная Test.
+   Установщик и ZIP получают снимок без маркера разработки.
 5. --zip — архивы release/StretchBIT-<версия>.zip и StretchBIT-test-<версия>.zip;
    --installer — установщики Inno Setup 6 (installer.iss, ISCC.exe): release/StretchBIT-
    <версия>-setup.exe ставит в C:\\Program Files\\StretchBIT, StretchBIT-test-...-setup.exe —
@@ -51,6 +56,7 @@ import sys
 from pathlib import Path
 
 import appinfo
+from diag.edition import DIST_MARKER
 
 ROOT = Path(__file__).resolve().parent
 NAME = appinfo.APP_NAME
@@ -66,8 +72,11 @@ EDITIONS = {"release": NAME, "test": f"{NAME}-test"}   # версия → пап
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Сборка StretchBIT. По умолчанию собираются обе редакции.",
-                                     allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description="Сборка StretchBIT. По умолчанию собираются обе редакции.",
+        epilog="Без --sha_R и --sha_T в SHA256SUMS входят все пакеты текущей версии. "
+               "Сами по себе эти ключи пересчитывают хэши без пересборки.",
+        allow_abbrev=False)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--test", dest="edition", action="store_const", const="test",
                        help="только тестовая редакция")
@@ -75,93 +84,28 @@ def parse_args() -> argparse.Namespace:
                        help="только релизная редакция")
     parser.add_argument("--zip", action="store_true", help="создать ZIP")
     parser.add_argument("--installer", action="store_true", help="создать установщик Inno Setup")
-    parser.add_argument("--isolated", action="store_true", help="каталоги версии без импорта локальных отметок")
+    parser.add_argument("--sha_R", dest="sha_editions", action="append_const", const="release",
+                        help="включить в SHA256SUMS пакеты Release")
+    parser.add_argument("--sha_T", dest="sha_editions", action="append_const", const="test",
+                        help="включить в SHA256SUMS пакеты Test")
+    parser.add_argument("--isolated", action="store_true", help="каталоги версии без привязки Test к проекту")
+    parser.add_argument("--no-open", action="store_true", help="не открывать папку release после сборки")
     parser.add_argument("--sign", action="store_true", help="подписать EXE и библиотеки AMSI")
     parser.add_argument("--no-windivert", action="store_true", help="собрать без WinDivert")
     parser.add_argument("--riz_source", action="store_true", help="только архив исходников Rizin и rz-ghidra")
     args = parser.parse_args()
-    if args.riz_source and (args.edition or args.zip or args.installer or args.sign or args.no_windivert):
-        parser.error("--riz_source запускается отдельно, допустим только дополнительный флаг --isolated")
+    build_requested = args.edition or args.zip or args.installer or args.sign or args.no_windivert
+    if args.riz_source and (build_requested or args.sha_editions):
+        parser.error("--riz_source запускается отдельно от сборки приложения и выбора редакций SHA256SUMS")
+    args.sums_only = bool(args.sha_editions and not build_requested)
     return args
 
 
-def _installed_test() -> Path:
-    """Установленная тестовая версия: Program Files (с 1.0.0) или прежнее C:\\Utils."""
-    new = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / f"{NAME}-test"
-    return new if new.is_dir() else Path(r"C:\Utils\SBIT-test")
-
-
-INSTALLED_TEST = _installed_test()
-BASELINE = ROOT / "diag" / "baseline.json"
 # из signatures/ в сборку — только эти файлы (они в Git); базы скачиваются при первом запуске
 RELEASE_SIGNATURES = ("release_exclusions.json", "release_overrides.json")
 # файлы signatures/, которые принадлежат только этому компьютеру (или секретны)
 LOCAL_ONLY = {"whitelist.json", "exclusions.json", "overrides.json", "hashes.txt",
               ".abusech_key"}
-
-
-def merge_test_baseline() -> None:
-    """Отметки «Исправно», сделанные в установленной тестовой версии, — в эталон проекта."""
-    installed = INSTALLED_TEST / "app" / "diag" / "baseline.json"
-    try:
-        theirs = json.loads(installed.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    try:
-        ours = json.loads(BASELINE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        ours = {}
-    added = [fid for fid, e in theirs.items()
-             if e.get("verified_at", "") > ours.get(fid, {}).get("verified_at", "")]
-    for fid in added:
-        ours[fid] = theirs[fid]
-    if added:
-        BASELINE.write_text(json.dumps(ours, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"Эталон: добавлены отметки из {installed}: {', '.join(added)}")
-
-
-def merge_test_exclusions() -> None:
-    """Исключения, сделанные в установленной тестовой версии, — в файлы проекта (они в Git и
-    в релизе): ложные срабатывания (release_overrides.json; старые версии писали их в
-    overrides.json) и исключения release_exclusions.json (драйверы, программы, мониторинг
-    сети). Только добавление: снятое в тестовой версии из проекта не убирается."""
-    from diag.anon import anonymize_user
-    from scanner import exclusions, overrides
-    folder = INSTALLED_TEST / "app" / "signatures"
-    if not folder.is_dir():
-        return
-    ours = overrides.read_file(overrides.RELEASE_FILE)
-    import userdata  # из исходников — тестовая: её папка конфигурации общая с установленной
-    theirs = overrides.merge(overrides.read_file(folder / "overrides.json"),
-                             overrides.read_file(userdata.OVERRIDES_FILE),
-                             overrides.read_file(folder / "release_overrides.json"))
-    added = 0
-    for kind in overrides.KINDS:
-        for key, info in theirs[kind].items():
-            if key not in ours[kind]:
-                if info.get("path"):
-                    info = {**info, "path": anonymize_user(info["path"])}
-                ours[kind][key] = info
-                added += 1
-    if added:
-        overrides.write_file(overrides.RELEASE_FILE, ours)
-        print(f"Ложные срабатывания: добавлено из {folder}: {added}")
-
-    try:
-        their_excl = json.loads((folder / "release_exclusions.json").read_text(encoding="utf-8"))
-        our_excl = json.loads(exclusions.RELEASE_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    added = 0
-    for category in exclusions.RELEASE_CATEGORIES | exclusions.TEST_TO_RELEASE:
-        for key, item in (their_excl.get(category) or {}).items():
-            if key not in our_excl.setdefault(category, {}):
-                our_excl[category][key] = item
-                added += 1
-    if added:
-        exclusions.RELEASE_FILE.write_text(json.dumps(our_excl, ensure_ascii=False, indent=2),
-                                           encoding="utf-8")
-        print(f"Исключения: добавлено из {folder}: {added}")
 
 
 def build_amsi() -> None:
@@ -282,17 +226,41 @@ def sign(files: list[Path]) -> None:
 def write_sums(files: list[Path]) -> Path:
     """release/SHA256SUMS: «хэш  имя» (как sha256sum) — для проверки обновления."""
     out = output_dir() / "SHA256SUMS"
-    lines = {}
-    if out.is_file():  # прежние строки других файлов этой версии остаются
-        for line in out.read_text(encoding="utf-8").splitlines():
-            parts = line.split(None, 1)
-            if len(parts) == 2 and (output_dir() / parts[1].strip()).is_file():
-                lines[parts[1].strip()] = parts[0]
-    for f in files:
-        lines[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()
-    out.write_text("".join(f"{sha}  {name}\n" for name, sha in sorted(lines.items())),
-                   encoding="utf-8")
+    lines = []
+    for path in sorted(files, key=lambda p: p.name):
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        lines.append(f"{digest}  {path.name}\n")
+    out.write_text("".join(lines), encoding="utf-8")
     return out
+
+
+def package_sums(editions: list[str] | None = None) -> Path:
+    """Восстановить список по готовым файлам, даже если прошлый запуск исключил редакцию."""
+    folder = output_dir()
+    files = []
+    for edition, name in EDITIONS.items():
+        if editions and edition not in editions:
+            continue
+        for suffix in (".zip", "-setup.exe"):
+            path = folder / f"{name}-{appinfo.VERSION}{suffix}"
+            if path.is_file():
+                files.append(path)
+    source = folder / f"{NAME}-{appinfo.VERSION}-rizin-source.zip"
+    if not editions and source.is_file():
+        files.append(source)
+    if not files:
+        raise SystemExit(f"Нет подходящих пакетов версии {appinfo.VERSION} в {folder}. SHA256SUMS не изменён.")
+    return write_sums(files)
+
+
+def open_output_dir() -> None:
+    """Сбой Проводника не отменяет готовую сборку."""
+    if hasattr(os, "startfile"):
+        try:
+            os.startfile(str(output_dir()))
+        except OSError as error:
+            print(f"Не удалось открыть папку {output_dir()}: {error}", file=sys.stderr)
 
 
 def make_editions(source: Path, editions: tuple[str, ...]) -> dict[str, Path]:
@@ -317,6 +285,8 @@ def prepare_archive(folder: Path) -> None:
     shutil.copy2(ROOT / "LICENSE", folder / "LICENSE")
     shutil.copy2(ROOT / "docs" / "PRIVACY.txt", folder / "PRIVACY.txt")
     from deployment import MANIFEST
+    if (folder / DIST_MARKER).exists():
+        raise ValueError("Нельзя упаковать рабочую Test с маркером разработки")
     if (folder / "archive-ready.json").exists():
         raise ValueError("Нельзя архивировать уже настроенную рабочую копию")
     for name in ("cache", "logs", "reports", "quarantine_data", "vpn_profiles", "journal"):
@@ -395,22 +365,22 @@ def make_installer(folder: Path, edition: str) -> Path:
 
 def main() -> None:
     args = parse_args()
+    if args.sums_only:
+        print("Хэши:", package_sums(args.sha_editions))
+        return
     from tools import package_decompiler
     if args.riz_source:
         package_decompiler.prepare_sources()
         output_dir().mkdir(exist_ok=True, parents=True)
         archive = package_decompiler.source_archive(output_dir() / f"{NAME}-{appinfo.VERSION}-rizin-source.zip")
         print("Исходники:", archive)
-        print("Хэши:", write_sums([archive]))
+        print("Хэши:", package_sums())
         return
     editions = (args.edition,) if args.edition else tuple(EDITIONS)
     if args.installer and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     check_windivert()
     package_decompiler.prepare()
-    if not ISOLATED:
-        merge_test_baseline()
-        merge_test_exclusions()
     output_dir().mkdir(exist_ok=True, parents=True)
     build_amsi()
     source = run_pyinstaller(editions[0])
@@ -420,12 +390,11 @@ def main() -> None:
     copy_signatures(app)
     copy_windivert(app)
     sign([source / f"{NAME}.exe", *sorted((app / "native" / "amsi" / "bin").glob("*.dll"))])
-    made = []
-    for edition, folder in make_editions(source, editions).items():
+    folders = make_editions(source, editions)
+    for edition, folder in folders.items():
         package_decompiler.verify(folder / "app")
         if args.zip:
-            made.append(make_zip(folder))  # уже включает prepare_archive
-            print("Архив:", made[-1])
+            print("Архив:", make_zip(folder))  # уже включает prepare_archive
         else:
             prepare_archive(folder)  # dist тоже пригоден для первого архивного запуска
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
@@ -433,10 +402,14 @@ def main() -> None:
         if args.installer:
             installer = make_installer(folder, edition)
             sign([installer])
-            made.append(installer)
             print("Установщик:", installer)
-    if made:
-        print("Хэши:", write_sums(made))
+    if args.zip or args.installer or args.sha_editions:
+        print("Хэши:", package_sums(args.sha_editions))
+    # Только после манифеста, ZIP и Inno Setup. В защищённую копию маркер тоже не переносится.
+    if "test" in editions and not ISOLATED:
+        (folders["test"] / DIST_MARKER).touch()
+    if not args.no_open:
+        open_output_dir()
 
 
 if __name__ == "__main__":

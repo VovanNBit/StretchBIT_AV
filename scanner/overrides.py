@@ -4,10 +4,9 @@
 заново, а эти списки продолжают действовать поверх них.
 
 Два файла, читаются вместе:
-• signatures/release_overrides.json — в Git и в сборке. Сюда пишет тестовая версия (и запуск
-  из исходников): всё, что разработчик исключил при тестировании, попадает в релиз.
-  build_release.py перед сборкой вливает сюда исключения из установленной тестовой версии;
-• signatures/overrides.json — только этот компьютер: сюда пишет релизная версия.
+• signatures/release_overrides.json — общие правила из проекта. Их меняют только
+  gui.py, dev_gui.py и локальная Test из dist;
+• overrides.json в профиле — личные изменения в остальных копиях.
 Каждое изменение пишется в журнал действий с возможностью отмены.
 
 «confirm» (с 15.11.2026) — правила YARA второй очереди: в одиночку не делают находку, только
@@ -16,17 +15,19 @@
 import json
 import os
 import re
+import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 
 import trustseal
 import userdata
+from diag import edition
 from recovery import journal
 from recovery.journal import active_check, undo_op
 
 OVERRIDES_FILE = userdata.OVERRIDES_FILE  # папка конфигурации пользователя
-RELEASE_FILE = Path(__file__).resolve().parent.parent / "signatures" / "release_overrides.json"
+RELEASE_FILE = edition.DATA_ROOT / "signatures" / "release_overrides.json"
 KINDS = ("hashes", "rules", "files", "confirm")
 
 _lock = threading.Lock()
@@ -65,11 +66,15 @@ def write_file(path: Path, data: dict) -> None:
 
 
 def merge(*sources: dict) -> dict:
-    """Объединение файлов: при совпадении ключа — запись из последнего."""
+    """Объединение файлов. Для одинакового SHA-256 действуют слои из обоих списков."""
     result = {kind: {} for kind in KINDS}
     for data in sources:
         for kind in KINDS:
-            result[kind].update(data.get(kind) or {})
+            for key, item in (data.get(kind) or {}).items():
+                if kind == "files" and key in result[kind]:
+                    layers = set(result[kind][key].get("layers", [])) | set(item.get("layers", []))
+                    item = {**item, "layers": sorted(layers)}
+                result[kind][key] = item
     return result
 
 
@@ -85,31 +90,43 @@ def load() -> dict:
 
 
 def target_file() -> Path:
-    """Куда пишутся новые исключения: тестовая версия — в релизный файл."""
-    from diag import edition
-    return RELEASE_FILE if edition.is_test() else OVERRIDES_FILE
+    """Общие правила редактируются только из рабочей копии проекта."""
+    return RELEASE_FILE if edition.edits_project() else OVERRIDES_FILE
+
+
+def _journal_data(**data) -> dict:
+    return {**data, "project": edition.edits_project()}
+
+
+def _same_scope(data: dict) -> bool:
+    # Старые записи поставлявшейся Test никогда не дают права на откат в проекте.
+    return data.get("project", not getattr(sys, "frozen", False)) == edition.edits_project()
+
+
+def _check_scope(data: dict) -> None:
+    if not _same_scope(data):
+        raise ValueError("Откройте журнал в той копии, где было добавлено исключение")
 
 
 def _add(kind: str, key: str, info: dict) -> None:
     path = target_file()
-    if path == RELEASE_FILE and info.get("path"):
-        # релизный файл — в Git: вместо папки профиля и имени учётной записи — %USERPROFILE%...
+    if path == RELEASE_FILE:
         from diag.anon import anonymize_user
-        info = {**info, "path": anonymize_user(info["path"])}
+        for field in ("path", "source"):
+            if info.get(field):
+                info[field] = anonymize_user(info[field])
     data = read_file(path)
     data[kind][key] = info
     write_file(path, data)
 
 
 def _remove(kind: str, key: str) -> bool:
-    """Убирает запись из обоих файлов (она могла быть сделана в другой версии)."""
-    removed = False
-    for path in (OVERRIDES_FILE, RELEASE_FILE):
-        data = read_file(path)
-        if data[kind].pop(key, None) is not None:
-            write_file(path, data)
-            removed = True
-    return removed
+    path = target_file()
+    data = read_file(path)
+    if data[kind].pop(key, None) is None:
+        return False
+    write_file(path, data)
+    return True
 
 
 def version() -> str:
@@ -149,24 +166,25 @@ def filter_reason(digest: str, reason: str | None) -> str | None:
 def exclude_file(digest: str, path: str, layers: list[str], note: str = "") -> bool:
     """Исключить программу из слоёв layers (hash, yara). Пишется в журнал с откатом."""
     digest = digest.lower()
-    old = load()["files"].get(digest)
+    # При добавлении общего правила не захватывать слои из личного профиля Test.
+    old = read_file(target_file())["files"].get(digest)
     merged = sorted(set(layers) | set(old.get("layers", []) if old else []))
     if old and merged == sorted(old.get("layers", [])):
         return False
     _add("files", digest, {"path": path, "layers": merged, "note": note, "added_at": _now()})
     what = " и ".join(FILE_LAYERS[x] for x in layers if x in FILE_LAYERS)
     journal.log_action(f"Программа «{os.path.basename(path) or digest[:16]}» исключена из "
-                       f"проверки: {what}", "fp_file_include", {"hash": digest, "path": path})
+                       f"проверки: {what}", "fp_file_include", _journal_data(hash=digest, path=path))
     return True
 
 
 def exclude_sha256(digest: str) -> bool:
-    """Исключение разработчика без исходного файла: только тестовое издание/исходники."""
+    """Исключение разработчика без исходного файла: только рабочая копия проекта."""
     digest = digest.strip().lower()
     if not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("нужен SHA-256: ровно 64 шестнадцатеричных символа")
     if target_file() != RELEASE_FILE:
-        raise PermissionError("глобальные исключения доступны только в тестовом издании")
+        raise PermissionError("глобальные исключения доступны только из проекта")
     return exclude_file(digest, "", ["hash", "yara"],
                         note="ложное срабатывание: SHA-256 введён разработчиком")
 
@@ -177,11 +195,12 @@ def include_file(digest: str) -> bool:
 
 @active_check("fp_file_include")
 def _file_active(d: dict) -> bool:
-    return d["hash"] in load()["files"]
+    return not _same_scope(d) or d["hash"] in read_file(target_file())["files"]
 
 
 @undo_op("fp_file_include")
 def _undo_file(d: dict) -> str:
+    _check_scope(d)
     include_file(d["hash"])
     return f"Программа снова проверяется всеми слоями: {os.path.basename(d.get('path') or '')}"
 
@@ -199,12 +218,12 @@ def _now() -> str:
 def ignore_hash(digest: str, path: str = "", source: str = "", note: str = "") -> bool:
     """Убирает хэш из базы (поверх скачанных файлов). False, если он уже убран."""
     digest = digest.strip().lower()
-    if digest in load()["hashes"]:
+    if digest in read_file(target_file())["hashes"]:
         return False
     _add("hashes", digest, {"path": path, "source": source, "note": note, "added_at": _now()})
     name = os.path.basename(path) or digest[:16]
     journal.log_action(f"Хэш «{name}» убран из базы сигнатур (ложное срабатывание)",
-                       "fp_hash_restore", {"hash": digest, "path": path})
+                       "fp_hash_restore", _journal_data(hash=digest, path=path))
     return True
 
 
@@ -214,11 +233,11 @@ def restore_hash(digest: str) -> bool:
 
 def disable_rule(name: str, source: str = "", note: str = "") -> bool:
     """Отключает правило YARA по имени. False, если оно уже отключено."""
-    if name in load()["rules"]:
+    if name in read_file(target_file())["rules"]:
         return False
     _add("rules", name, {"source": source, "note": note, "added_at": _now()})
     journal.log_action(f"Правило YARA {name} отключено (ложное срабатывание)",
-                       "fp_rule_enable", {"rule": name})
+                       "fp_rule_enable", _journal_data(rule=name))
     return True
 
 
@@ -233,11 +252,11 @@ def rule_confirm(name: str) -> bool:
 
 def confirm_rule(name: str, source: str = "", note: str = "") -> bool:
     """Перевести правило во вторую очередь. False, если оно уже там."""
-    if rule_confirm(name):
+    if name in read_file(target_file())["confirm"]:
         return False
     _add("confirm", name, {"source": source, "note": note, "added_at": _now()})
     journal.log_action(f"Правило YARA {name} — во второй очереди (только подтверждает)",
-                       "fp_rule_unconfirm", {"rule": name})
+                       "fp_rule_unconfirm", _journal_data(rule=name))
     return True
 
 
@@ -247,32 +266,35 @@ def unconfirm_rule(name: str) -> bool:
 
 @active_check("fp_hash_restore")
 def _hash_active(d: dict) -> bool:
-    return hash_ignored(d["hash"])
+    return not _same_scope(d) or d["hash"] in read_file(target_file())["hashes"]
 
 
 @active_check("fp_rule_enable")
 def _rule_active(d: dict) -> bool:
-    return rule_disabled(d["rule"])
+    return not _same_scope(d) or d["rule"] in read_file(target_file())["rules"]
 
 
 @undo_op("fp_hash_restore")
 def _undo_hash(d: dict) -> str:
+    _check_scope(d)
     restore_hash(d["hash"])
     return f"Хэш снова в базе: {os.path.basename(d.get('path') or '') or d['hash'][:16]}"
 
 
 @active_check("fp_rule_unconfirm")
 def _confirm_active(d: dict) -> bool:
-    return rule_confirm(d["rule"])
+    return not _same_scope(d) or d["rule"] in read_file(target_file())["confirm"]
 
 
 @undo_op("fp_rule_unconfirm")
 def _undo_confirm(d: dict) -> str:
+    _check_scope(d)
     unconfirm_rule(d["rule"])
     return f"Правило {d['rule']} снова в первой очереди"
 
 
 @undo_op("fp_rule_enable")
 def _undo_rule(d: dict) -> str:
+    _check_scope(d)
     enable_rule(d["rule"])
     return f"Правило {d['rule']} снова включено"

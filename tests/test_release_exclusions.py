@@ -1,8 +1,11 @@
-"""Исключения тестовой версии попадают в релиз; кэш вердиктов и YARA на «неудобных» файлах;
+"""Общие и личные исключения; кэш вердиктов и YARA на «неудобных» файлах;
 DNS, заданный в Windows, в конфигурации sing-box."""
 import json
 import os
+import sys
 from types import SimpleNamespace
+
+import pytest
 
 from recovery import journal
 
@@ -31,7 +34,7 @@ def test_yara_matches_cyrillic_path(tmp_path):
     assert [m.rule for m in match_details(rules, path, raw=True)] == ["T"]
 
 
-def test_test_edition_writes_release_overrides(tmp_path, monkeypatch):
+def test_source_writes_release_overrides(tmp_path, monkeypatch):
     from scanner import overrides
     _journal(tmp_path, monkeypatch)
     monkeypatch.setattr(overrides, "OVERRIDES_FILE", tmp_path / "overrides.json")
@@ -124,3 +127,122 @@ def test_vpn_builtin_rules_listed():
     assert any("geoip:private" in line for line in rules["rules_direct"])
     if routing.active().route_ru:
         assert "geosite:category-ru" in rules["rules_direct"]
+
+
+def test_only_project_test_edits_shared_lists(tmp_path, monkeypatch):
+    from diag import edition
+    project = edition._developer_project()
+    assert project == edition.DATA_ROOT and edition.edits_project()
+    for script in ("gui.py", "dev_gui.py"):
+        monkeypatch.setattr(sys, "argv", [str(project / script)])
+        assert edition._developer_project() == project
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(edition, "_edition", edition.TEST)
+    for name in ("dev_gui.py", "build_release.py"):
+        (tmp_path / name).touch()
+
+    def launch(folder):
+        app = folder / "app"
+        app.mkdir(parents=True)
+        monkeypatch.setattr(sys, "_MEIPASS", str(app), raising=False)
+        monkeypatch.setattr(sys, "executable", str(folder / "StretchBIT.exe"))
+        return app
+
+    folder = tmp_path / "dist" / "StretchBIT-test"
+    app = launch(folder)
+    assert edition._developer_project() is None  # ZIP даже в одноимённой папке
+    (folder / edition.DIST_MARKER).touch()
+    assert edition._developer_project() == tmp_path
+    monkeypatch.setattr(edition, "_edition", edition.RELEASE)
+    assert edition._developer_project() is None
+    monkeypatch.setattr(edition, "_edition", edition.TEST)
+    (app / "install-mode.json").write_text('{"installed_with_service":true}')
+    assert edition._developer_project() is None
+    for subfolder in ("Program Files", "unpacked", "dist/isolated"):
+        app = launch(tmp_path / subfolder / "StretchBIT-test")
+        (app.parent / edition.DIST_MARKER).touch()
+        assert edition._developer_project() is None
+
+
+@pytest.mark.parametrize("edition_name", ["test", "release"])
+def test_distributed_edits_never_rewrite_shared_data(tmp_path, monkeypatch, edition_name):
+    from diag import edition
+    from scanner import exclusions, overrides
+    _journal(tmp_path, monkeypatch)
+    monkeypatch.setattr(exclusions, "EXCLUSIONS_FILE", tmp_path / "exclusions.json")
+    monkeypatch.setattr(exclusions, "RELEASE_FILE", tmp_path / "release_exclusions.json")
+    monkeypatch.setattr(overrides, "OVERRIDES_FILE", tmp_path / "overrides.json")
+    digest = "bc" * 32
+    exclusions.add("network", "shared", "Example.exe")
+    exclusions.add("drivers", digest, "Example.sys")
+    assert overrides.exclude_file(digest, "sample", ["yara"])
+    assert overrides.disable_rule("shared")
+    record = next(r for r in journal.read_all() if r["op"] == "fp_rule_enable")
+    original = [p.read_bytes() for p in (exclusions.RELEASE_FILE, overrides.RELEASE_FILE)]
+    monkeypatch.setattr(edition, "_edition", edition_name)
+    monkeypatch.setattr(edition, "_PROJECT", None)
+    with pytest.raises(PermissionError):
+        overrides.exclude_sha256("aa" * 32)
+    assert not exclusions.remove("network", "shared")
+    assert not exclusions.remove("drivers", digest)
+    assert not overrides.enable_rule("shared")
+    assert not overrides.include_file(digest)
+    assert overrides.disable_rule("shared")
+    with pytest.raises(ValueError, match="в той копии"):
+        journal.undo(record["id"])
+    assert overrides.enable_rule("shared") and overrides.rule_disabled("shared")
+    assert overrides.exclude_file(digest, "sample", ["hash"])
+    assert overrides.read_file(overrides.OVERRIDES_FILE)["files"][digest]["layers"] == ["hash"]
+    assert overrides.file_excluded(digest, "hash") and overrides.file_excluded(digest, "yara")
+    assert overrides.include_file(digest) and overrides.file_excluded(digest, "yara")
+    for category in ("drivers", "network"):
+        exclusions.add(category, "personal", "personal")
+        assert "personal" in exclusions.load()[category]
+        assert exclusions.remove(category, "personal")
+    assert not any(row["editable"] for row in exclusions.items())
+    assert original == [p.read_bytes() for p in (exclusions.RELEASE_FILE, overrides.RELEASE_FILE)]
+
+
+def test_project_does_not_promote_private_layers(tmp_path, monkeypatch):
+    from scanner import overrides
+    _journal(tmp_path, monkeypatch)
+    monkeypatch.setattr(overrides, "OVERRIDES_FILE", tmp_path / "personal.json")
+    digest = "ab" * 32
+    overrides.write_file(overrides.OVERRIDES_FILE, {"files": {digest: {"layers": ["hash"]}}})
+    assert overrides.exclude_file(digest, "sample", ["yara"])
+    assert overrides.read_file(overrides.RELEASE_FILE)["files"][digest]["layers"] == ["yara"]
+    assert overrides.include_file(digest)
+    assert overrides.file_excluded(digest, "hash")
+
+
+def test_ui_edits_only_active_scope(tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from analyzer.fpwindow import FalsePositiveWindow
+    from diag import edition
+    from scanner import drivers, exclusions, overrides
+    from ui.exclusions_page import ExclusionsPage
+    app = QApplication.instance() or QApplication([])
+    _journal(tmp_path, monkeypatch)
+    monkeypatch.setattr(exclusions, "EXCLUSIONS_FILE", tmp_path / "exclusions.json")
+    monkeypatch.setattr(exclusions, "RELEASE_FILE", tmp_path / "release_exclusions.json")
+    monkeypatch.setattr(overrides, "OVERRIDES_FILE", tmp_path / "personal.json")
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    digest = "f1" * 32
+    exclusions.add("drivers", digest, "sample.sys")
+    shared = FalsePositiveWindow()
+    shared.sha256_edit.setText(digest)
+    shared.sha256_button.click()
+    assert shared.excluded.topLevelItemCount() == 1
+    assert overrides.file_excluded(digest, "yara")
+    monkeypatch.setattr(edition, "_PROJECT", None)
+    packaged = FalsePositiveWindow()
+    assert packaged.sha256_button.isHidden() and packaged.sha256_edit.isHidden()
+    assert packaged.excluded.topLevelItemCount() == 0
+    page = ExclusionsPage()
+    row = page.trees["Драйверы"].topLevelItem(0)
+    assert not row.flags() & Qt.ItemFlag.ItemIsSelectable
+    driver = SimpleNamespace(sha256=digest, excluded=True)
+    drivers.include(driver)
+    assert driver.excluded
+    assert app

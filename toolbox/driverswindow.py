@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout,
 )
 
+from diag import edition
 from recovery import activity
 from scanner import drivers
 from ui.widgets import SortItem, make_tree
@@ -253,16 +254,21 @@ class DriversWindow(QDialog):
 
     def _exclude(self, d: drivers.Driver, on: bool) -> None:
         if on:
+            scope = ("Исключение попадёт в будущие сборки обеих редакций." if edition.edits_project()
+                     else "Исключение сохранится только в этом профиле.")
             answer = QMessageBox.question(
                 self, "Исключения",
                 f"{d.name}: {d.verdict()}.\n\nДоверять этому драйверу (по хэшу файла)? Он "
-                "перестанет показываться как уязвимый; исключение попадёт в релиз программы. "
+                f"перестанет показываться как уязвимый. {scope} "
                 "Убрать: правый клик здесь или «Журнал» → «Исключения».")
             if answer != QMessageBox.StandardButton.Yes:
                 return
             drivers.exclude(d)
         else:
             drivers.include(d)
+            if d.excluded:
+                QMessageBox.information(self, "Исключения", "Драйвер остаётся в другом списке исключений.")
+                return
         activity.record("drivers", f"{d.name}: {'в исключениях' if on else 'убран из исключений'}")
         self.exclusions_changed.emit()
         self._fill()

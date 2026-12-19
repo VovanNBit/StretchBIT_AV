@@ -323,7 +323,7 @@ def _name_match(driver: Driver, db: Database) -> DbEntry | None:
 
 
 def excluded_hashes() -> set[str]:
-    """SHA-256 драйверов, которым пользователь доверяет (попадают в релиз)."""
+    """SHA-256 драйверов из поставки и личного списка."""
     from scanner import exclusions
     return set(exclusions.load().get("drivers", {}))
 
@@ -338,7 +338,7 @@ def exclude(driver: Driver) -> None:
 def include(driver: Driver) -> None:
     from scanner import exclusions
     exclusions.remove("drivers", driver.sha256)
-    driver.excluded = False
+    driver.excluded = driver.sha256 in excluded_hashes()
 
 
 def check(driver: Driver, db: Database, excluded: set[str] | None = None) -> Driver:
