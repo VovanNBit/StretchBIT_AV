@@ -322,12 +322,24 @@ class ServiceCore:
         now = time.time() if now is None else now
         if not updater.can_update():
             return None
-        if not force and not self._update_due(now):
-            return None
         if not self._db_lock.acquire(blocking=False):  # фон или кнопка уже обновляют
             return None
         try:
-            return self._run_update(now)
+            if force or self._update_due(now):
+                return self._run_update(now)  # LOLDrivers уже входит в полное обновление
+            if not updater.drivers_need_refresh():
+                return None
+            # Миграция одного источника не сдвигает срок обновления остальных баз.
+            try:
+                ok = updater.update_drivers()
+            except Exception:
+                self.log.exception("LOLDrivers: не удалось обновить формат базы")
+                return False
+            if ok:
+                self.log.info("LOLDrivers: база обновлена до формата с версиями и CVE")
+            else:
+                self.log.warning("LOLDrivers: обновление формата отложено, повторю позже")
+            return ok
         finally:
             self._db_lock.release()
 

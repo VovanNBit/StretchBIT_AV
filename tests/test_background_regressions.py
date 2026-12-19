@@ -191,6 +191,7 @@ def test_local_result_and_service_use_same_retry_interval(settings, monkeypatch,
     monkeypatch.setattr(databases, "QTimer", Mock())
     monkeypatch.setattr(updater, "update_all", Mock(return_value=outcome))
     monkeypatch.setattr(updater, "bases_missing", lambda: False)
+    monkeypatch.setattr(updater, "drivers_need_refresh", lambda: False)
     monkeypatch.setattr(updater, "can_update", lambda: True)
     for module, name in [(features, "end_if_active"), (pool, "reset"),
                          (memscan, "reset_cache"), (folderview, "reset_bases")]:

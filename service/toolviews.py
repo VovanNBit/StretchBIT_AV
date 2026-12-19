@@ -20,7 +20,8 @@ def driver_list():
     for row in toolclient.run("drivers.list"):
         row = {**row, "item": dict(row["item"])}
         if row["item"].get("entry") is not None:
-            row["item"]["entry"] = DbEntry(**row["item"]["entry"])
+            entry = row["item"]["entry"]
+            row["item"]["entry"] = DbEntry(**{**entry, "cves": tuple(entry.get("cves", ()))})
         items.append(_item(row, Driver))
     return items
 

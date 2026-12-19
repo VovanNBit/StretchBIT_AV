@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 from diag import edition
 from recovery import activity
 from scanner import drivers
+from scanner.driver_advisories import ReviewBatch
 from ui.widgets import SortItem, make_tree
 
 COLORS = {"danger": "#c0392b", "warning": "#d68910"}
@@ -41,7 +42,8 @@ class DriversWindow(QDialog):
             "Вредонос с правами администратора может поставить старый подписанный драйвер с "
             "известной уязвимостью и через него выключить антивирус (атака BYOVD). Подпись у "
             "такого драйвера настоящая, поэтому драйверы сверяются с базой LOLDrivers: по хэшу "
-            "файла и Authenticode-хэшу.")
+            "файла и Authenticode-хэшу. При совпадении имени программа сопоставляет версии и "
+            "при необходимости запрашивает публичные записи по номерам CVE.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.windows_state = QLabel()
@@ -60,9 +62,8 @@ class DriversWindow(QDialog):
         row.addWidget(self.status, 1)
         layout.addLayout(row)
 
-        # путь, хэш и версия — только в «Описании»
-        self.tree = make_tree(["Драйвер", "Служба", "Состояние", "Запуск", "Вердикт"],
-                              [200, 160, 110, 110, 420], multi=False)
+        self.tree = make_tree(["Драйвер", "Версия", "Служба", "Состояние", "Запуск", "Вердикт"],
+                              [165, 115, 135, 115, 120, 470], multi=False)
         self.tree.setSortingEnabled(True)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
@@ -96,26 +97,20 @@ class DriversWindow(QDialog):
         def job():
             try:
                 from service import toolclient, toolviews
-                if toolclient.available("drivers.list"):
-                    found = toolviews.driver_list()
-                    excluded = drivers.excluded_hashes()
-                    db = drivers.load_db()
-                    for driver in found:
-                        if not driver.sha256:
-                            drivers.check(driver, db)  # Непривилегированное чтение со своими правами.
-                        driver.excluded = driver.sha256 in excluded
-                    self.bridge.done.emit(found, None)
-                    return
+                broker = toolclient.available("drivers.list")
                 db = drivers.load_db()
-                if not len(db):
-                    self.bridge.done.emit([], "База уязвимых драйверов не скачана: она "
-                                              "обновляется вместе с остальными базами "
-                                              "(python updater.py drivers).")
+                if not broker and not len(db):
+                    self.bridge.done.emit([], "Обновите базы для проверки драйверов по LOLDrivers.")
                     return
-                found = drivers.list_drivers()
+                found = toolviews.driver_list() if broker else drivers.list_drivers()
                 excluded = drivers.excluded_hashes()
+                reviews = ReviewBatch()
                 for i, d in enumerate(found):
-                    drivers.check(d, db, excluded)
+                    if not broker or not d.sha256:
+                        drivers.check(d, db, excluded)
+                    else:
+                        d.excluded = d.sha256 in excluded
+                    reviews.review(d)
                     if i % 20 == 0:
                         self.bridge.progress.emit(i, len(found))
                 self.bridge.done.emit(found, None)
@@ -137,7 +132,7 @@ class DriversWindow(QDialog):
         bad = [d for d in found if d.level == "danger"]
         weak = [d for d in found if d.level == "warning"]
         self.status.setText(f"Драйверов: {len(found)}. Уязвимых и вредоносных: {len(bad)}, "
-                            f"совпадений только по имени: {len(weak)}.")
+                            f"предупреждений: {len(weak)}.")
         activity.record("drivers", f"Проверка драйверов: {len(found)}, найдено {len(bad)}",
                         found=[f"{d.path}: {d.verdict()}" for d in bad + weak])
         self._fill()
@@ -151,18 +146,23 @@ class DriversWindow(QDialog):
             state = "загружен" if d.running or d.loaded else (
                 "не загружен" if d.service else "без службы")
             start = drivers.START_TEXT.get(d.start, "") if d.start is not None else ""
-            item = SortItem([d.name, d.service, state, start, d.verdict()])
+            item = SortItem([d.name, d.version or "—", d.service, state, start, d.verdict()])
             item.setData(0, PATH_ROLE, d.path)
-            item.setToolTip(4, d.verdict())
+            item.setData(1, SortItem.SORT_ROLE, drivers.version_parts(d.version) or ())
+            item.setData(5, SortItem.SORT_ROLE, {"danger": 0, "warning": 1, "clean": 2}[d.level])
+            info = [d.verdict()]
+            if d.entry and d.entry.version:
+                info.append(f"Образец LOLDrivers — {d.entry.version}")
+            if d.review:
+                info.append(d.review)
+            item.setToolTip(5, "\n".join(info))
             color = COLORS.get(d.level)
             if color:
-                for col in range(5):
+                for col in range(self.tree.columnCount()):
                     item.setForeground(col, QBrush(QColor(color)))
             self.tree.addTopLevelItem(item)
         self.tree.setSortingEnabled(True)
-        self.tree.sortByColumn(4, Qt.SortOrder.AscendingOrder)
-        if not self.tree.topLevelItemCount():
-            self.status.setText(self.status.text() + " Ничего подозрительного.")
+        self.tree.sortByColumn(5, Qt.SortOrder.AscendingOrder)
 
     def _selected(self) -> drivers.Driver | None:
         item = self.tree.currentItem()
@@ -180,7 +180,7 @@ class DriversWindow(QDialog):
         menu.addAction("Описание", self.describe)
         menu.addSeparator()
         menu.addAction("Открыть в анализаторе", lambda: self._analyze(d))
-        menu.addAction("Найти в интернете по названию", lambda: self._search(d))
+        menu.addAction("Найти сведения о версии", lambda: self._search(d))
         menu.addAction("Проверить на VirusTotal (по хэшу)",
                        lambda: self._online(d)).setEnabled(bool(d.sha256))
         menu.addAction("Показать в проводнике", lambda: fileops.show_in_explorer(d.path))
@@ -206,7 +206,11 @@ class DriversWindow(QDialog):
         state = "загружен" if d.running or d.loaded else (
             "не загружен" if d.service else "без службы")
         rows = [("Драйвер", d.name), ("Путь", d.path), ("Вердикт", d.verdict()),
-                ("Версия файла", d.version), ("Версия продукта", d.info.get("ProductVersion", "")),
+                ("Версия файла", d.version or "Нет данных"),
+                ("Образец LOLDrivers", (d.entry.version or "Версия неизвестна") if d.entry else ""),
+                ("Установка устройства", ".".join(reversed(d.installed_on.split("-"))) if d.installed_on else ""),
+                ("Проверка CVE", d.review),
+                ("Версия продукта", d.info.get("ProductVersion", "")),
                 ("Производитель", d.info.get("CompanyName", "")),
                 ("Продукт", d.info.get("ProductName", "")),
                 ("Описание файла", d.info.get("FileDescription", "")),
@@ -217,12 +221,13 @@ class DriversWindow(QDialog):
                 ("Ошибка чтения", d.error)]
         if d.entry is not None:
             rows += [("В базе LOLDrivers", f"{d.entry.category}: {d.entry.name}"),
+                     ("Номера CVE", ", ".join(d.entry.cves) if not d.review else ""),
                      ("Описание из базы", d.entry.description)]
         rows += [("Устройство", "; ".join(drivers.devices(d.service)) if d.service else ""),
                  ("Относится к программе", "; ".join(drivers.related_programs(d))
                   or "не найдено (драйвер Windows или устройства)")]
         actions = [("Открыть в анализаторе", lambda dialog: self._analyze(d)),
-                   ("Найти в интернете по названию", lambda dialog: self._search(d))]
+                   ("Найти сведения о версии", lambda dialog: self._search(d))]
         if d.sha256:
             actions.append(("VirusTotal (по хэшу)", lambda dialog: self._online(d)))
         if d.service and d.start != 4:
@@ -244,11 +249,13 @@ class DriversWindow(QDialog):
 
     @staticmethod
     def _search(d: drivers.Driver) -> None:
-        """Поиск в интернете по имени файла драйвера (и производителю, если он известен)."""
+        """Поиск бюллетеня в браузере по явному действию пользователя."""
         from urllib.parse import quote_plus
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        words = [d.name, d.info.get("CompanyName", ""), "драйвер"]
+        words = [d.name, d.info.get("CompanyName", ""), d.version, "driver security update"]
+        if d.entry:
+            words.extend(d.entry.cves[:3])
         query = " ".join(w for w in words if w)
         QDesktopServices.openUrl(QUrl(f"https://www.google.com/search?q={quote_plus(query)}"))
 

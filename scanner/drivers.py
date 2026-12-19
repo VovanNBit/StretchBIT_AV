@@ -13,20 +13,24 @@ signatures/feeds/loldrivers.tsv.
 • с правами администратора — загруженные в ядро модули (EnumDeviceDrivers).
 Сравнение: SHA-256 файла и Authenticode-хэш (Authentihash: хэш PE без поля контрольной
 суммы, записи каталога сертификатов и самих сертификатов — совпадает и у переподписанного
-драйвера). Совпадение только по имени файла — слабый признак, и только вне папки Windows.
+драйвера). Для совпадения имени учитываем версии всех известных образцов.
+В папке Windows для такого сравнения дополнительно требуется совпадение производителя.
 """
 import ctypes
 import hashlib
 import os
+import re
 import struct
 import sys
 from ctypes import wintypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from recovery import journal
 
 DB_FILE = Path("signatures/feeds/loldrivers.tsv")
+DB_HEADER = "# LOLDrivers: sha256\tauthentihash\tcategory\tname\tdescription\tversion\tcompany\tcve"
 SERVICES_KEY = r"SYSTEM\CurrentControlSet\Services"
 START_TEXT = {0: "при загрузке", 1: "системный", 2: "автоматически", 3: "вручную",
               4: "отключён"}
@@ -38,6 +42,10 @@ class DbEntry:
     category: str     # vulnerable driver | malicious
     name: str
     description: str
+    version: str = ""
+    company: str = ""
+    cves: tuple[str, ...] = ()
+    incomplete: bool = False  # не все образцы можно сопоставить с опубликованными CVE
 
 
 @dataclass
@@ -55,6 +63,10 @@ class Driver:
     excluded: bool = False   # пользователь доверяет (исключения, категория drivers)
     version: str = ""        # FileVersion из ресурсов файла
     info: dict = field(default_factory=dict)  # CompanyName, ProductName, FileDescription
+    comparison: str = ""    # near | distant | older | unknown
+    installed_on: str = ""  # последняя установка устройства Windows, ISO-дата UTC
+    advisory: str = ""      # affected | unaffected | unknown
+    review: str = ""        # объяснение по данным CVE
 
     @property
     def name(self) -> str:
@@ -65,7 +77,11 @@ class Driver:
         """danger (уязвимый или вредоносный по хэшу), warning (только имя), clean."""
         if self.entry is None or self.excluded:
             return "clean"
-        return "warning" if self.match == MATCH_NAME else "danger"
+        if self.match != MATCH_NAME:
+            return "danger"
+        if self.comparison == "distant" or self.advisory == "unaffected":
+            return "clean"
+        return "warning"
 
     def verdict(self) -> str:
         if self.excluded and self.entry is not None:
@@ -75,7 +91,19 @@ class Driver:
         kind = "Вредоносный драйвер" if self.entry.category == "malicious" else \
             "Уязвимый драйвер"
         if self.match == MATCH_NAME:
-            return f"Имя совпадает с уязвимым драйвером {self.entry.name} (хэш другой)"
+            if self.comparison == "distant":
+                return "Версия существенно новее образцов LOLDrivers, совпало только имя"
+            if self.advisory == "unaffected":
+                return "По проверенным CVE эта версия не затронута"
+            if self.advisory == "affected":
+                return "Предупреждение — версия входит в уязвимый диапазон CVE"
+            if self.entry.category == "malicious":
+                return "Предупреждение — совпало имя вредоносного драйвера"
+            if self.comparison == "near":
+                return "Предупреждение — близкая версия, исправление не подтверждено"
+            if self.comparison == "older":
+                return "Предупреждение — версия не новее образца LOLDrivers"
+            return "Предупреждение — совпало имя, данных о версии недостаточно"
         how = "хэш файла" if self.match == MATCH_HASH else "Authenticode-хэш"
         return f"{kind} ({how} в базе LOLDrivers)"
 
@@ -84,14 +112,36 @@ class Driver:
 class Database:
     by_hash: dict[str, DbEntry] = field(default_factory=dict)
     by_auth: dict[str, DbEntry] = field(default_factory=dict)
-    by_name: dict[str, DbEntry] = field(default_factory=dict)
+    by_name: dict[str, list[DbEntry]] = field(default_factory=dict)
 
     def __len__(self) -> int:
-        return len(self.by_hash)
+        return len(self.by_hash) or len(self.by_auth)
+
+
+CVE_ID = re.compile(r"CVE-[0-9]{4}-[0-9]{4,19}")
+_VERSION = re.compile(r"[vV]?([0-9]{1,9}(?:\s*[.,]\s*[0-9]{1,9}){1,3})(?:\s+\([^()]*\))?")
+
+
+def version_parts(value: str) -> tuple[int, ...] | None:
+    """Числовая FileVersion. Не угадывать версии с масками, суффиксами или датами."""
+    match = _VERSION.fullmatch(value.strip()) if isinstance(value, str) else None
+    if not match:
+        return None
+    parts = tuple(int(n) for n in re.split(r"[.,]", match[1]))
+    return parts + (0,) * (4 - len(parts)) if any(parts) else None
+
+
+def _cves(value) -> tuple[str, ...]:
+    if isinstance(value, str):
+        value = re.split(r"[\s,;]+", value)
+    if not isinstance(value, (tuple, list)):
+        return ()
+    return tuple(sorted({v.strip().upper() for v in value
+                         if isinstance(v, str) and CVE_ID.fullmatch(v.strip().upper())}))
 
 
 def load_db(path: Path = DB_FILE) -> Database:
-    """Строки «sha256 \\t authentihash \\t категория \\t имя \\t описание»."""
+    """Первые пять колонок совместимы с предыдущими базами."""
     db = Database()
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -100,36 +150,53 @@ def load_db(path: Path = DB_FILE) -> Database:
     for line in lines:
         if not line or line.startswith("#"):
             continue
-        parts = (line.split("\t") + [""] * 5)[:5]
-        sha, auth, category, name, desc = parts
-        entry = DbEntry(category, name, desc)
+        sha, auth, category, name, desc, version, company, cves = (line.split("\t") + [""] * 8)[:8]
+        entry = DbEntry(category, name, desc, version, company, _cves(cves))
         if sha:
             db.by_hash[sha.lower()] = entry
         if auth:
             db.by_auth[auth.lower()] = entry
         if name:
-            db.by_name.setdefault(name.lower(), entry)
+            db.by_name.setdefault(name.lower(), []).append(entry)
     return db
 
 
+def _column(value, limit=120) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
 def convert_loldrivers(items: list[dict]) -> str:
-    """drivers.json с loldrivers.io → компактная таблица для load_db."""
-    rows = ["# LOLDrivers: sha256\tauthentihash\tcategory\tname\tdescription"]
+    """LOLDrivers → TSV. Created и Date не являются датой обнаружения уязвимости."""
+    rows = [DB_HEADER]
     for item in items:
-        category = (item.get("Category") or "").lower()
+        if not isinstance(item, dict):
+            continue
+        category = _column(item.get("Category")).lower()
         tags = item.get("Tags") or []
-        commands = item.get("Commands") or {}
-        desc = commands.get("Description", "") if isinstance(commands, dict) else ""
-        desc = " ".join(str(desc).split())[:300]
-        for sample in item.get("KnownVulnerableSamples") or []:
-            sha = str(sample.get("SHA256") or "").lower()
-            auth = sample.get("Authentihash") or {}
-            auth = str(auth.get("SHA256") or "").lower() if isinstance(auth, dict) else ""
-            evidence = sample.get("ResearchEvidence") or {}
-            name = (evidence.get("Filename") if isinstance(evidence, dict) else "") or \
-                (tags[0] if tags else "")
-            if sha or auth:
-                rows.append("\t".join((sha, auth, category, str(name).lower(), desc)))
+        tag = tags[0] if isinstance(tags, list) and tags else ""
+        commands = item.get("Commands")
+        desc = _column(commands.get("Description"), 300) if isinstance(commands, dict) else ""
+        ids = _cves(item.get("CVE"))
+        samples = item.get("KnownVulnerableSamples")
+        if not isinstance(samples, list):
+            continue
+        for sample in samples:
+            if not isinstance(sample, dict):
+                continue
+            sha = _column(sample.get("SHA256")).lower()
+            auth = sample.get("Authentihash")
+            auth = _column(auth.get("SHA256")).lower() if isinstance(auth, dict) else ""
+            evidence = sample.get("ResearchEvidence")
+            filename = evidence.get("Filename") if isinstance(evidence, dict) else ""
+            names = (sample.get("Filename"), filename, tag, sample.get("OriginalFilename"))
+            name = next((v for v in names if isinstance(v, str) and v.lower().endswith(".sys")),
+                        next((v for v in names if v), ""))
+            version = _column(sample.get("FileVersion"), 80)
+            company = _column(sample.get("Company") or sample.get("CompanyName"))
+            cves = sorted(set(ids) | set(_cves(sample.get("CVE"))))
+            if re.fullmatch(r"[a-f0-9]{64}", sha) or re.fullmatch(r"[a-f0-9]{64}", auth):
+                rows.append("\t".join((sha, auth, category, _column(name).lower(), desc,
+                                       version, company, ",".join(cves))))
     return "\n".join(rows) + "\n"
 
 
@@ -314,12 +381,34 @@ def list_drivers() -> list[Driver]:
 
 
 def _name_match(driver: Driver, db: Database) -> DbEntry | None:
-    """Совпадение только по имени — для файлов вне папки Windows: системные драйверы
-    (afd.sys, csc.sys) делят имена с уязвимыми сборками сторонних программ."""
+    """Только имя не доказывает уязвимость. Сравниваем со всеми подходящими образцами."""
+    entries = db.by_name.get(driver.name.lower(), [])
+    company = driver.info.get("CompanyName", "").strip().casefold()
     windows = os.path.normcase(_system_root()) + os.sep
     if os.path.normcase(driver.path).startswith(windows):
+        # Имена системных файлов пересекаются со сторонними драйверами.
+        entries = [e for e in entries if company and e.company.casefold() == company]
+    if not entries:
         return None
-    return db.by_name.get(driver.name.lower())
+    driver.comparison = "unknown"
+    malicious = next((e for e in entries if e.category == "malicious"), None)
+    if malicious:
+        return malicious
+    reference = max(entries, key=lambda e: version_parts(e.version) or ())
+    known = version_parts(reference.version)
+    actual = version_parts(driver.version)
+    if (known and actual and all(version_parts(e.version) and e.category == "vulnerable driver"
+                                 and (not company or not e.company or e.company.casefold() == company)
+                                 for e in entries)):
+        if actual <= known:
+            driver.comparison = "older"
+        elif actual[0] > known[0] or actual[1] - known[1] >= 3:
+            driver.comparison = "distant"
+        else:
+            driver.comparison = "near"
+    cves = sorted({cve for e in entries for cve in e.cves})
+    return replace(reference, cves=tuple(cves[:32]),
+                   incomplete=len(cves) > 32 or any(not e.cves for e in entries))
 
 
 def excluded_hashes() -> set[str]:
@@ -342,7 +431,13 @@ def include(driver: Driver) -> None:
 
 
 def check(driver: Driver, db: Database, excluded: set[str] | None = None) -> Driver:
+    # Повторный запуск с тем же объектом не наследует старый хэш или вывод по CVE.
+    driver.sha256 = driver.match = driver.error = driver.version = ""
+    driver.comparison = driver.installed_on = driver.advisory = driver.review = ""
+    driver.entry, driver.info = None, {}
     driver = _check(driver, db)
+    if driver.entry and driver.service:
+        driver.installed_on = installation_date(driver.service)
     driver.excluded = bool(excluded and driver.sha256 in excluded)
     return driver
 
@@ -383,6 +478,57 @@ def file_info(path: str) -> dict[str, str]:
         return {}
 
 
+def _device_ids(service: str) -> list[str]:
+    try:
+        import winreg
+    except ImportError:
+        return []
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SERVICES_KEY + "\\" + service + "\\Enum") as key:
+            count = int(winreg.QueryValueEx(key, "Count")[0])
+            if not 0 < count <= 256:
+                return []
+            return [winreg.QueryValueEx(key, str(i))[0] for i in range(count)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+class _PropertyKey(ctypes.Structure):
+    _fields_ = [("fmtid", ctypes.c_ubyte * 16), ("pid", wintypes.DWORD)]
+
+
+def _installed_at(device_id: str) -> str:
+    """DEVPKEY_Device_InstallDate из devpkey.h. Это время установки устройства."""
+    from uuid import UUID
+    cfg = ctypes.WinDLL("cfgmgr32")
+    locate = cfg.CM_Locate_DevNodeW
+    locate.argtypes = (ctypes.POINTER(wintypes.DWORD), wintypes.LPCWSTR, wintypes.DWORD)
+    read = cfg.CM_Get_DevNode_PropertyW
+    read.argtypes = (wintypes.DWORD, ctypes.POINTER(_PropertyKey), ctypes.POINTER(wintypes.DWORD),
+                     ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.DWORD)
+    node = wintypes.DWORD()
+    if locate(ctypes.byref(node), device_id, 0):
+        return ""
+    guid = UUID("83da6326-97a6-4088-9453-a1923f573b29").bytes_le
+    key = _PropertyKey((ctypes.c_ubyte * 16)(*guid), 100)
+    kind, size, stamp = wintypes.DWORD(), wintypes.DWORD(8), ctypes.c_uint64()
+    if read(node, ctypes.byref(key), ctypes.byref(kind), ctypes.byref(stamp), ctypes.byref(size), 0):
+        return ""
+    if kind.value != 0x10 or size.value != 8 or not stamp.value:  # DEVPROP_TYPE_FILETIME
+        return ""
+    dt = datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=stamp.value // 10)
+    return dt.date().isoformat() if dt <= datetime.now(UTC) else ""
+
+
+def installation_date(service: str) -> str:
+    """Для нескольких устройств не приписывать всем дату установки последнего."""
+    try:
+        dates = {_installed_at(device) for device in _device_ids(service)}
+    except (OSError, AttributeError, TypeError, ValueError, OverflowError, ctypes.ArgumentError):
+        return ""
+    return dates.pop() if len(dates) == 1 else ""
+
+
 def devices(service: str) -> list[str]:
     """Устройства, которые обслуживает драйвер: Services/<служба>/Enum → имена из Enum."""
     try:
@@ -390,13 +536,7 @@ def devices(service: str) -> list[str]:
     except ImportError:
         return []
     names = []
-    try:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SERVICES_KEY + "\\" + service + "\\Enum") as key:
-            count = int(winreg.QueryValueEx(key, "Count")[0])
-            ids = [winreg.QueryValueEx(key, str(i))[0] for i in range(count)]
-    except (OSError, ValueError):
-        return []
-    for device_id in ids:
+    for device_id in _device_ids(service):
         name = device_id
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,

@@ -767,6 +767,18 @@ def update_domains() -> bool:
 LOLDRIVERS_URL = "https://www.loldrivers.io/api/drivers.json"
 
 
+def drivers_need_refresh() -> bool:
+    """Обновить старый пятиколоночный TSV даже при свежем общем таймере баз."""
+    from scanner.drivers import DB_HEADER
+    try:
+        with (FEEDS_DIR / "loldrivers.tsv").open("rb") as stream:
+            return stream.readline(256).rstrip(b"\r\n") != DB_HEADER.encode("ascii") or not stream.read(1)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False  # при недоступном файле не запускаем скачивание из-за ошибки чтения
+
+
 def update_drivers() -> bool:
     """LOLDrivers: уязвимые и вредоносные драйверы (без ключа) → feeds/loldrivers.tsv."""
     from scanner.drivers import convert_loldrivers
@@ -775,7 +787,10 @@ def update_drivers() -> bool:
     except Exception as e:
         print(f"LOLDrivers: не удалось скачать: {_error(e)}")
         return False
-    text = convert_loldrivers(items)
+    text = convert_loldrivers(items) if isinstance(items, list) else ""
+    if text.count("\n") < 2:
+        print("LOLDrivers: нет пригодных образцов, прежняя база сохранена")
+        return False
     _write_atomic(FEEDS_DIR / "loldrivers.tsv", text)
     print(f"LOLDrivers: драйверов {len(items)}, образцов {text.count(chr(10)) - 1}")
     return True

@@ -88,6 +88,8 @@ def scan_usb(roots: list[str], on_found, cancel: threading.Event,
 def scan_drivers(on_found, cancel: threading.Event, say=lambda text: None) -> int:
     """Драйверы системы по базе LOLDrivers; число проверенных драйверов."""
     from scanner import drivers
+    from scanner.driver_advisories import ReviewBatch
+    reviews = ReviewBatch(cancel)
     say("Уязвимые драйверы: читаю список...")
     db = drivers.load_db()
     if not len(db):
@@ -106,6 +108,7 @@ def scan_drivers(on_found, cancel: threading.Event, say=lambda text: None) -> in
             drivers.check(d, db, excluded)
         else:
             d.excluded = d.sha256 in excluded
+        reviews.review(d)
         done += 1
         level = DRIVER_LEVELS.get(d.level)
         if level:

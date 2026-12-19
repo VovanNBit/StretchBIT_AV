@@ -55,8 +55,11 @@ def stores(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def core(tmp_path, stores):
+def core(tmp_path, stores, monkeypatch):
     from service.core import ServiceCore
+    import updater
+    # Общий график обновления проверяется без обращения к установленной базе и сети.
+    monkeypatch.setattr(updater, "drivers_need_refresh", lambda: False)
     FakeMonitor.instances = []
     c = ServiceCore(tmp_path / "svc", monitor_factory=FakeMonitor)
     yield c

@@ -199,8 +199,10 @@ class DatabasesMixin:
             return
         if getattr(self, "service", None) is not None:
             return  # базы обновляет служба (service/core.py): окно без прав — не может
-        if self._updating or not updater.needs_update(cfg.get("db/last_update"),
-                                                      partial=cfg.get("db/partial")):
+        if self._updating:
+            return
+        full = updater.needs_update(cfg.get("db/last_update"), partial=cfg.get("db/partial"))
+        if not full and not updater.drivers_need_refresh():
             return
         if not updater.can_update():
             if not getattr(self, "_update_denied", False):  # сообщить один раз за запуск
@@ -208,15 +210,16 @@ class DatabasesMixin:
                 self.add_event("Базы не обновлены: программа запущена без прав "
                                "администратора (папка баз закрыта от записи)", "warning")
             return
-        self.update_databases(silent=True)
+        self.update_databases(silent=True, drivers_only=not full)
 
-    def update_databases(self, silent: bool = True):
+    def update_databases(self, silent: bool = True, *, drivers_only=False):
         """Обновляет базы в фоне; silent подавляет сообщения об успешном автообновлении."""
         if getattr(self, "_service_handoff", False):
             return
         if self._updating:
             return
         self._updating = True
+        self._drivers_only = drivers_only
         self._db_fraction = 0.0
         features.begin("db.update")
         self._update_silent = silent
@@ -233,8 +236,11 @@ class DatabasesMixin:
         ok = False
         try:
             with contextlib.redirect_stdout(buffer):
-                ok = updater.update_all(progress=self.update_progress.emit,
-                                        fraction=self.update_fraction.emit)
+                if getattr(self, "_drivers_only", False):
+                    ok = updater.update_drivers()
+                else:
+                    ok = updater.update_all(progress=self.update_progress.emit,
+                                            fraction=self.update_fraction.emit)
         except Exception as e:
             buffer.write(f"Ошибка: {e}\n")
         self.update_finished.emit(buffer.getvalue(), ok, silent)
@@ -253,20 +259,24 @@ class DatabasesMixin:
 
         self._updating = False
         partial = ok == "partial"
-        if ok:
-            now = time.time()
-            cfg.set_("db/last_update", now)
-            cfg.set_("db/partial", now if partial else 0.0)
-        reset_cache()  # правила для памяти и файлов перекомпилируются при следующей проверке
-        reset_bases()
-        scan_pool.reset()  # рабочие процессы проверки перезапустятся с новыми правилами
-        for monitor in (self.monitor, self.net_monitor):
-            if monitor is not None:
-                monitor.reload_bases()
-        self._db_stats = None
+        if getattr(self, "_drivers_only", False):
+            self._drivers_only = False
+            message = "База LOLDrivers обновлена" if ok else "Обновление LOLDrivers отложено"
+        else:
+            if ok:
+                now = time.time()
+                cfg.set_("db/last_update", now)
+                cfg.set_("db/partial", now if partial else 0.0)
+            reset_cache()  # правила для памяти и файлов перекомпилируются при следующей проверке
+            reset_bases()
+            scan_pool.reset()
+            for monitor in (self.monitor, self.net_monitor):
+                if monitor is not None:
+                    monitor.reload_bases()
+            self._db_stats = None
+            message = ("Базы обновлены частично" if partial else
+                       "Базы сигнатур обновлены" if ok else "Обновление баз не удалось")
         self.refresh_dashboard()
-        message = ("Базы обновлены частично" if partial else
-                   "Базы сигнатур обновлены" if ok else "Обновление баз не удалось")
         activity.record("update", message)
         failed = [line.strip()[:220] for line in text.splitlines() if line.strip()]
         features.end_if_active("db.update", ok is True, partial=partial,
