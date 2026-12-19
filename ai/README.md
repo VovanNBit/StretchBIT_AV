@@ -12,6 +12,7 @@
 | Задача | Материалы |
 |---|---|
 | Выбрать Test, Release или обе редакции | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) |
+| Найти настройки обычного GUI, dev_gui, Test и Release | [Профили конфигурации](architecture/PROJECT.md#профили-конфигурации) |
 | Запустить GUI и ядро из IDE без сборки | [dev_gui.py, UAC и проверка канала](architecture/SERVICE.md#запуск-из-ide-с-локальным-ядром) |
 | Понять границы GUI и службы | [Архитектура службы](architecture/SERVICE.md) · [Модель доступа](architecture/SECURITY.md) · [Разрешения инструментов](architecture/TOOL_PERMISSIONS.md) |
 | Выбрать общий срок доступа, создать, сменить или снять пароль | [Пароль, UAC и завершение доступа](architecture/SECURITY.md#пароль-администратора-программы) |
