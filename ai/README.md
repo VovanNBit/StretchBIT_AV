@@ -12,6 +12,7 @@
 |---|---|
 | Выбрать Test, Release или обе редакции | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) |
 | Понять границы GUI и службы | [Архитектура службы](architecture/SERVICE.md) · [Модель доступа](architecture/SECURITY.md) · [Разрешения инструментов](architecture/TOOL_PERMISSIONS.md) |
+| Проверить обновление профиля и подтверждение через другого администратора | [Восстановление JSON и поведение после UAC](architecture/SECURITY.md#обновление-профиля-и-запрос-прав) |
 | Сравнить оценку ядра и действующий вердикт | [Две очереди YARA, память, поведение, подписи и результаты тестов](audits/THREAT_RISK_SHADOW.md) |
 | Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
 | Вернуться к отложенной приёмке панели разработчика | [Локальный стенд, тесты, API и перенос через SFTP](operations/DIAGNOSTICS_SERVER.md) |
