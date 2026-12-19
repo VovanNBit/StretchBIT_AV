@@ -458,6 +458,40 @@ def test_settings_end_to_end_uac_once_for_creation_then_password_and_reset(app, 
     page.close()
 
 
+def test_access_countdown_uses_elapsed_time_without_extra_requests(app, monkeypatch):
+    from service import passwordclient
+    import re
+    calls = []
+    remaining = [86400000]
+    clock = [0]
+    monkeypatch.setattr(access, "monotonic_ns", lambda: clock[0])
+    monkeypatch.setattr(passwordclient, "call", lambda op: calls.append(op) or remaining[0])
+    button = access.SessionButton()
+    button.refresh()
+    assert button.text() == "Завершить доступ преждевременно · 24:00:00"
+    tip = button.toolTip()
+    assert re.fullmatch(r"Доступ администратора до \d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}", tip)
+    assert button.timer.interval() == 5000 and button.countdown.interval() == 1000
+    clock[0] += 3_250_000_000
+    button.countdown.timeout.emit()
+    assert button.text().endswith("23:59:57") and button.countdown.interval() == 750
+    assert button.toolTip() == tip and calls == ["remaining"]
+    remaining[0] = 60_001
+    button.refresh()
+    assert button.text().endswith("00:01:01") and button.countdown.interval() == 1
+    clock[0] += 1_000_000
+    button.countdown.timeout.emit()
+    assert button.text().endswith("00:01:00")
+    remaining[0] = 500
+    button.refresh()
+    assert button.text().endswith("00:00:01") and not button.countdown.isActive()
+    assert button.timer.interval() == 500
+    remaining[0] = 0
+    button.timer.timeout.emit()
+    assert button.isHidden() and not button.timer.isActive()
+    button.close()
+
+
 @pytest.mark.parametrize("manual", [False, True])
 def test_status_button_revokes_or_expires_and_hides_locked_windows(app, monkeypatch, manual):
     from service import passwordclient
@@ -492,7 +526,7 @@ def test_status_button_revokes_or_expires_and_hides_locked_windows(app, monkeypa
         remaining[0] = 0
         button.timer.timeout.emit()
     assert not window.isVisible() and not access.allowed("btnUsb")
-    assert not button.isVisible() and not button.timer.isActive()
+    assert not button.isVisible() and not button.timer.isActive() and not button.countdown.isActive()
     assert ended == [True] and calls.count("revoke") == int(manual)
     window.close()
     button.close()

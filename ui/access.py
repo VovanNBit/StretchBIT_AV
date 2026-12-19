@@ -1,4 +1,6 @@
 """Временный доступ администратора StretchBIT без изменения постоянных запретов."""
+from time import monotonic_ns
+
 from ui import settings as cfg
 from PySide6.QtCore import QDateTime, QEvent, QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
@@ -77,6 +79,10 @@ class SessionButton(QPushButton):
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.refresh)
+        self.countdown = QTimer(self)
+        self.countdown.setTimerType(Qt.TimerType.PreciseTimer)
+        self.countdown.setSingleShot(True)
+        self.countdown.timeout.connect(self._tick)
         self.clicked.connect(self.revoke)
 
     def refresh(self):
@@ -89,10 +95,23 @@ class SessionButton(QPushButton):
             self.finish()
             return
         end = QDateTime.currentDateTime().addMSecs(remaining)
-        self.setText(f"Завершить доступ · до {end.toString('HH:mm')}")
+        self._deadline_ns = monotonic_ns() + remaining * 1_000_000
+        self._tick()
         self.setToolTip(f"Доступ администратора до {end.toString('dd.MM.yyyy HH:mm:ss')}")
         self.show()
         self.timer.start(min(remaining, 5000))
+
+    def _tick(self):
+        # Между сверками с ядром обновляем только надпись. После задержки
+        # интерфейса берём реальный остаток, не считаем пропущенные тики.
+        remaining = max(0, (self._deadline_ns - monotonic_ns() + 999_999) // 1_000_000)
+        seconds = (remaining + 999) // 1000
+        hours, rest = divmod(seconds, 3600)
+        minutes, seconds = divmod(rest, 60)
+        self.setText(f"Завершить доступ преждевременно · {hours:02}:{minutes:02}:{seconds:02}")
+        self.countdown.stop()
+        if remaining > 1000:
+            self.countdown.start((remaining - 1) % 1000 + 1)
 
     def revoke(self):
         from service.passwordclient import call
@@ -106,6 +125,7 @@ class SessionButton(QPushButton):
 
     def finish(self):
         self.timer.stop()
+        self.countdown.stop()
         self.hide()
         revoke_temporary()
         self.ended.emit()
