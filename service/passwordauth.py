@@ -181,7 +181,7 @@ class PasswordAuth:
             return self._grant(who, seconds)
 
     def verify(self, client, text):
-        """Свежая проверка для смены пароля, без выдачи временных разрешений."""
+        """Свежая проверка для выхода или смены пароля без выдачи временных разрешений."""
         with self.lock:
             self.principal(client)
             self._check(text, self._load())
@@ -205,6 +205,12 @@ class PasswordAuth:
             if self.status()["custom"]:
                 raise PermissionError("Для собственного пароля требуется ввод пароля")
             return self._propose(client, "session", scope, seconds)
+
+    def propose_exit(self, client):
+        with self.lock:
+            if self.status()["custom"]:
+                raise PermissionError("Для выхода требуется пароль программы")
+            return self._propose(client, "exit", "exit")
 
     def propose_reset(self, client):
         with self.lock:
@@ -263,8 +269,11 @@ class PasswordAuth:
                 if reset:
                     # Оставляем отметку инициализации, чтобы старый локальный пароль не ожил.
                     self._save({"version": 1, "password": None, "recovery": None})
-                else:
+                elif item["kind"] == "session":
                     self._grant(item["owner"], item["seconds"])
+                elif item["kind"] != "exit":
+                    raise ValueError("Неизвестный тип подтверждения")
+                # Для выхода достаточно квитанции. Общий доступ не создаётся.
                 # Завершённая заявка хранит только квитанцию, без проверочных данных.
                 self.pending[ticket] = {k: item[k] for k in ("owner", "expires")}
                 self.pending[ticket]["state"] = "approved"

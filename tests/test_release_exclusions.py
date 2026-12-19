@@ -133,12 +133,13 @@ def test_only_project_test_edits_shared_lists(tmp_path, monkeypatch):
     from diag import edition
     project = edition._developer_project()
     assert project == edition.DATA_ROOT and edition.edits_project()
-    for script in ("gui.py", "dev_gui.py"):
+    for script in ("gui.py", "dev_tools/dev_gui.py"):
         monkeypatch.setattr(sys, "argv", [str(project / script)])
         assert edition._developer_project() == project
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(edition, "_edition", edition.TEST)
-    for name in ("dev_gui.py", "build_release.py"):
+    (tmp_path / "dev_tools").mkdir()
+    for name in ("dev_tools/dev_gui.py", "build_release.py"):
         (tmp_path / name).touch()
 
     def launch(folder):

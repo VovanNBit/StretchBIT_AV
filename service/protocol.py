@@ -48,6 +48,7 @@ OPS = {
     "access.verify": CONTROL,
     "access.change": CONTROL,
     "access.create": CONTROL,
+    "access.propose_exit": CONTROL,
     "access.propose_reset": CONTROL,
     "access.abandon": CONTROL,
     "access.propose": CONTROL,

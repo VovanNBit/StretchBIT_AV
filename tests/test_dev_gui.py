@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-import dev_gui
+from dev_tools import dev_gui
 from service import passwordclient, winapi
 import trustseal
 
@@ -89,7 +89,7 @@ def test_both_editions_exclude_dev_script_even_as_data(monkeypatch):
 
     def analysis(scripts, **kwargs):
         assert scripts == [str(dev_gui.ROOT / "gui.py")]
-        assert "dev_gui" in kwargs["excludes"]
+        assert {"dev_tools", "dev_gui"} <= set(kwargs["excludes"])
         assert all(Path(src).name != "dev_gui.py" for src, _ in kwargs["datas"])
         return SimpleNamespace(pure=[], scripts=[], datas=files, binaries=[])
 
@@ -97,9 +97,10 @@ def test_both_editions_exclude_dev_script_even_as_data(monkeypatch):
         monkeypatch.setattr(sys, "argv", ["StretchBIT.spec", *edition])
         files = []
         exec(setup, {"SPECPATH": dev_gui.ROOT, "Analysis": analysis})
-        files.append(("renamed.py", str(dev_gui.ROOT / "dev_gui.py"), "DATA"))
-        with pytest.raises(SystemExit, match="dev_gui"):
-            exec(setup, {"SPECPATH": dev_gui.ROOT, "Analysis": analysis})
+        for script in ("dev_gui.py", "check.py"):
+            files[:] = [("renamed.py", str(dev_gui.ROOT / "dev_tools" / script), "DATA")]
+            with pytest.raises(SystemExit, match="dev_tools"):
+                exec(setup, {"SPECPATH": dev_gui.ROOT, "Analysis": analysis})
 
 
 def _interactive():
@@ -109,7 +110,8 @@ def _interactive():
 
 def test_command_checks_temporary_profile_without_touching_other_data(tmp_path):
     _interactive()
-    script = dev_gui.ROOT / "dev_gui.py"
+    script = dev_gui.ROOT / "dev_tools" / "dev_gui.py"
+    assert dev_gui.SCRIPT == script
     env = dict(os.environ, STRETCHBIT_CONFIG_DIR=str(tmp_path / "existing"),
                STRETCHBIT_SERVICE_DIR=str(tmp_path / "service"),
                STRETCHBIT_SEAL_DIR=str(tmp_path / "seal"), PYTHONUTF8="1")
@@ -126,7 +128,7 @@ def test_live_core_denies_foreign_python_and_stops_after_gui_error():
         process = psutil.Process(pid)
         code = """
 import sys
-from dev_gui import _connection
+from dev_tools.dev_gui import _connection
 c = _connection(sys.argv[1], int(sys.argv[2]))
 try:
     c.call("dev.stop")
@@ -148,7 +150,7 @@ def test_core_exits_when_ide_ends_the_gui_process_abruptly():
     # Завершаем только созданный тестом клиент, минуя finally менеджера контекста.
     code = """
 import os
-from dev_gui import _running_core
+from dev_tools.dev_gui import _running_core
 with _running_core("check") as (_, pid):
     print(pid, flush=True)
     os._exit(0)

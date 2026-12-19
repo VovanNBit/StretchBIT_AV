@@ -57,6 +57,19 @@ def test_scope_after_elevation_has_no_second_question(helper):
     assert not helper.prompts
 
 
+def test_exit_helper_confirms_only_exit_and_no_extra_prompt_after_uac(helper, monkeypatch):
+    helper.info.update(kind="exit", scope="exit", seconds=0)
+    assert helper.scope() == 0 and not helper.prompts
+    assert helper.calls == ["access.approval_info", "access.approve", "close"]
+    monkeypatch.setattr(elevate, "interactive_elevation", lambda info: False)
+    assert helper.scope() == 5
+    assert "Подтвердить выход из StretchBIT?" in helper.prompts[0][1]
+    assert "всем функциям" not in helper.prompts[0][1]
+    helper.info["seconds"] = 300
+    assert helper.scope() == 5 and len(helper.prompts) == 1
+    assert helper.calls.count("access.approve") == 1
+
+
 def test_another_admin_in_requester_session_does_not_get_a_second_prompt(helper, monkeypatch):
     monkeypatch.setattr(winapi, "current_sid", lambda: "S-1-5-21-1-2-3-500")
     monkeypatch.setattr(winapi, "full_elevation", lambda: False)

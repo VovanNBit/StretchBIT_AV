@@ -1048,6 +1048,11 @@ class ServiceCore:
             raise ValueError("Требуется новый пароль")
         return self.password_auth.create(client, args["new"])
 
+    def op_access_propose_exit(self, client, args):
+        if args:
+            raise ValueError("Заявка на выход не принимает параметры")
+        return self.password_auth.propose_exit(client)
+
     def op_access_propose_reset(self, client, args):
         if args:
             raise ValueError("Заявка на сброс пароля не принимает параметры")

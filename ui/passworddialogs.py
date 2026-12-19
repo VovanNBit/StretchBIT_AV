@@ -71,29 +71,30 @@ class DurationPicker(QComboBox):
 
 class PasswordDialog(QDialog):
     def __init__(self, parent=None, *, title="Пароль администратора", new=False, recovery=True,
-                 timed=False, uac=False, migration=False):
+                 timed=False, uac=False, migration=False, closing=False):
         super().__init__(parent)
         self.setWindowTitle(title)
         layout = QVBoxLayout(self)
         self.edit = None
         self.reset_label = None
         self.picker = None
-        if timed:
+        if timed or closing:
             padding = 12 if uac else 18
             layout.setContentsMargins(20, padding, 20, padding)
             layout.setSpacing(6 if uac else 8)
-            heading = QLabel("Доступ администратора")
+            heading = QLabel("Выйти из StretchBIT?" if closing else "Доступ администратора")
             font = heading.font()
             font.setPointSizeF(14)
             font.setBold(True)
             heading.setFont(font)
             layout.addWidget(heading)
+            self.setMinimumWidth(440)
+        if timed:
             note = QLabel("Все функции администратора станут доступны после UAC."
                           if uac else "Откроются все функции администратора StretchBIT.")
             note.setWordWrap(True)
             note.setMinimumWidth(400)
             layout.addWidget(note)
-            self.setMinimumWidth(440)
             layout.addSpacing(3 if uac else 6)
             self.picker = DurationPicker(self)
             label = QLabel("Срок доступа")
@@ -109,11 +110,15 @@ class PasswordDialog(QDialog):
                 layout.addWidget(self.picker)
                 layout.addSpacing(4)
         if not uac:
-            prompt = (f"Введите новый пароль от {MIN_LEN} до {MAX_LEN} символов. Регистр учитывается."
-                      if new else "Пароль программы" if timed else "Введите текущий пароль администратора программы.")
+            if closing:
+                prompt = "Для выхода введите пароль программы."
+            elif new:
+                prompt = f"Введите новый пароль от {MIN_LEN} до {MAX_LEN} символов. Регистр учитывается."
+            else:
+                prompt = "Пароль программы" if timed else "Введите текущий пароль администратора программы."
             layout.addWidget(QLabel(prompt))
             self.edit = PasswordEdit(self)
-            if timed:
+            if timed or closing:
                 self.edit.setMinimumHeight(32)
                 self.edit.setFocus()
             self.rejected.connect(self.edit.clear)
@@ -132,15 +137,18 @@ class PasswordDialog(QDialog):
             note = QLabel("После «Разрешить» появится запрос Windows (UAC).")
             note.setWordWrap(True)
             layout.addWidget(note)
-        if timed:
+        if timed or closing:
             layout.addSpacing(3 if uac else 8)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
         cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
         cancel.setText("Отмена")
         self.confirm = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.confirm.setText("Разрешить" if timed else "Сохранить" if new else "Подтвердить")
-        if timed:
+        if closing:
+            self.confirm.setText("Выйти")
+        else:
+            self.confirm.setText("Разрешить" if timed else "Сохранить" if new else "Подтвердить")
+        if timed or closing:
             self.confirm.setDefault(True)
             self.confirm.setMinimumSize(114, 32)
             self.confirm.setStyleSheet(
@@ -176,7 +184,7 @@ def recover(parent):
 
 
 def authorize(parent, scope, *, gate=None, reuse=True):
-    from service.passwordclient import approve_scope
+    from service.passwordclient import approve_exit, approve_scope
     from ui import access
     try:
         if scope not in SCOPE_TITLES:
@@ -184,24 +192,29 @@ def authorize(parent, scope, *, gate=None, reuse=True):
         state = call("status")
         if state.get("version") != ACCESS_VERSION:
             raise OSError("Для временного доступа обновите системное ядро StretchBIT")
+        closing = scope == "exit"
         if reuse and call("valid", scope=scope) is True:
-            if access.session_started() and _bridge is not None:
+            if not closing and access.session_started() and _bridge is not None:
                 _bridge.session_started.emit()
             return True
         migration = (not state["custom"] and scope == "settings" and gate is not None
                      and gate.legacy() is not None)
         uac = not state["custom"] and not migration
-        dialog = PasswordDialog(parent, title=SCOPE_TITLES[scope], timed=True,
-                                uac=uac, migration=migration)
+        if closing and uac:
+            return approve_exit()
+        dialog = PasswordDialog(parent, title=SCOPE_TITLES[scope], timed=not closing,
+                                uac=uac, migration=migration, closing=closing)
         with secret_form(dialog):
             while dialog.exec() == QDialog.DialogCode.Accepted:
-                seconds = dialog.picker.currentData()
+                seconds = dialog.picker.currentData() if dialog.picker is not None else None
                 if uac:
                     authorized = approve_scope(scope, seconds)
                 else:
                     typed = dialog.edit.text()
                     dialog.edit.clear()
                     try:
+                        if closing:
+                            return call("verify", password=typed) is True
                         if gate is not None:
                             authorized = gate.check(typed, scope=scope, seconds=seconds)
                         else:
@@ -222,7 +235,8 @@ def authorize(parent, scope, *, gate=None, reuse=True):
     except ApprovalCancelled:
         return False
     except (OSError, ValueError) as error:
-        QMessageBox.warning(parent, "Доступ администратора", str(error))
+        title = SCOPE_TITLES["exit"] if scope == "exit" else "Доступ администратора"
+        QMessageBox.warning(parent, title, str(error))
     return False
 
 

@@ -296,7 +296,7 @@ def compare_suite(measurement: Path, out: Path, *, executable=DEFAULT_WORKER, re
         raise ValueError("Accepted baseline modules or engine bundle changed")
     files = ("analyzer/native_model.py", "analyzer/native_normalize.py", "analyzer/native_pcode.py",
              "analyzer/native_correlate.py", "analyzer/native_worker.py", "bench/native_cpp.py",
-             "tools/native_worker_bench.py", "analyzer/rizin.py", "analyzer/native_profile.py")
+             "analyzer/rizin.py", "analyzer/native_profile.py")
     report["implementation"] = {}
     for name in files:
         raw = (ROOT / name).read_bytes()

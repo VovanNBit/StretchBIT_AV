@@ -152,8 +152,9 @@ def test_creation_uses_one_field_no_current_password_or_confirmation(app, monkey
     page.close()
 
 
+@pytest.mark.parametrize("scope", ["settings", "exit"])
 @pytest.mark.parametrize("cancel", [True, False])
-def test_reset_link_never_authorizes_original_action(app, monkeypatch, cancel):
+def test_reset_link_never_authorizes_original_action(app, monkeypatch, cancel, scope):
     from service import passwordclient
     window = QWidget()
     window.show()
@@ -188,7 +189,7 @@ def test_reset_link_never_authorizes_original_action(app, monkeypatch, cancel):
     monkeypatch.setattr(dialogs, "call", status)
     monkeypatch.setattr(dialogs.PasswordDialog, "exec", trigger)
     try:
-        assert not dialogs.authorize(window, "settings", reuse=False)
+        assert not dialogs.authorize(window, scope, reuse=False)
         assert events == (["uac"] if cancel else ["uac", "reset"])
         assert window.isVisible() is cancel
         assert access.retained(window, "btnUsb") is cancel
@@ -456,6 +457,68 @@ def test_settings_end_to_end_uac_once_for_creation_then_password_and_reset(app, 
     assert debug_mode.ask_password(page, gate)
     assert calls[-1] == ("session", "settings")
     page.close()
+
+
+@pytest.mark.parametrize("case", ["password", "cancel", "uac", "deny", "active"])
+def test_exit_confirms_only_closing(app, tmp_path, monkeypatch, case):
+    from types import SimpleNamespace
+    import launcher
+    from service import passwordauth, passwordclient
+    from service.core import ServiceCore
+
+    gui = SimpleNamespace(sid="user", session=2, elevated=False)
+    admin = SimpleNamespace(sid="admin", session=2, elevated=True)
+    core = ServiceCore(tmp_path, monitor_factory=lambda *args: None)
+    auth = core.password_auth = passwordauth.PasswordAuth(
+        tmp_path, crypt=lambda data, protect: data, principal=lambda c: (c.sid, c.session, 101, 42),
+        clock=lambda: 100.0)
+    if case in ("password", "cancel", "active"):
+        ticket = auth.propose_scope(gui, "settings", 300)["ticket"]
+        auth.approval(admin, ticket, approve=True)
+        auth.result(gui, ticket)
+        if case != "active":
+            auth.create(gui, "Ab3")
+
+    ops, prompts, warnings = [], [], []
+
+    def request(op, **args):
+        ops.append(op)
+        return core.handle(gui, op, args)
+
+    def uac(ticket):
+        assert case in ("uac", "deny")
+        info = core.handle(admin, "access.approval_info", {"ticket": ticket})
+        assert info["kind"] == info["scope"] == "exit" and info["seconds"] == 0
+        if case == "deny":
+            raise passwordclient.ApprovalCancelled()
+        core.handle(admin, "access.approve", {"ticket": ticket})
+        assert request("access.result", ticket=ticket) == {"state": "approved"}
+
+    def execute(dialog):
+        assert case in ("password", "cancel")
+        assert dialog.windowTitle() == "Закрытие программы" and dialog.confirm.text() == "Выйти"
+        assert not dialog.findChildren(dialogs.QComboBox) and dialog.picker is None
+        assert dialog.reset_label and not dialog.edit.text()
+        assert all("администратора" not in label.text() for label in dialog.findChildren(QLabel))
+        prompts.append(dialog)
+        dialog.edit.setText("bad" if len(prompts) == 1 else "Ab3")
+        QTimer.singleShot(0, dialog.reject if case == "cancel" else dialog.confirm.click)
+        return QDialog.exec(dialog)
+
+    monkeypatch.setattr(launcher, "CLIENT", SimpleNamespace(call=request))
+    monkeypatch.setattr(passwordclient, "_request_uac", uac)
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", execute)
+    monkeypatch.setattr(dialogs.QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+    monkeypatch.setattr(access, "session_started", lambda: pytest.fail("Выход открыл общий доступ"))
+    assert access.request("exit") is (case in ("password", "uac", "active"))
+    assert ops == ["access.status", "access.valid"] + {
+        "password": ["access.verify", "access.verify"], "cancel": [], "active": [],
+        "uac": ["access.propose_exit", "access.result"], "deny": ["access.propose_exit", "access.abandon"],
+    }[case]
+    assert warnings == (["Неверный пароль"] if case == "password" else [])
+    assert all(not dialog.edit.text() for dialog in prompts)
+    assert not auth.pending
+    assert auth.remaining_ms(gui) == (300000 if case == "active" else 0)
 
 
 def test_access_countdown_uses_elapsed_time_without_extra_requests(app, monkeypatch):

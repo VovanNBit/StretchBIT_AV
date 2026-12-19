@@ -87,6 +87,30 @@ def test_default_password_never_grants_rights_without_uac(store):
     assert manager.valid(client, "tools")
 
 
+def test_exit_uac_only_for_requester_once_without_grants(store):
+    manager, client, admin, now = store
+    ticket = manager.propose_exit(client)["ticket"]
+    with pytest.raises(PermissionError):
+        manager.approval(client, ticket, approve=True)
+    with pytest.raises(PermissionError):
+        manager.approval(SimpleNamespace(elevated=True, session=3), ticket, approve=True)
+    manager.approval(admin, ticket, approve=True)
+    other = SimpleNamespace(**{**vars(client), "birth": 99})
+    with pytest.raises(PermissionError):
+        manager.result(other, ticket)
+    assert manager.result(client, ticket) == {"state": "approved"}
+    with pytest.raises(PermissionError):
+        manager.result(client, ticket)
+    assert not manager.grants
+    ticket = manager.propose_exit(client)["ticket"]
+    now[0] += 181
+    with pytest.raises(PermissionError):
+        manager.approval(admin, ticket, approve=True)
+    enroll(manager, client, admin)
+    with pytest.raises(PermissionError):
+        manager.propose_exit(client)
+
+
 def test_default_uac_scope_ticket_is_single_use_exact_and_expires(store):
     manager, client, admin, now = store
     ticket = manager.propose_scope(client, "exit", 300)["ticket"]

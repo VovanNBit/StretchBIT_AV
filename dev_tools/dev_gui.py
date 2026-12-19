@@ -1,8 +1,8 @@
 """Запуск StretchBIT из исходников с локальным ядром. Только для разработки под Windows.
 
-python dev_gui.py          — обычное окно и отдельный ServiceCore с UAC
-python dev_gui.py --check  — проверка связи без UAC, окна и защиты
-python dev_gui.py --check-uac — та же проверка с настоящим UAC
+python dev_tools/dev_gui.py             — обычное окно и отдельный ServiceCore с UAC
+python dev_tools/dev_gui.py --check     — проверка связи без UAC, окна и защиты
+python dev_tools/dev_gui.py --check-uac — та же проверка с настоящим UAC
 
 Запускать только из доверенной рабочей копии. Открывать IDE без повышения.
 Профиль отделён от установленной программы, действия в интерфейсе реальные.
@@ -23,7 +23,8 @@ import tempfile
 import threading
 import time
 
-ROOT = Path(__file__).resolve().parent
+SCRIPT = Path(__file__).resolve()
+ROOT = SCRIPT.parents[1]
 WAIT_TIMEOUT = 258
 SYNCHRONIZE = 0x100000
 
@@ -68,7 +69,7 @@ def _launch(*args, elevated=True):
     info.fMask = SEE_MASK_NOCLOSEPROCESS
     info.lpVerb = "runas" if elevated else "open"
     info.lpFile, info.lpDirectory = sys.executable, str(ROOT)
-    info.lpParameters = subprocess.list2cmdline(["-I", "-B", str(ROOT / "dev_gui.py"), *args])
+    info.lpParameters = subprocess.list2cmdline(["-I", "-B", str(SCRIPT), *args])
     info.nShow = 0
     shell = ctypes.WinDLL("shell32", use_last_error=True)
     shell.ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFOW)]
@@ -297,8 +298,6 @@ def main(argv):
         raise SystemExit("Требуется запуск из исходников под Windows")
     os.chdir(ROOT)
     if argv[:1] in (["--core"], ["--approve"]):
-        # В режиме -I Python не добавляет папку скрипта в путь поиска модулей.
-        sys.path.insert(0, str(ROOT))
         if argv[0] == "--core":
             return _core(*argv[1:]) if len(argv) == 5 else 5
         return _approve(*argv[1:]) if len(argv) == 4 else 5
@@ -319,6 +318,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # Прямой запуск из IDE и изолированный дочерний Python (-I).
+    sys.path.insert(0, str(ROOT))
     try:
         sys.exit(main(sys.argv[1:]))
     except (OSError, EOFError, ValueError, RuntimeError) as error:

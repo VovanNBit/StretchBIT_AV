@@ -1,4 +1,4 @@
-# Настройки ruff для проекта: python tools/lint.py (или ruff check .).
+# Настройки ruff для проекта: python dev_tools/check.py --ruff (или ruff check .).
 line-length = 120
 target-version = "py312"
 extend-exclude = [

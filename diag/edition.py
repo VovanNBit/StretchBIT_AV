@@ -48,7 +48,7 @@ def _developer_project() -> Path | None:
             or not (folder / DIST_MARKER).is_file() or installed_with_service(folder)):
         return None
     project = folder.parent.parent
-    if not all((project / name).is_file() for name in ("build_release.py", "dev_gui.py")):
+    if not all((project / name).is_file() for name in ("build_release.py", "dev_tools/dev_gui.py")):
         return None
     return project
 

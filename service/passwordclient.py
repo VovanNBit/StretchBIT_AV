@@ -54,6 +54,11 @@ def reset_password():
     _confirm(call("propose_reset")["ticket"])
 
 
+def approve_exit():
+    _confirm(call("propose_exit")["ticket"])
+    return True
+
+
 def approve_scope(scope, seconds):
     ticket = call("propose", scope=scope, seconds=seconds)["ticket"]
     _confirm(ticket)
@@ -78,7 +83,7 @@ def authorize_settings():
 
 
 def approve_main(argv):
-    """Сброс пароля или временный доступ: только защищённый helper, до личных настроек."""
+    """Выход, сброс пароля или временный доступ через защищённый помощник."""
     import deployment
     import winacl
     from trustseal import is_admin
@@ -105,6 +110,8 @@ def _approve_ticket(connection, ticket):
             text = "" if elevate.interactive_elevation(info) else (
                 "Снять пароль администратора StretchBIT и отозвать временные разрешения?\n\n"
                 "После сброса для входа в настройки потребуется подтверждение Windows.")
+        elif info["kind"] == "exit" and info.get("scope") == "exit" and info.get("seconds") == 0:
+            text = "" if elevate.interactive_elevation(info) else "Подтвердить выход из StretchBIT?"
         elif info["kind"] == "session" and info.get("scope") in SCOPE_TITLES:
             label = DURATIONS[duration(info.get("seconds"))]
             text = "" if elevate.interactive_elevation(info) else (
