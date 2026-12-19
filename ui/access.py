@@ -1,6 +1,7 @@
-"""Запреты настроек и точечная разблокировка через пароль ядра, без изменения настроек."""
+"""Временный доступ администратора StretchBIT без изменения постоянных запретов."""
 from ui import settings as cfg
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QDateTime, QEvent, QObject, QTimer, Qt, Signal
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 TOOL_LOCKS = {  # кнопка «Инструментов» → настройка запрета (порядок — как на странице)
     "btnAutoruns": "lock/autoruns",
@@ -19,10 +20,17 @@ TOOL_LOCKS = {  # кнопка «Инструментов» → настройк
     "btnUndoJournal": "lock/journal",
 }
 LOCKED_TIP = ('Инструмент запрещён в дополнительных настройках\n'
-              '(Открыть на 5 минут можно по паролю администратора)')
+              '(Для доступа подтвердите пароль или запрос Windows)')
 OFF_LOCKED_TIP = ('Выключение запрещено в дополнительных настройках\n'
-                   '(Снять запрет можно только с паролем администратора)')
-_requested_scopes: set[str] = set()  # Только оптимизация запросов, не удостоверение доступа.
+                   '(Требуется пароль администратора или подтверждение Windows)')
+_session_active = False  # Только для пропуска лишних обращений к ядру.
+
+
+def session_started():
+    global _session_active
+    new = not _session_active
+    _session_active = True
+    return new
 
 
 def allowed(button_id: str) -> bool:
@@ -30,26 +38,77 @@ def allowed(button_id: str) -> bool:
     return key is None or not cfg.get(key) or temporary(button_id)
 
 
+def revoke_temporary():
+    """При сбросе закрываем доступ даже для уже открытых окон."""
+    global _session_active
+    _session_active = False
+    for window in QApplication.allWidgets():
+        scopes = window.property("accessScopes")
+        if scopes:
+            window.setProperty("accessScopes", [])
+            # Отдельные окна просмотра памяти могут жить вне главного окна.
+            if window.isWindow() and not any(allowed(scope) for scope in scopes):
+                window.hide()
+
+
 def temporary(scope: str) -> bool:
-    if scope not in _requested_scopes:
+    if not _session_active:
         return False
     from service.passwordclient import call
     try:
-        valid = call("valid", scope=scope) is True
-        if not valid:
-            _requested_scopes.discard(scope)
-        return valid
+        return call("valid", scope=scope) is True
     except (OSError, ValueError, AttributeError):
-        _requested_scopes.discard(scope)
         return False
 
 
 def request(scope: str, parent=None) -> bool:
     from ui.passworddialogs import authorize
-    valid = authorize(parent, scope)
-    if valid:
-        _requested_scopes.add(scope)
-    return valid
+    return authorize(parent, scope)
+
+
+class SessionButton(QPushButton):
+    """Срок задаёт ядро. Таймер лишь синхронизирует состояние окон."""
+    ended = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.hide()
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.refresh)
+        self.clicked.connect(self.revoke)
+
+    def refresh(self):
+        from service.passwordclient import call
+        try:
+            remaining = call("remaining")
+        except (OSError, ValueError):
+            remaining = 0
+        if type(remaining) is not int or remaining <= 0:
+            self.finish()
+            return
+        end = QDateTime.currentDateTime().addMSecs(remaining)
+        self.setText(f"Завершить доступ · до {end.toString('HH:mm')}")
+        self.setToolTip(f"Доступ администратора до {end.toString('dd.MM.yyyy HH:mm:ss')}")
+        self.show()
+        self.timer.start(min(remaining, 5000))
+
+    def revoke(self):
+        from service.passwordclient import call
+        try:
+            if call("revoke") is not True:
+                raise OSError("Ядро не подтвердило завершение доступа")
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Доступ администратора", str(error))
+            return
+        self.finish()
+
+    def finish(self):
+        self.timer.stop()
+        self.hide()
+        revoke_temporary()
+        self.ended.emit()
 
 
 class _WindowLifetime(QObject):
@@ -60,7 +119,7 @@ class _WindowLifetime(QObject):
 
 
 def opened(window, scope):
-    """Окно, открытое по разрешению, сохраняет его до закрытия/скрытия окна."""
+    """Окна с ограничениями нужно скрыть и при истечении общего срока."""
     if isinstance(window, QObject):
         if not hasattr(window, "_access_lifetime"):
             window._access_lifetime = _WindowLifetime(window)
@@ -71,8 +130,8 @@ def opened(window, scope):
 
 
 def retained(window, scope):
-    return isinstance(window, QObject) and window.isVisible() and scope in (
-        window.property("accessScopes") or [])
+    return (isinstance(window, QObject) and window.isVisible()
+            and scope in (window.property("accessScopes") or []) and temporary(scope))
 
 
 def protection_locked() -> bool:

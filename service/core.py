@@ -10,8 +10,8 @@ PowerShell, датчики DNS и TLS), брандмауэр, журнал де�
 программы, как раньше. Папка конфигурации пользователя (%APPDATA%) не читается.
 
 Права операций — service/protocol.py (OPS). При lock_protection ослабление требует
-администратора; точечное разрешение пароля допускает только остановку защиты/датчиков,
-не добавление исключений, восстановление карантина или другие ослабляющие действия.
+администратора Windows. Для остановки защиты и датчиков допускается временный доступ
+StretchBIT. Остальные проверки прав Windows сохраняются.
 """
 import json
 import os
@@ -1006,10 +1006,20 @@ class ServiceCore:
             raise ValueError("Требуется область разрешения")
         return self.password_auth.valid(client, args["scope"])
 
+    def op_access_remaining(self, client, args):
+        if args:
+            raise ValueError("Проверка срока доступа не принимает параметры")
+        return self.password_auth.remaining_ms(client)
+
+    def op_access_revoke(self, client, args):
+        if args:
+            raise ValueError("Завершение доступа не принимает параметры")
+        return self.password_auth.revoke(client)
+
     def op_access_unlock(self, client, args):
-        if set(args) != {"password", "scope"}:
-            raise ValueError("Требуются пароль и область")
-        return self.password_auth.unlock(client, args["password"], args["scope"])
+        if set(args) != {"password", "scope", "seconds"}:
+            raise ValueError("Требуются пароль, функция и срок доступа")
+        return self.password_auth.unlock(client, args["password"], args["scope"], args["seconds"])
 
     def op_access_verify(self, client, args):
         if set(args) != {"password"}:
@@ -1021,15 +1031,23 @@ class ServiceCore:
             raise ValueError("Требуются текущий и новый пароль")
         return self.password_auth.change(client, args["current"], args["new"])
 
-    def op_access_recover(self, client, args):
-        if set(args) != {"code"}:
-            raise ValueError("Требуется код восстановления")
-        return self.password_auth.recover(client, args["code"])
+    def op_access_create(self, client, args):
+        if set(args) != {"new"}:
+            raise ValueError("Требуется новый пароль")
+        return self.password_auth.create(client, args["new"])
+
+    def op_access_propose_reset(self, client, args):
+        if args:
+            raise ValueError("Заявка на сброс пароля не принимает параметры")
+        return self.password_auth.propose_reset(client)
+
+    def op_access_abandon(self, client, args):
+        return self.password_auth.abandon(client, self._ticket(args))
 
     def op_access_propose(self, client, args):
-        if set(args) != {"scope"}:
-            raise ValueError("Требуется область разрешения")
-        return self.password_auth.propose_scope(client, args["scope"])
+        if set(args) != {"scope", "seconds"}:
+            raise ValueError("Требуются функция и срок доступа")
+        return self.password_auth.propose_scope(client, args["scope"], args["seconds"])
 
     def op_access_approval_info(self, client, args):
         return self.password_auth.approval(client, self._ticket(args))

@@ -107,7 +107,7 @@ class JournalMixin:
         if hasattr(self.journal_page, "refresh"):
             self.journal_page.refresh()
 
-    # ---------- VPN ----------
+    # ---------- Защищённая конфигурация ----------
     def check_trust_files(self):
         """Белый список, исключения и переопределения баз изменены не программой (trustseal):
         до решения пользователя действует прежнее, защищённое содержимое."""
@@ -119,7 +119,7 @@ class JournalMixin:
                                                 "пути к программам VPN)"}
         try:
             for path in files:
-                trustseal.read(path)
+                trustseal.read(path, refresh=True)
             trustseal.finish_first_run(files)
             changed = trustseal.pending()
         except Exception as e:  # noqa: BLE001 — проверка не должна мешать запуску
@@ -130,8 +130,13 @@ class JournalMixin:
                 continue
             try:
                 candidate = trustseal.candidate_digest(path)
-            except OSError as error:
-                QMessageBox.warning(self, "Проверка конфигурации", str(error))
+                if candidate == "missing":
+                    trustseal.restore_missing(path)
+                    activity.record("trust", f"{title}: файл восстановлен из защищённой копии")
+                    continue
+            except (OSError, ValueError) as error:
+                _dlog.warning("Проверка конфигурации (%s): %s", title, error)
+                self.add_event(f"{title}: не удалось проверить или восстановить файл", "warning")
                 continue
             activity.record("trust", f"{title}: отличается от защищённой копии", file=str(path))
             self.add_event(f"{title}: отличается от защищённой копии", "warning")

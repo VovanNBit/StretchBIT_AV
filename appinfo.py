@@ -1,6 +1,6 @@
 APP_NAME = "StretchBIT"
 SHORT_NAME = "SBIT"
-VERSION = "2.0.0-rc.2"
+VERSION = "2.0.0-rc.3"
 YEAR = 2026
 AUTHOR = "VovanNBit"
 ORGANIZATION = ""

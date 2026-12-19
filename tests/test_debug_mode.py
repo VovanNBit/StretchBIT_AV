@@ -26,7 +26,9 @@ def test_password_gate_set_check_remove(tmp_path):
     gate = PasswordGate(tmp_path / "passwords.txt", default=("", ""))
     assert not gate.has_password() and not gate.check("anything")
     with pytest.raises(ValueError):
-        gate.set_password("123")
+        gate.set_password("12")
+    gate.set_password("123")
+    assert gate.check("123")
     gate.set_password("Secret1")
     assert gate.has_password()
     assert gate.check("SECRET1")             # регистр не важен

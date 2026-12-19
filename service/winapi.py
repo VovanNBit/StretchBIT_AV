@@ -276,18 +276,28 @@ def client_identity(h) -> tuple[str, bool]:
         k.CloseHandle(token)
 
 
-def current_sid() -> str:
+def _current_token_info(kind: int) -> ctypes.Array | None:
     a, k = advapi(), k32()
     a.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
                                    ctypes.POINTER(wintypes.HANDLE)]
     token = wintypes.HANDLE()
     if not a.OpenProcessToken(k.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
-        return ""
+        return None
     try:
-        user = _token_info(token, 1)
-        return sid_string(ctypes.c_void_p.from_buffer(user).value) if user else ""
+        return _token_info(token, kind)
     finally:
         k.CloseHandle(token)
+
+
+def current_sid() -> str:
+    user = _current_token_info(1)  # TokenUser
+    return sid_string(ctypes.c_void_p.from_buffer(user).value) if user else ""
+
+
+def full_elevation() -> bool:
+    """Повышенная половина разделённого токена UAC, не обычный токен администратора."""
+    kind = _current_token_info(18)  # TokenElevationType
+    return bool(kind and int.from_bytes(kind.raw[:4], "little") == 2)  # TokenElevationTypeFull
 
 
 def security_attributes(sddl: str) -> tuple[SECURITY_ATTRIBUTES, ctypes.c_void_p]:

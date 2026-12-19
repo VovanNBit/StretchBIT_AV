@@ -5,14 +5,14 @@ from pathlib import Path
 
 import userdata
 
-from service.passwordpolicy import DEFAULT_HASH, DEFAULT_HINT as DEFAULT_HINT, DEFAULT_SALT
+from service.passwordpolicy import (
+    ACCESS_VERSION, DEFAULT_HASH, DEFAULT_HINT as DEFAULT_HINT, DEFAULT_SALT, MAX_LEN, MIN_LEN,
+)
 
 PASSWORDS_FILE = userdata.ADMIN_DIR / "passwords.txt"  # папка конфигурации пользователя
-MAX_LEN = 64
 PBKDF2_PREFIX = "pbkdf2:"
 PBKDF2_ROUNDS = 200_000
 DEFAULT_OFF = "default:off"     # строка в PASSWORDS_FILE: пароль по умолчанию убран
-MIN_LEN = 6
 HEADER = ("# Хэши допустимых паролей (не сами пароли).\n"
           "# Задаётся на вкладке «Отладка».\n")
 
@@ -119,29 +119,31 @@ class RemoteGate:
 
     def status(self):
         from service.passwordclient import call
-        return call("status")
+        state = call("status")
+        if state.get("version") != ACCESS_VERSION:
+            raise OSError("Для управления паролем обновите системное ядро StretchBIT")
+        return state
 
     def legacy(self):
         state = self.status()
-        gate = PasswordGate()
-        return gate if not state["initialized"] and gate.has_own_password() else None
-
-    def has_default(self):
-        legacy = self.legacy()
-        return legacy.has_default() if legacy is not None else not self.status()["custom"]
+        if state["initialized"]:
+            return None
+        # При переносе принимаем только собственный пароль старого профиля.
+        gate = PasswordGate(default=("", ""))
+        return gate if gate.has_own_password() else None
 
     def has_own_password(self):
         return self.status()["custom"] or self.legacy() is not None
 
-    def check(self, typed, scope="settings"):
-        from service.passwordclient import call
+    def check(self, typed, *, scope, seconds):
+        from service.passwordclient import approve_scope, call
         legacy = self.legacy()
         if legacy is not None and scope == "settings":
             if not legacy.check(typed):
                 raise PermissionError("Неверный текущий пароль")
-            # Только прежние GUI-настройки, НИКАКИХ полномочий ядра.
-            return True
-        return bool(call("unlock", password=typed, scope=scope)["authorized"])
+            # Локальный файл сам по себе не даёт прав ядра.
+            return approve_scope(scope, seconds)
+        return call("unlock", password=typed, scope=scope, seconds=seconds)["authorized"] is True
 
     def verify(self, typed):
         from service.passwordclient import call
@@ -152,22 +154,24 @@ class RemoteGate:
             return True
         return call("verify", password=typed) is True
 
+    def create(self, new):
+        from service.passwordclient import call
+        if call("create", new=new).get("created") is not True:
+            raise OSError("Ядро не подтвердило создание пароля")
+
     def change(self, current, new):
-        from service.passwordclient import approve_registration, call
+        from service.passwordclient import call
         legacy = self.legacy()
         if legacy is not None:
             if not legacy.check(current):
                 raise PermissionError("Неверный текущий пароль")
-            if new is None:
-                raise ValueError("Сначала зарегистрируйте свой пароль в ядре через смену пароля")
             if legacy.check(new):
                 raise ValueError("При переносе задайте новый пароль, отличный от прежнего")
-            # Неподтверждённый файл не становится системным паролем: далее обязателен UAC.
-            current = DEFAULT_HINT
-        result = call("change", current=current, new=new)
-        if "ticket" in result:
-            approve_registration(result["ticket"])
-        return result.get("code", "")
+            # Ядро проверит разрешение UAC, полученное при входе.
+            self.create(new)
+            return
+        if call("change", current=current, new=new).get("changed") is not True:
+            raise OSError("Ядро не подтвердило смену пароля")
 
 
 def load_gate():
@@ -176,4 +180,4 @@ def load_gate():
 
 def ask_password(parent, gate, scope="settings") -> bool:
     from ui.passworddialogs import authorize
-    return authorize(parent, scope, gate=gate, reuse=False)
+    return authorize(parent, scope, gate=gate)

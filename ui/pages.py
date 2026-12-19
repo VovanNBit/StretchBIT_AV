@@ -3,8 +3,8 @@ import time
 from PySide6.QtCore import QSize, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
-    QGroupBox, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDialog, QFrame,
+    QGroupBox, QLabel,
     QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
     QSpinBox, QStyle,
     QVBoxLayout,
@@ -19,7 +19,7 @@ from ui.registry import FEATURES, HANDLERS
 
 from processmanager.system import is_admin
 
-from ui.debug_mode import MIN_LEN, PasswordGate, RemoteGate
+from ui.debug_mode import RemoteGate
 from ui.theme import THEMES as THEME_LIST, THEME_IDS as THEMES
 
 
@@ -326,7 +326,7 @@ class ToolsPage(_UiPage):
         self._titles[button.objectName()] = (name, title)
 
     def apply_access(self) -> None:
-        """Запрещённые инструменты доступны для запроса точечного разрешения."""
+        """Для заблокированных инструментов можно запросить временный доступ."""
         from ui import access
         for button_id in access.TOOL_LOCKS:
             button = self.ui.findChild(QPushButton, button_id)
@@ -781,7 +781,7 @@ class DebugPage(_UiPage):
     UI_NAME = "debug_page"
     password_changed = Signal(bool)  # True: пароль задан
 
-    def __init__(self, window, gate: PasswordGate | RemoteGate | None = None):
+    def __init__(self, window, gate: RemoteGate | None = None):
         super().__init__()
         self.gate = gate
         self.lbl_hashes = child(self.ui, QLabel, "lblHashes")
@@ -800,7 +800,6 @@ class DebugPage(_UiPage):
     def update_password_state(self) -> None:
         try:
             own = self.gate is not None and self.gate.has_own_password()
-            default = self.gate is not None and self.gate.has_default()
         except (OSError, ValueError):
             self.lbl_password.setText("Пароль недоступен: подключите обновлённое системное ядро.")
             self.btn_set_password.setEnabled(False)
@@ -808,99 +807,72 @@ class DebugPage(_UiPage):
             return
         self.btn_set_password.setText("Сменить свой пароль" if own else "Добавить свой пароль")
         self.btn_set_password.setEnabled(self.gate is not None)
-        self.btn_remove_password.setText("Сброс пароля")
+        self.btn_remove_password.setText("Снять пароль через UAC")
         self.btn_remove_password.setEnabled(own)
-        text = ("Режим администратора открывается кнопкой «Режим администратора» на "
-                "странице «Настройки» после ввода пароля. ")
-        text += ("Пароль по умолчанию действует и показывается подсказкой в окне ввода. "
-                 if default else "Пароль по умолчанию убран: подсказки в окне ввода нет. ")
         if own:
-            text += ("Свой пароль задан. Проверочные данные зашифрованы DPAPI системного ядра. "
-                     "Смена и сброс всегда требуют текущий пароль.")
+            self.lbl_password.setText(
+                "Пароль задан. Для смены введите текущий пароль. "
+                "Администратор Windows может снять пароль через UAC.")
         else:
-            text += "Чтобы убрать пароль по умолчанию, сначала задайте свой."
-        self.lbl_password.setText(text)
+            self.lbl_password.setText(
+                "Пароль не задан. Вход в режим администратора подтверждается через Windows (UAC).")
+
+    def _current_password(self):
+        from ui.passworddialogs import PasswordDialog, secret_form
+        dialog = PasswordDialog(self, title="Подтвердите текущий пароль", recovery=False)
+        with secret_form(dialog):
+            while dialog.exec() == QDialog.DialogCode.Accepted:
+                typed = dialog.edit.text()
+                dialog.edit.clear()
+                try:
+                    if self.gate.verify(typed):
+                        return typed
+                    raise PermissionError("Неверный текущий пароль")
+                except (OSError, ValueError) as error:
+                    typed = ""
+                    QMessageBox.warning(self, "Пароль", str(error))
+        return None
 
     def set_password(self) -> None:
-        from ui.passworddialogs import PasswordDialog, RecoveryCodeDialog, secret_form
+        from ui.passworddialogs import PasswordDialog, secret_form
         try:
-            current_dialog = PasswordDialog(self, title="Подтвердите текущий пароль",
-                                            default=self.gate.has_default(), recovery=False)
+            changing = self.gate.has_own_password()
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Пароль", str(error))
             return
-        current = ""
-        with secret_form(current_dialog):
-            while current_dialog.exec() == QDialog.DialogCode.Accepted:
-                typed = current_dialog.edit.text()
-                current_dialog.edit.clear()
-                try:
-                    verified = self.gate.verify(typed)
-                except (OSError, ValueError) as error:
-                    QMessageBox.warning(self, "Пароль", str(error))
-                    typed = ""
-                    continue
-                if verified:
-                    current = typed
-                    typed = ""
-                    break
-                typed = ""
-                QMessageBox.warning(self, "Пароль", "Неверный текущий пароль")
-            else:
-                return
-        dialog = QDialog(self)
-        dialog.setWindowTitle(self.btn_set_password.text())
-        form = QFormLayout(dialog)
-        first, second = QLineEdit(), QLineEdit()
-        for edit in (first, second):
-            edit.setEchoMode(QLineEdit.EchoMode.Password)
-            edit.setMaxLength(64)
-        form.addRow(QLabel(f"Не меньше {MIN_LEN} символов, регистр учитывается. "
-                            "Хэш шифруется системным ядром."))
-        form.addRow("Пароль:", first)
-        form.addRow("Ещё раз:", second)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
-                                   | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
-        with secret_form(dialog):
-            while dialog.exec() == QDialog.DialogCode.Accepted:
-                if first.text() != second.text():
-                    QMessageBox.warning(self, "Пароль", "Пароли не совпадают")
-                    continue
-                try:
-                    code = self.gate.change(current, first.text())
-                except (ValueError, OSError) as e:
-                    QMessageBox.warning(self, "Пароль", str(e))
-                    continue
-                self.update_password_state()
-                self.password_changed.emit(True)
-                current = ""
-                first.clear()
-                second.clear()
-                if code:
-                    RecoveryCodeDialog(code, self).exec()
-                QMessageBox.information(self, "Пароль", "Пароль сохранён. Дефолтный пароль отключён.")
-                return
-        current = ""
-
-    def remove_password(self) -> None:
-        from ui.passworddialogs import PasswordDialog, secret_form
-        dialog = PasswordDialog(self, title="Сброс пароля")
+        current = self._current_password() if changing else None
+        if changing and current is None:
+            return
+        title = "Сменить свой пароль" if changing else "Добавить свой пароль"
+        dialog = PasswordDialog(self, title=title, new=True)
         with secret_form(dialog):
             while dialog.exec() == QDialog.DialogCode.Accepted:
                 try:
-                    self.gate.change(dialog.edit.text(), None)
-                except (OSError, ValueError) as e:
+                    if changing:
+                        self.gate.change(current, dialog.edit.text())
+                    else:
+                        self.gate.create(dialog.edit.text())
+                except ValueError as error:
                     dialog.edit.clear()
-                    QMessageBox.warning(self, "Пароль", f"Не удалось сбросить пароль: {e}")
+                    QMessageBox.warning(self, "Пароль", str(error))
                     continue
+                except OSError as error:
+                    dialog.edit.clear()
+                    QMessageBox.warning(self, "Пароль", str(error))
+                    return
+                current = None
                 dialog.edit.clear()
                 self.update_password_state()
-                self.password_changed.emit(False)
-                QMessageBox.information(self, "Пароль", "Возвращён пароль по умолчанию.")
+                self.password_changed.emit(True)
+                text = "Пароль успешно изменён." if changing else "Пароль успешно добавлен."
+                QMessageBox.information(self, "Пароль", text)
                 return
+
+    def remove_password(self) -> None:
+        from ui.passworddialogs import recover
+        if recover(self):
+            self.update_password_state()
+            self.password_changed.emit(False)
 
     def refresh(self, hashes: int, rules: int, rule_files: int, c2: int = 0,
                 updated: float = 0, md5: int = 0) -> None:

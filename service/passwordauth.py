@@ -1,24 +1,20 @@
-"""Пароль программы: DPAPI службы, одноразовое восстановление, ограниченные разрешения."""
+"""Пароль программы: DPAPI службы, сброс через UAC, ограниченные разрешения."""
 import hashlib
 import hmac
 import json
 import re
 import secrets
-import string
 import threading
 import time
 from pathlib import Path
 
 import privatefiles
-from service.passwordpolicy import SCOPE_TITLES
+from service.passwordpolicy import ACCESS_VERSION, MAX_LEN, MIN_LEN, SCOPE_TITLES, duration
 
-GRANT_SECONDS = 300
 SCOPES = frozenset(SCOPE_TITLES)
 TOOL_ACTIONS = frozenset({
     "drivers.disable", "vss.restore", "journal.undo_batch", "journal.legacy_undo",
 })
-MIN_LEN, MAX_LEN = 6, 64
-CODE_PATTERN = re.compile(r"[0-9a-zA-Z]{4}-[0-9a-zA-Z]{2}-[0-9a-zA-Z]{3}-[0-9a-zA-Z]")
 
 
 def dpapi(data, protect):
@@ -59,12 +55,6 @@ def derive(text, salt):
 
 def matches(text, record):
     return hmac.compare_digest(derive(text, record["salt"]), record["hash"])
-
-
-def new_code():
-    alphabet = string.ascii_letters + string.digits
-    raw = "".join(secrets.choice(alphabet) for _ in range(10))
-    return f"{raw[:4]}-{raw[4:6]}-{raw[6:9]}-{raw[9:]}"
 
 
 def password(value):
@@ -113,12 +103,14 @@ class PasswordAuth:
         # Только после устойчивой атомарной записи отзываются разрешения/заявки.
         self.grants.clear()
         self.pending.clear()
+        self.failures = 0
+        self.retry_at = 0.0
 
     def status(self):
         with self.lock:
             data = self._load()
-            return {"version": 1, "custom": bool(data and data["password"]),
-                    "recovery": bool(data and data["recovery"]), "initialized": data is not None}
+            return {"version": ACCESS_VERSION, "custom": bool(data and data["password"]),
+                    "initialized": data is not None}
 
     def _attempt(self):
         if self.clock() < self.retry_at:
@@ -128,19 +120,13 @@ class PasswordAuth:
         self.failures += 1
         if self.failures >= 5:
             self.retry_at = self.clock() + min(300, 2 ** min(self.failures - 1, 9))
-        raise PermissionError("Неверный пароль или код восстановления")
+        raise PermissionError("Неверный пароль")
 
     def _check(self, text, data):
+        if not data or not data["password"]:
+            raise PermissionError("Пароль не задан. Требуется подтверждение Windows (UAC)")
         self._attempt()
-        if not isinstance(text, str) or len(text) > MAX_LEN:
-            self._failed()
-        if data and data["password"]:
-            valid = matches(text, data["password"])
-        else:
-            from service.passwordpolicy import DEFAULT_HASH, DEFAULT_SALT
-            digest = hashlib.sha256((DEFAULT_SALT + text.lower()).encode("utf-8")).hexdigest()
-            valid = hmac.compare_digest(digest, DEFAULT_HASH)
-        if not valid:
+        if not isinstance(text, str) or len(text) > MAX_LEN or not matches(text, data["password"]):
             self._failed()
         self.failures = 0
 
@@ -150,31 +136,49 @@ class PasswordAuth:
             raise ValueError("Неизвестное разрешение")
         return scope
 
-    def valid(self, client, scope):
+    def remaining_ms(self, client):
+        """Единый срок для всех разрешённых функций этого экземпляра программы."""
         with self.lock:
-            now = self.clock()
-            self.grants = {key: expires for key, expires in self.grants.items() if expires > now}
-            self._scope(scope)
             if not self.grants:
-                return False
-            return self.grants.get((self.principal(client), self._scope(scope)), 0) > now
+                return 0
+            who = self.principal(client)
+            left = int((self.grants.get(who, 0) - self.clock()) * 1000)
+            if left <= 0:
+                self.grants.pop(who, None)
+                return 0
+            return left
 
-    def _grant(self, who, scope):
+    def valid(self, client, scope):
+        self._scope(scope)
+        return self.remaining_ms(client) > 0
+
+    def _drop_requests(self, who):
+        self.pending = {key: item for key, item in self.pending.items()
+                        if item["owner"] != who or item["state"] != "pending"}
+
+    def revoke(self, client):
+        with self.lock:
+            who = self.principal(client)
+            self.grants.pop(who, None)
+            self._drop_requests(who)
+            return True
+
+    def _grant(self, who, seconds):
         now = self.clock()
         self.grants = {key: expires for key, expires in self.grants.items() if expires > now}
-        if len(self.grants) >= 256:
+        if who not in self.grants and len(self.grants) >= 256:
             raise PermissionError("Слишком много временных разрешений")
-        self.grants[(who, scope)] = now + GRANT_SECONDS
-        return {"authorized": True, "seconds": GRANT_SECONDS}
+        self.grants[who] = now + duration(seconds)
+        self._drop_requests(who)
+        return {"authorized": True, "seconds": seconds}
 
-    def unlock(self, client, text, scope):
+    def unlock(self, client, text, scope, seconds):
         with self.lock:
-            who, scope = self.principal(client), self._scope(scope)
-            data = self._load()
-            self._check(text, data)
-            if not (data and data["password"]):
-                raise PermissionError("При дефолтном пароле требуется UAC")
-            return self._grant(who, scope)
+            self._scope(scope)
+            duration(seconds)
+            who = self.principal(client)
+            self._check(text, self._load())
+            return self._grant(who, seconds)
 
     def verify(self, client, text):
         """Свежая проверка для смены пароля, без выдачи временных разрешений."""
@@ -183,66 +187,55 @@ class PasswordAuth:
             self._check(text, self._load())
             return True
 
-    def propose_scope(self, client, scope):
+    def _propose(self, client, kind, scope="", seconds=0):
+        who = self.principal(client)
+        now = self.clock()
+        self.pending = {key: value for key, value in self.pending.items() if value["expires"] > now}
+        if len(self.pending) >= 16:
+            raise PermissionError("Слишком много заявок подтверждения")
+        ticket = secrets.token_hex(32)
+        self.pending[ticket] = {"kind": kind, "owner": who, "scope": scope, "seconds": seconds,
+                                "expires": now + 180, "state": "pending"}
+        return {"ticket": ticket}
+
+    def propose_scope(self, client, scope, seconds):
         with self.lock:
-            who, scope = self.principal(client), self._scope(scope)
-            if scope == "tools":
-                raise ValueError("Для инструментов UAC подтверждает конкретную операцию")
+            self._scope(scope)
+            duration(seconds)
             if self.status()["custom"]:
                 raise PermissionError("Для собственного пароля требуется ввод пароля")
-            now = self.clock()
-            self.pending = {key: value for key, value in self.pending.items() if value["expires"] > now}
-            if len(self.pending) >= 16:
-                raise PermissionError("Слишком много заявок подтверждения")
-            ticket = secrets.token_hex(32)
-            self.pending[ticket] = {"kind": "scope", "owner": who, "scope": scope,
-                                    "expires": now + 180, "state": "pending"}
-            return {"ticket": ticket}
+            return self._propose(client, "session", scope, seconds)
 
-    def change(self, client, current, new=None):
-        """Текущий пароль обязателен; первое создание дополнительно утверждает UAC."""
+    def propose_reset(self, client):
         with self.lock:
-            who = self.principal(client)
-            data = self._load()
-            self._check(current, data)
-            if new is not None:
-                password(new)
-                from service.passwordpolicy import DEFAULT_HINT
-                if new.lower() == DEFAULT_HINT.lower():
-                    raise ValueError("Собственный пароль должен отличаться от дефолтного")
-                if data and data["password"] and matches(new, data["password"]):
-                    raise ValueError("Новый пароль должен отличаться от текущего")
-            if not (data and data["password"]):
-                if new is None:
-                    raise ValueError("Уже действует пароль по умолчанию")
-                # Секреты не передаются в argv UAC-helper; в заявке только проверочные данные.
-                code = new_code()
-                record = {"version": 1, "password": verifier(new), "recovery": verifier(code)}
-                now = self.clock()
-                self.pending = {key: value for key, value in self.pending.items() if value["expires"] > now}
-                if len(self.pending) >= 16:
-                    raise PermissionError("Слишком много заявок регистрации пароля")
-                ticket = secrets.token_hex(32)
-                self.pending[ticket] = {"owner": who, "expires": now + 180, "record": record,
-                                        "state": "pending", "kind": "password"}
-                return {"ticket": ticket, "code": code}
-            record = {"version": 1, "password": verifier(new) if new is not None else None,
-                      "recovery": data["recovery"] if new is not None else None}
-            self._save(record)
-            return {"changed": True}
+            state = self.status()
+            # До первой инициализации может действовать пароль старого GUI.
+            if state["initialized"] and not state["custom"]:
+                raise ValueError("Пароль уже снят")
+            return self._propose(client, "reset")
 
-    def recover(self, client, code):
-        """Сброс к дефолтному паролю: погашение кода и отзыв прав одной записью."""
+    def create(self, client, new):
+        """Первый пароль возможен только в пределах действующего входа через UAC."""
+        with self.lock:
+            if self.status()["custom"]:
+                raise PermissionError("Пароль уже задан. Для смены введите текущий пароль")
+            if not self.valid(client, "settings"):
+                raise PermissionError("Войдите заново в режим администратора через UAC")
+            self._save({"version": 1, "password": verifier(password(new)), "recovery": None})
+            return {"created": True}
+
+    def change(self, client, current, new):
+        """Свежая проверка обязательна даже при наличии временного разрешения."""
         with self.lock:
             self.principal(client)
-            self._attempt()
             data = self._load()
-            if not isinstance(code, str) or not CODE_PATTERN.fullmatch(code) or \
-                    not (data and data["recovery"]) or not matches(code, data["recovery"]):
-                self._failed()
-            self._save({"version": 1, "password": None, "recovery": None})
-            self.failures = 0
-            return {"reset": True}
+            self._check(current, data)
+            password(new)
+            if matches(new, data["password"]):
+                raise ValueError("Новый пароль должен отличаться от текущего")
+            # Формат v1 читается после обновления. Проверочные данные старого кода не переносим.
+            self._save({"version": 1, "password": verifier(new), "recovery": None})
+            return {"changed": True}
 
     def _ticket(self, ticket):
         if not isinstance(ticket, str) or not re.fullmatch(r"[0-9a-f]{64}", ticket):
@@ -257,19 +250,34 @@ class PasswordAuth:
             raise PermissionError("Подтверждение требует администратора Windows")
         with self.lock:
             item = self._ticket(ticket)
-            if item["state"] != "pending" or self.status()["custom"]:
-                raise PermissionError("Заявка уже использована или пароль изменился")
+            if item["state"] != "pending" or client.session != item["owner"][1]:
+                raise PermissionError("Заявка уже использована или принадлежит другому сеансу")
+            state = self.status()
+            reset = item["kind"] == "reset"
+            if (reset and state["initialized"] and not state["custom"]) or (
+                    not reset and state["custom"]):
+                raise PermissionError("Состояние пароля изменилось")
             info = {"requester": item["owner"][0], "session": item["owner"][1],
-                    "kind": item["kind"], "scope": item.get("scope", "")}
+                    "kind": item["kind"], "scope": item["scope"], "seconds": item["seconds"]}
             if approve:
-                if item["kind"] == "password":
-                    self._save(item["record"])
+                if reset:
+                    # Оставляем отметку инициализации, чтобы старый локальный пароль не ожил.
+                    self._save({"version": 1, "password": None, "recovery": None})
                 else:
-                    self._grant(item["owner"], item["scope"])
+                    self._grant(item["owner"], item["seconds"])
                 # Завершённая заявка хранит только квитанцию, без проверочных данных.
                 self.pending[ticket] = {k: item[k] for k in ("owner", "expires")}
                 self.pending[ticket]["state"] = "approved"
             return info
+
+    def abandon(self, client, ticket):
+        with self.lock:
+            item = self._ticket(ticket)
+            if item["owner"] != self.principal(client):
+                raise PermissionError("Заявка другого экземпляра программы")
+            if item["state"] == "pending":
+                del self.pending[ticket]
+            return True
 
     def result(self, client, ticket):
         with self.lock:

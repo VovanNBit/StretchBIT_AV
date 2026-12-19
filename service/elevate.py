@@ -45,6 +45,39 @@ def wanted(name: str) -> bool:
     return name in TOOLS and not is_admin()
 
 
+def _uac_prompts_enabled(*, other_account: bool) -> bool:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+                        0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+        enabled, kind = winreg.QueryValueEx(key, "EnableLUA")
+        name = "ConsentPromptBehaviorUser" if other_account else "ConsentPromptBehaviorAdmin"
+        behavior, mode = winreg.QueryValueEx(key, name)
+    modes = (1, 3) if other_account else (1, 2, 3, 4, 5)
+    return kind == mode == winreg.REG_DWORD and enabled == 1 and behavior in modes
+
+
+def interactive_elevation(info: dict) -> bool:
+    """Решает только вопрос о повторном окне. Данные заявки получены от ядра.
+
+    При вводе учётных данных администратора SID меняется, сеанс Windows остаётся тем же.
+    Владелец операции всегда определяется ядром по исходной заявке.
+    """
+    from service import winapi
+    try:
+        sid = winapi.current_sid()
+        session = winapi.session_of(os.getpid())
+        requester = info.get("requester")
+        if not sid or not isinstance(requester, str) or not requester or session <= 0 or \
+                type(info.get("session")) is not int or session != info["session"]:
+            return False
+        other_account = sid != requester
+        return (other_account or winapi.full_elevation()) and _uac_prompts_enabled(
+            other_account=other_account)
+    except OSError:
+        return False  # Без подтверждённого контекста сохраняем явный вопрос.
+
+
 def command(args: list[str]) -> tuple[str, str]:
     """(программа, параметры): собранная — StretchBIT.exe, из исходников — python gui.py."""
     import subprocess

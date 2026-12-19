@@ -1,14 +1,21 @@
-"""Qt-диалоги: fake clock вместо ожидания, без настоящих паролей/UAC/системных операций."""
+"""Диалоги Qt без настоящих паролей, UAC и системных операций."""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QEvent, QTimer, Qt
-from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QToolButton, QWidget
 
+from service.passwordpolicy import ACCESS_VERSION, DURATIONS
 from ui import access, passworddialogs as dialogs
+
+
+@pytest.fixture(autouse=True)
+def isolate_session(monkeypatch):
+    monkeypatch.setattr(access, "_session_active", False)
+    monkeypatch.setattr(dialogs.QMessageBox, "warning", lambda *args: pytest.fail(str(args[-1])))
 
 
 @pytest.fixture
@@ -16,32 +23,27 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_code_dialog_has_no_cross_copy_and_seven_second_close_guard(app):
-    now = [100.0]
-    dialog = dialogs.RecoveryCodeDialog("Ab12-Z9-xY0-Q", clock=lambda: now[0])
+@pytest.mark.parametrize("new", [False, True])
+def test_eye_is_inside_right_edge_and_clicks_toggle_masking(app, new):
+    dialog = dialogs.PasswordDialog(new=new)
     dialog.show()
-    assert not dialog.windowFlags() & Qt.WindowType.WindowCloseButtonHint
-    assert not dialog.ok.isEnabled() and dialog.ok.text() == "Закрыть (7)"
-    dialog.accept()
-    assert dialog.isVisible()
-    dialog.reject()  # Esc вызывает reject: не обходит done
-    assert dialog.isVisible()
-    event = QCloseEvent()
-    dialog.closeEvent(event)
-    assert not event.isAccepted()
-    next(button for button in dialog.findChildren(QPushButton)
-         if button.text() == "Скопировать код").click()
-    assert app.clipboard().text() == "Ab12-Z9-xY0-Q"
-    now[0] += 6.9
-    dialog.update_countdown()
-    assert dialog.ok.text() == "Закрыть (1)" and not dialog.ok.isEnabled()
-    now[0] += 0.1
-    dialog.update_countdown()
-    assert dialog.ok.isEnabled() and dialog.ok.text() == "Закрыть"
-    dialog.ok.click()
-    assert not dialog.isVisible() and dialog.result() == QDialog.DialogCode.Accepted
-    assert not dialog.code and not dialog.value.text() and not dialog.timer.isActive()
-    app.clipboard().clear()
+    app.processEvents()
+    field = dialog.edit
+    assert dialog.findChildren(QLineEdit) == [field]
+    field.setText("Аб3")
+    button = field.findChild(QToolButton)
+    assert button.isVisible() and button.geometry().center().x() > field.width() * 0.8
+    assert not button.icon().isNull() and button.toolTip() == "Показать пароль"
+    assert field.echoMode() == QLineEdit.EchoMode.Password and field.displayText() != "Аб3"
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert field.displayText() == "Аб3" and button.toolTip() == "Скрыть пароль"
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert field.displayText() != field.text() and field.text() == "Аб3"
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    field.clear()
+    assert not field.text() and not field.isUndoAvailable()
+    assert field.echoMode() == QLineEdit.EchoMode.Password and not button.isChecked()
+    dialog.reject()
 
 
 def test_password_prompt_has_reset_hyperlink_below_input(app):
@@ -65,13 +67,12 @@ def test_legacy_disabled_default_never_shows_hint(app, monkeypatch):
     gate = SimpleNamespace(legacy=lambda: object(), has_default=lambda: False,
                            check=lambda typed, **kw: typed == "Legacy-Secret")
     monkeypatch.setattr(dialogs, "PasswordDialog", Prompt)
-    monkeypatch.setattr(dialogs, "call", lambda *a, **kw: {"custom": False})
+    monkeypatch.setattr(dialogs, "call", lambda *a, **kw: {"version": ACCESS_VERSION, "custom": False})
     assert dialogs.authorize(None, "settings", gate=gate, reuse=False)
     assert seen == [""]
 
 
 def test_change_password_uses_two_windows_checks_current_first_and_has_no_links(app, monkeypatch):
-    from PySide6.QtWidgets import QLineEdit
     from ui.pages import DebugPage
     events = []
     class Gate:
@@ -92,15 +93,13 @@ def test_change_password_uses_two_windows_checks_current_first_and_has_no_links(
     def execute(dialog):
         assert not any('href="reset"' in label.text() for label in dialog.findChildren(QLabel))
         edits = dialog.findChildren(QLineEdit)
-        if isinstance(dialog, dialogs.PasswordDialog):
-            assert len(edits) == 1
+        assert len(edits) == 1 and isinstance(edits[0], dialogs.PasswordEdit)
+        if dialog.windowTitle() == "Подтвердите текущий пароль":
             edits[0].setText("wrong" if attempts[0] == 0 else "Current-Secret")
             attempts[0] += 1
         else:
             assert events == [("verify", "wrong"), ("verify", "Current-Secret")]
-            assert len(edits) == 2
-            for edit in edits:
-                edit.setText("New-Secret")
+            edits[0].setText("New-Secret")
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(QDialog, "exec", execute)
     monkeypatch.setattr(dialogs.QMessageBox, "warning", lambda *a: None)
@@ -127,27 +126,100 @@ def test_change_password_cancel_first_stage_never_opens_new_password_window(app,
     page.close()
 
 
-def test_recovery_sends_code_only_and_reports_success(app, monkeypatch):
-    from PySide6.QtWidgets import QLineEdit
-    calls = []
+def test_creation_uses_one_field_no_current_password_or_confirmation(app, monkeypatch):
+    from types import SimpleNamespace
+    from ui.pages import DebugPage
+    events = []
+    gate = SimpleNamespace(has_own_password=lambda: "Аб3" in events, create=events.append)
+    page = DebugPage(None, gate)
+
     def execute(dialog):
-        dialog.findChild(QLineEdit).setText("Ab12-Z9-xY0-Q")
+        assert dialog.windowTitle() == "Добавить свой пароль"
+        assert dialog.reset_label is None
+        assert dialog.findChildren(QLineEdit) == [dialog.edit]
+        assert isinstance(dialog.edit, dialogs.PasswordEdit)
+        assert any("от 3 до 64" in label.text() for label in dialog.findChildren(QLabel))
+        dialog.edit.setText("Аб3")
         return QDialog.DialogCode.Accepted
+
     monkeypatch.setattr(QDialog, "exec", execute)
-    monkeypatch.setattr(dialogs, "call", lambda op, **args: calls.append((op, args)) or {"reset": True})
-    monkeypatch.setattr(dialogs.QMessageBox, "information", lambda *a: None)
-    assert dialogs.recover(None)
-    assert calls == [("recover", {"code": "Ab12-Z9-xY0-Q"})]
+    monkeypatch.setattr(dialogs.QMessageBox, "information", lambda *args: events.append(args[2]))
+    page.btn_set_password.click()
+    assert events == ["Аб3", "Пароль успешно добавлен."]
+    assert page.btn_set_password.text() == "Сменить свой пароль"
+    assert page.btn_remove_password.isEnabled()
+    assert not page.findChild(dialogs.PasswordDialog).edit.text()
+    page.close()
 
 
-def test_open_window_retains_scope_after_expiry_but_not_after_hide(app, monkeypatch):
+@pytest.mark.parametrize("cancel", [True, False])
+def test_reset_link_never_authorizes_original_action(app, monkeypatch, cancel):
+    from service import passwordclient
+    window = QWidget()
+    window.show()
+    access.opened(window, "btnUsb")
+    access.session_started()
+    monkeypatch.setattr(passwordclient, "call", lambda *a, **kwargs: True)
+    monkeypatch.setattr(access.cfg, "get", lambda key: key == "lock/usb")
+    events = []
+
+    def reset():
+        events.append("uac")
+        if cancel:
+            raise passwordclient.ApprovalCancelled()
+
+    def status(op, **kwargs):
+        assert op == "status"
+        return {"version": ACCESS_VERSION, "custom": True}
+
+    def trigger(dialog):
+        dialog.edit.setText("forgotten")
+        dialog.reset_label.linkActivated.emit("reset")
+        assert not dialog.edit.text()
+        assert dialog.result() == QDialog.DialogCode.Rejected
+        return dialog.result()
+
+    bridge = dialogs.install_bridge()
+    def notified():
+        events.append("reset")
+
+    bridge.password_reset.connect(notified)
+    monkeypatch.setattr(passwordclient, "reset_password", reset)
+    monkeypatch.setattr(dialogs, "call", status)
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", trigger)
+    try:
+        assert not dialogs.authorize(window, "settings", reuse=False)
+        assert events == (["uac"] if cancel else ["uac", "reset"])
+        assert window.isVisible() is cancel
+        assert access.retained(window, "btnUsb") is cancel
+        assert access._session_active is cancel
+    finally:
+        bridge.password_reset.disconnect(notified)
+        window.close()
+
+
+def test_settings_remove_button_uses_same_windows_reset(app, monkeypatch):
+    from types import SimpleNamespace
+    from ui.pages import DebugPage
+    events = []
+    page = DebugPage(None, SimpleNamespace(has_own_password=lambda: not events))
+    monkeypatch.setattr("service.passwordclient.reset_password", lambda: events.append("reset"))
+    page.btn_remove_password.click()
+    assert events == ["reset"]
+    assert not page.btn_remove_password.isEnabled()
+    assert page.btn_set_password.text() == "Добавить свой пароль"
+    page.close()
+
+
+def test_open_window_cannot_outlive_shared_access(app, monkeypatch):
     granted = [True]
     monkeypatch.setattr(access, "temporary", lambda scope: granted[0])
     window = QWidget()
     window.show()
     access.opened(window, "btnUsb")
-    granted[0] = False
     assert access.retained(window, "btnUsb")
+    granted[0] = False
+    assert not access.retained(window, "btnUsb")
     assert not access.retained(window, "btnDrivers")
     window.hide()
     window.show()
@@ -155,20 +227,66 @@ def test_open_window_retains_scope_after_expiry_but_not_after_hide(app, monkeypa
     window.close()
 
 
-def test_scoped_ui_request_does_not_use_tools_grant(app, monkeypatch):
+def test_ui_request_reuses_session_before_opening_a_prompt(app, monkeypatch):
     calls = []
-    monkeypatch.setattr(dialogs, "call", lambda op, **args: calls.append((op, args)) or True)
+
+    def call(op, **args):
+        calls.append((op, args))
+        return {"version": ACCESS_VERSION, "custom": True} if op == "status" else True
+
+    monkeypatch.setattr(dialogs, "call", call)
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", lambda *a: pytest.fail("Повторный ввод"))
     assert dialogs.authorize(None, "btnUsb")
-    assert calls == [("valid", {"scope": "btnUsb"})]
+    assert calls == [("status", {}), ("valid", {"scope": "btnUsb"})]
 
 
-def test_default_password_uses_native_approval_not_public_password(app, monkeypatch):
+@pytest.mark.parametrize("confirm", [False, True])
+def test_uac_is_only_started_after_confirmation_and_uses_selected_duration(app, monkeypatch, confirm):
     calls = []
-    monkeypatch.setattr(dialogs, "call", lambda op, **kw: False if op == "valid" else {"custom": False})
-    monkeypatch.setattr("service.passwordclient.approve_scope", lambda scope: calls.append(scope) or True)
-    monkeypatch.setattr(dialogs, "PasswordDialog", lambda *a, **kw: pytest.fail("Не вводить дефолтный пароль"))
-    assert dialogs.authorize(None, "btnUsb")
-    assert calls == ["btnUsb"]
+    original = QDialog.exec
+
+    def execute(dialog):
+        assert dialog.edit is None and not dialog.findChildren(QLineEdit)
+        assert dialog.confirm.text() == "Разрешить"
+        assert dialog.picker.currentData() == 300
+        dialog.picker.setCurrentIndex(6)
+        assert not calls
+        QTimer.singleShot(0, dialog.confirm.click if confirm else dialog.reject)
+        return original(dialog)
+
+    monkeypatch.setattr(dialogs, "call", lambda op, **kw: False if op == "valid" else
+                        {"version": ACCESS_VERSION, "custom": False})
+    monkeypatch.setattr("service.passwordclient.approve_scope",
+                        lambda scope, seconds: calls.append((scope, seconds)) or True)
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", execute)
+    assert dialogs.authorize(None, "tools") is confirm
+    assert calls == ([("tools", 43200)] if confirm else [])
+    assert access._session_active is confirm
+
+
+def test_password_duration_above_field_and_compact_native_dialog(app):
+    login = dialogs.PasswordDialog(timed=True)
+    uac = dialogs.PasswordDialog(timed=True, uac=True)
+    for dialog in (login, uac):
+        dialog.show()
+        app.processEvents()
+        picker = dialog.picker
+        assert picker.currentData() == 300
+        assert [(picker.itemData(i), picker.itemText(i)) for i in range(picker.count())] == list(DURATIONS.items())
+        assert not picker.isEditable()
+    assert login.picker.geometry().bottom() < login.edit.geometry().top()
+    assert uac.width() == login.width()
+    assert uac.height() < login.height()
+    login.reject()
+    uac.reject()
+
+
+def test_version_mismatch_does_not_offer_or_reuse_access(app, monkeypatch):
+    seen = []
+    monkeypatch.setattr(dialogs, "call", lambda op, **kw: {"version": 2, "custom": False})
+    monkeypatch.setattr(dialogs.QMessageBox, "warning", lambda *args: seen.append(args[-1]))
+    assert not dialogs.authorize(None, "tools")
+    assert "обновите" in seen[0]
 
 
 def test_custom_tool_retry_uses_password_not_uac(monkeypatch):
@@ -198,27 +316,29 @@ def test_custom_tool_retry_uses_password_not_uac(monkeypatch):
 def test_legacy_migration_needs_current_password_and_uac_without_resurrecting_old_file(app, tmp_path, monkeypatch):
     from ui import debug_mode
     from service import passwordclient
-    legacy = debug_mode.PasswordGate(tmp_path / "legacy.txt")
+    legacy = debug_mode.PasswordGate(tmp_path / "legacy.txt", default=("", ""))
     legacy.set_password("Legacy-Secret")
-    state = {"initialized": False, "custom": False}
+    state = {"version": ACCESS_VERSION, "initialized": False, "custom": False}
     requests, approvals = [], []
     def request(op, **args):
         if op == "status":
             return dict(state)
         requests.append((op, args))
-        return {"ticket": "a" * 64, "code": "Ab12-Z9-xY0-Q"}
-    monkeypatch.setattr(debug_mode, "PasswordGate", lambda: legacy)
+        return {"created": True}
+    monkeypatch.setattr(debug_mode, "PasswordGate", lambda **kwargs: legacy)
     monkeypatch.setattr(passwordclient, "call", request)
-    monkeypatch.setattr(passwordclient, "approve_registration", approvals.append)
+    monkeypatch.setattr(passwordclient, "approve_scope",
+                        lambda scope, seconds: approvals.append((scope, seconds)) or True)
     gate = debug_mode.RemoteGate()
     with pytest.raises(PermissionError):
         gate.change("wrong", "New-Secret")
     with pytest.raises(ValueError):
         gate.change("Legacy-Secret", "Legacy-Secret")
     assert not requests and not approvals
-    assert gate.change("Legacy-Secret", "New-Secret") == "Ab12-Z9-xY0-Q"
-    assert requests == [("change", {"current": debug_mode.DEFAULT_HINT, "new": "New-Secret"})]
-    assert approvals == ["a" * 64] and legacy.path.exists()
+    assert gate.check("Legacy-Secret", scope="settings", seconds=900)
+    gate.change("Legacy-Secret", "New-Secret")
+    assert requests == [("create", {"new": "New-Secret"})]
+    assert approvals == [("settings", 900)] and legacy.path.exists()
     state["initialized"] = True  # даже после сброса/при custom=False старый файл не действует
     assert gate.legacy() is None
 
@@ -245,7 +365,7 @@ def test_authorization_releases_prompt_after_result_or_exception(app, monkeypatc
 
     def fake_call(operation, **kw):
         if operation == "status":
-            return {"custom": True}
+            return {"version": ACCESS_VERSION, "custom": True}
         assert kw["password"] == "synthetic"
         if fail:
             raise RuntimeError("interrupted")
@@ -261,3 +381,201 @@ def test_authorization_releases_prompt_after_result_or_exception(app, monkeypatc
     assert not parent.findChild(dialogs.PasswordDialog).edit.text()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert not parent.findChildren(dialogs.PasswordDialog)
+
+
+def test_settings_end_to_end_uac_once_for_creation_then_password_and_reset(app, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import launcher
+    from service import passwordauth, passwordclient
+    from service.core import ServiceCore
+    from ui import debug_mode
+    from ui.pages import DebugPage
+
+    gui = SimpleNamespace(sid="user", session=2, elevated=False)
+    admin = SimpleNamespace(sid="another-admin", session=2, elevated=True)
+    core = ServiceCore(tmp_path, monitor_factory=lambda *args: None)
+    core.password_auth = passwordauth.PasswordAuth(
+        tmp_path, crypt=lambda data, protect: data, principal=lambda c: (c.sid, c.session, 101, 42))
+    calls = []
+
+    def request(op, **args):
+        return core.handle(gui, op, args)
+
+    def uac(ticket):
+        info = core.handle(admin, "access.approval_info", {"ticket": ticket})
+        calls.append((info["kind"], info["scope"]))
+        core.handle(admin, "access.approve", {"ticket": ticket})
+        assert request("access.result", ticket=ticket) == {"state": "approved"}
+
+    monkeypatch.setattr(launcher, "CLIENT", SimpleNamespace(call=request))
+    monkeypatch.setattr(passwordclient, "_request_uac", uac)
+    legacy = debug_mode.PasswordGate(tmp_path / "legacy", default=("", ""))
+    monkeypatch.setattr(debug_mode, "PasswordGate", lambda **kwargs: legacy)
+    monkeypatch.setattr(dialogs.QMessageBox, "information", lambda *args: None)
+    monkeypatch.setattr(dialogs.QMessageBox, "warning", lambda *args: pytest.fail(str(args[-1])))
+    gate = debug_mode.RemoteGate()
+    page = DebugPage(None, gate)
+    # Настоящий цикл Qt. UAC без пароля, остальное с одной строкой.
+    answers = iter(["Аб3", "Аб3", "Аб3", "New", None])
+    original_exec = QDialog.exec
+
+    def execute(dialog):
+        if dialog.edit is None:
+            dialog.picker.setCurrentIndex(7)
+            QTimer.singleShot(0, dialog.confirm.click)
+            return original_exec(dialog)
+        if dialog.picker is not None:
+            dialog.picker.setCurrentIndex(2)
+        answer = next(answers)
+        assert dialog.findChildren(QLineEdit) == [dialog.edit]
+        if answer is None:
+            QTimer.singleShot(0, lambda: dialog.reset_label.linkActivated.emit("reset"))
+        else:
+            dialog.edit.setText(answer)
+            QTimer.singleShot(0, dialog.accept)
+        return original_exec(dialog)
+
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", execute)
+    assert debug_mode.ask_password(page, gate)
+    assert calls == [("session", "settings")]
+    assert 86390000 < core.password_auth.remaining_ms(gui) <= 86400000
+    assert dialogs.authorize(page, "tools")
+    page.set_password()
+    assert debug_mode.ask_password(page, gate)
+    assert 1790000 < core.password_auth.remaining_ms(gui) <= 1800000
+    assert access.request("btnUsb", page)
+    assert passwordclient.authorize_tools()
+    assert passwordclient.authorize_settings()
+    assert debug_mode.ask_password(page, gate)
+    page.set_password()
+    assert core.password_auth.verify(gui, "New")
+    assert calls == [("session", "settings")]
+    assert not debug_mode.ask_password(page, gate)
+    assert not gate.has_own_password() and not core.password_auth.valid(gui, "tools")
+    assert calls == [("session", "settings"), ("reset", "")]
+    assert debug_mode.ask_password(page, gate)
+    assert calls[-1] == ("session", "settings")
+    page.close()
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_status_button_revokes_or_expires_and_hides_locked_windows(app, monkeypatch, manual):
+    from service import passwordclient
+    calls = []
+    remaining = [86400000]
+
+    def request(op, **kwargs):
+        calls.append(op)
+        if op == "remaining":
+            return remaining[0]
+        if op == "revoke":
+            remaining[0] = 0
+            return True
+        assert op == "valid"
+        return bool(remaining[0])
+
+    monkeypatch.setattr(passwordclient, "call", request)
+    monkeypatch.setattr(access.cfg, "get", lambda key: key in ("lock/usb", "lock/memory"))
+    button = access.SessionButton()
+    ended = []
+    button.ended.connect(lambda: ended.append(True))
+    window = QWidget()
+    window.show()
+    access.opened(window, "btnMemoryDeep")
+    access.session_started()
+    button.refresh()
+    assert button.isVisible() and button.timer.isActive()
+    assert access.allowed("btnUsb") and access.retained(window, "btnMemoryDeep")
+    if manual:
+        button.click()
+    else:
+        remaining[0] = 0
+        button.timer.timeout.emit()
+    assert not window.isVisible() and not access.allowed("btnUsb")
+    assert not button.isVisible() and not button.timer.isActive()
+    assert ended == [True] and calls.count("revoke") == int(manual)
+    window.close()
+    button.close()
+
+@pytest.mark.parametrize("action", ["vss.restore", "trust.accept"])
+@pytest.mark.parametrize("cancel", [True, False])
+def test_first_protected_operation_uses_timed_uac_and_no_fallback(app, monkeypatch, action, cancel):
+    from types import SimpleNamespace
+    import launcher
+    from service import client, passwordclient, toolclient
+    events = []
+    active = [False]
+
+    def rpc(op, **args):
+        if op == "access.status":
+            return {"version": ACCESS_VERSION, "custom": False}
+        if op == "access.valid":
+            return active[0]
+        if op == "access.propose":
+            assert args["seconds"] == 3600
+            assert args["scope"] == ("tools" if action == "vss.restore" else "settings")
+            events.append("proposal")
+            return {"ticket": "c" * 64}
+        if op == "access.abandon":
+            events.append("abandon")
+            return True
+        if op == "tool.start":
+            events.append("start")
+            return {"job": "a" * 64}
+        if op == "tool.poll":
+            if active[0]:
+                return {"done": True, "output": "", "error": "", "result": "ok"}
+            return {"done": True, "output": "", "error": "approval", "error_kind": "NeedAdmin"}
+        assert op == "tool.release"
+        return True
+
+    def choose(dialog):
+        assert dialog.edit is None and dialog.picker is not None
+        dialog.picker.setCurrentIndex(3)
+        events.append("choose")
+        return QDialog.DialogCode.Accepted
+
+    def approve(ticket):
+        events.append("uac")
+        if cancel:
+            raise passwordclient.ApprovalCancelled()
+        active[0] = True
+
+    connection = SimpleNamespace(call=rpc, close=lambda: None)
+    monkeypatch.setattr(launcher, "CLIENT", connection)
+    monkeypatch.setattr(client, "connect", lambda: connection)
+    monkeypatch.setattr(passwordclient, "_request_uac", approve)
+    monkeypatch.setattr(toolclient, "_request_admin", lambda *a: pytest.fail("Повторный UAC"))
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec", choose)
+    if cancel:
+        with pytest.raises(PermissionError):
+            toolclient.run(action, ref="e" * 64)
+        assert events == ["start", "choose", "proposal", "uac", "abandon"]
+    else:
+        assert toolclient.run(action, ref="e" * 64) == "ok"
+        assert dialogs.authorize(None, "exit")
+        assert events == ["start", "choose", "proposal", "uac", "start"]
+
+
+def test_locked_stop_buttons_and_tray_hint_follow_session(app, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QPushButton
+    from mainwindow.tools import ToolsMixin
+    from ui.tray import TrayIcon
+    buttons = [QPushButton() for _ in range(3)]
+    window = SimpleNamespace(protect_btn=buttons[0], net_btn=buttons[1],
+                             dashboard=SimpleNamespace(btn_protection=buttons[2]),
+                             monitor=object(), net_monitor=object())
+    tray = SimpleNamespace(exit_action=QAction())
+    monkeypatch.setattr(access.cfg, "get", lambda key: True)
+    monkeypatch.setattr("service.passwordclient.call", lambda op, **args: op == "valid")
+    for active in (False, True, False):
+        if active:
+            access.session_started()
+        else:
+            access.revoke_temporary()
+        ToolsMixin._apply_off_locks(window)
+        TrayIcon.set_exit_allowed(tray, access.temporary("exit"))
+        assert all(btn.isEnabled() and bool(btn.toolTip()) != active for btn in buttons)
+        assert (tray.exit_action.text() == "Выход") is active

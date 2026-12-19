@@ -134,6 +134,129 @@ def test_missing_local_file_can_be_restored_from_copy(sealed):
     assert sealed.read_bytes() == OLD
 
 
+@pytest.fixture
+def upgrade_profile(tmp_path, monkeypatch):
+    """Моделируем обновление поверх старого профиля без доступа к настоящей конфигурации."""
+    import userdata
+    from mainwindow import journal
+
+    monkeypatch.setenv(trustseal.ENV_DIR, str(tmp_path / "seal"))
+    monkeypatch.delenv(trustseal.ENV_OFF, raising=False)
+    trustseal.reset_state()
+    folder = tmp_path / "profile"
+    folder.mkdir()
+    for attr in ("EXCLUSIONS_FILE", "WHITELIST_FILE", "OVERRIDES_FILE", "SECURE_SETTINGS_FILE"):
+        monkeypatch.setattr(userdata, attr, folder / getattr(userdata, attr).name)
+    records, warnings = [], []
+    monkeypatch.setattr(journal.activity, "record", lambda *a, **k: records.append(a))
+    monkeypatch.setattr(journal, "QMessageBox", SimpleNamespace(
+        warning=lambda *a: warnings.append(a)))
+    monkeypatch.setattr(trustclient, "persist", lambda *a, **k: pytest.fail("Лишний запрос к ядру"))
+    window = SimpleNamespace(add_event=lambda *a: None, refresh_dashboard=lambda: None)
+    yield SimpleNamespace(path=userdata.EXCLUSIONS_FILE, warnings=warnings, records=records,
+                          start=lambda: journal.JournalMixin.check_trust_files(window))
+    trustseal.reset_state()
+
+
+@pytest.mark.parametrize("filename", ["exclusions.json", "secure_settings.json", "overrides.json",
+                                      "whitelist.json"])
+def test_upgrade_missing_profile_restores_only_confirmed_bytes(upgrade_profile, monkeypatch, filename):
+    ui = upgrade_profile
+    path = ui.path.with_name(filename)
+    data = b'{"network": {"example": {"title": "test"}}}\r\n'
+    path.write_bytes(data)
+    assert trustseal.saved(path)
+    trustseal.finish_first_run([path])
+    path.unlink()
+    trustseal.reset_state()
+    monkeypatch.setattr(trustseal, "can_write", lambda: False)
+    ui.start()
+    assert path.read_bytes() == data == trustseal._mirror(path).read_bytes()
+    assert not ui.warnings and not trustseal.pending()
+    assert len(ui.records) == 1 and "восстановлен" in ui.records[0][1]
+    trustseal.reset_state()
+    ui.start()
+    assert not ui.warnings and len(ui.records) == 1 and not trustseal.pending()
+
+
+def test_upgrade_absence_of_both_files_is_normal(upgrade_profile):
+    ui = upgrade_profile
+    ui.start()
+    assert not ui.path.exists() and not ui.warnings and not ui.records
+
+
+def test_missing_settings_do_not_reimport_unprotected_ini(upgrade_profile, monkeypatch):
+    import userdata
+    from ui import settings
+    path = userdata.SECURE_SETTINGS_FILE
+    path.write_bytes(NEW)
+    assert trustseal.saved(path)
+    path.unlink()
+    trustseal.reset_state()
+    monkeypatch.setattr(trustseal, "can_write", lambda: False)
+    monkeypatch.setattr(settings, "store", lambda: pytest.fail("Повторный импорт из INI"))
+    assert settings.get("lock/protection") is True
+    assert not path.exists()
+    upgrade_profile.start()
+    assert path.read_bytes() == NEW
+    assert not trustseal.pending()
+
+
+def test_initialized_profile_does_not_invent_new_settings_from_ini(upgrade_profile, monkeypatch):
+    import userdata
+    from ui import settings
+    trustseal.finish_first_run([upgrade_profile.path])
+    monkeypatch.setattr(settings, "store", lambda: pytest.fail("Повторный импорт из INI"))
+    assert settings.get("lock/protection") == settings.DEFAULTS["lock/protection"]
+    assert not userdata.SECURE_SETTINGS_FILE.exists()
+    upgrade_profile.start()
+    assert not upgrade_profile.warnings and not trustseal.pending()
+
+
+def test_first_profile_still_migrates_legacy_ini_once(upgrade_profile, monkeypatch):
+    import userdata
+    from ui import settings
+    ini = SimpleNamespace(contains=lambda k: k == "lock/protection", value=lambda k: "true")
+    monkeypatch.setattr(settings, "store", lambda: ini)
+    assert settings.get("lock/protection") is True
+    assert userdata.SECURE_SETTINGS_FILE.is_file()
+    monkeypatch.setattr(settings, "store", lambda: pytest.fail("Повторный импорт из INI"))
+    trustseal.reset_state()
+    assert settings.get("lock/protection") is True
+
+
+def test_recovery_does_not_replace_a_file_that_reappears(sealed):
+    sealed.unlink()
+    assert trustseal.read(sealed) == OLD
+    sealed.write_bytes(NEW)
+    with pytest.raises(FileExistsError):
+        trustseal.restore_missing(sealed)
+    assert sealed.read_bytes() == NEW and trustseal._mirror(sealed).read_bytes() == OLD
+    assert str(sealed) in trustseal.pending()
+    assert not list(sealed.parent.glob(".sbit-*"))
+
+
+def test_recovery_does_not_trust_damaged_mirror_or_untrusted_root(sealed, monkeypatch):
+    sealed.unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr(trustseal, "root_trusted", lambda: False)
+        with pytest.raises(PermissionError):
+            trustseal.restore_missing(sealed)
+    trustseal._mirror(sealed).write_bytes(b"not-json")
+    with pytest.raises(ValueError):
+        trustseal.restore_missing(sealed)
+    assert not sealed.exists() and str(sealed) in trustseal.pending()
+
+
+def test_file_disappears_while_confirmation_is_open(sealed):
+    digest = trustseal.candidate_digest(sealed)
+    sealed.unlink()
+    with pytest.raises(ValueError, match="удалён"):
+        trustseal.accept(sealed, expected_sha256=digest)
+    assert trustseal._mirror(sealed).read_bytes() == OLD
+    assert str(sealed) in trustseal.pending()
+
+
 def job(action, *, ref=None, admin=False, owner=OWNER, **kwargs):
     return toolbroker.Job(owner, action, admin=admin,
                           request={**kwargs, **({"ref": ref} if ref else {})})

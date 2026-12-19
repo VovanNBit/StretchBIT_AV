@@ -180,7 +180,8 @@ def approve_main(argv):
     import deployment
     import winacl
     from trustseal import is_admin
-    from service import client
+    from service import client, elevate
+    from service.toolapproval import Approvals
     if len(argv) != 3 or argv[1] != "--broker-approve" or not is_admin() or \
             not getattr(sys, "frozen", False) or not winacl.admin_only(sys.executable)[0]:
         return 5
@@ -191,13 +192,17 @@ def approve_main(argv):
         return 1
     try:
         value = connection.call("tool.approval_info", ticket=argv[2])
-        text = ("Подтвердите ОДНУ системную операцию, не выдачу прав всему GUI.\n\n"
-                f"Действие: {value['action']}\nОбъект: {value['target']}\n"
-                f"Пользователь: {value['requester']}\nСеанс: {value['session']}\n\n"
-                "Операция может изменить состояние Windows. Выполнить?")
-        if ctypes.windll.user32.MessageBoxW(None, text, "StretchBIT: системная операция", 0x134) != 6:
-            connection.call("tool.approval_reject", ticket=argv[2])
+        if value.get("state") != "pending" or not isinstance(value.get("action"), str) or \
+                not Approvals.kind(value["action"]):
             return 5
+        if not elevate.interactive_elevation(value):
+            text = ("Подтвердите одну системную операцию StretchBIT.\n\n"
+                    f"Действие: {value['action']}\nОбъект: {value['target']}\n"
+                    f"Пользователь: {value['requester']}\nСеанс: {value['session']}\n\n"
+                    "Операция может изменить состояние Windows. Выполнить?")
+            if ctypes.windll.user32.MessageBoxW(None, text, "StretchBIT: системная операция", 0x134) != 6:
+                connection.call("tool.approval_reject", ticket=argv[2])
+                return 5
         connection.call("tool.approve", ticket=argv[2])
         return 0
     except (OSError, ValueError):

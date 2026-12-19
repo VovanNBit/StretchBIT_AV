@@ -62,7 +62,7 @@
    <item>
     <widget class="QPushButton" name="btnAdvanced">
      <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
-     <property name="toolTip"><string>Режим администратора: разделы «Запуск», «Плановая проверка», «Проверка», «Запреты» и «Пароль администратора», отчёт о работе на странице «О программе». Нужен пароль администратора.</string></property>
+     <property name="toolTip"><string>Режим администратора: разделы «Запуск», «Плановая проверка», «Проверка», «Запреты» и «Пароль администратора», отчёт о работе на странице «О программе». Нужен пароль программы или подтверждение Windows (UAC).</string></property>
      <property name="text"><string>Режим администратора</string></property>
     </widget>
    </item>

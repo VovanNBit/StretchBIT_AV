@@ -281,6 +281,15 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.setCentralWidget(self.shell)
 
         self.debug_mode = False
+        from ui.passworddialogs import install_bridge
+        bridge = install_bridge()
+        self.session_button = access.SessionButton(self)
+        self.statusBar().addPermanentWidget(self.session_button)
+        self.session_button.hide()
+        self.session_button.ended.connect(self._end_admin_access)
+        bridge.session_started.connect(self._start_admin_access)
+        bridge.password_reset.connect(self._password_reset)
+        self.debug_page.password_changed.connect(self._password_changed)
         self.settings_page.advanced_requested.connect(self.open_advanced)
 
         self.dashboard.quick_scan.connect(self.quick_scan)
@@ -347,12 +356,33 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             self.statusBar().showMessage(text, timeout)
         else:
             self.statusBar().clearMessage()
-    def open_advanced(self):
-        """Кнопка в настройках: войти в режим администратора (с паролем) или выйти из него."""
+
+    def _start_admin_access(self):
+        self.session_button.refresh()
+        self._apply_tool_access()
+        self._apply_off_locks()
+
+    def _end_admin_access(self):
         if self.debug_mode:
-            self.toggle_debug_mode()
+            self.toggle_debug_mode(quiet=True)
+        self._apply_tool_access()
+        self._apply_off_locks()
+        self.statusBar().showMessage("Доступ администратора завершён.", 8000)
+
+    def _password_changed(self, custom):
+        if custom:
+            self.session_button.finish()
+
+    def _password_reset(self):
+        self.session_button.finish()
+        self.debug_page.update_password_state()
+        self.statusBar().showMessage("Пароль снят. Временные разрешения отозваны.", 8000)
+
+    def open_advanced(self):
+        """Кнопка в настройках: войти в режим администратора (пароль или UAC) или выйти из него."""
+        if self.debug_mode:
+            self.session_button.revoke()
         elif ask_password(self, self.debug_gate):
-            activity.record("access", "Режим администратора открыт по паролю")
             if not cfg.get("advanced/warned"):  # один раз за всё время, не за каждый запуск
                 cfg.set_("advanced/warned", True)
                 from toolbox.windows import info_dialog
@@ -364,7 +394,10 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
                     "Меняйте их, только если понимаете, что делаете. Неверная настройка может "
                     "ослабить защиту компьютера или помешать работе программ. Если не уверены "
                     "— оставьте как есть: значения по умолчанию подобраны для обычной работы.")
-            self.toggle_debug_mode()
+            # Пока открыта первая памятка, срок мог истечь или служба перезапуститься.
+            if access.temporary("settings"):
+                activity.record("access", "Режим администратора открыт")
+                self.toggle_debug_mode()
 
     def toggle_debug_mode(self, quiet: bool = False):
         """Режим администратора (флаг debug_mode): разделы настроек, пароль, отчёт о работе
@@ -391,7 +424,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
     def setup_tray(self, icon):
         self.tray = TrayIcon(self, icon)
         self.tray.apply_access(access.allowed)
-        self.tray.set_exit_allowed(not cfg.get("general/block_exit"))
+        self.tray.set_exit_allowed(not cfg.get("general/block_exit") or access.temporary("exit"))
         self.tray.show()
 
     def show_main(self, page: str | None = None):
@@ -481,7 +514,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
                 self.set_service_lock(bool(value))
             self.apply_access()
         elif key == "general/block_exit" and self.tray is not None:
-            self.tray.set_exit_allowed(not value)
+            self.tray.set_exit_allowed(not value or access.temporary("exit"))
         elif key == "protect/decoys":
             self.apply_decoys()
         elif key in ("protect/launch", "protect/stealer"):

@@ -141,17 +141,16 @@ def _typed(value, default):
 
 
 def _secure_data() -> dict:
-    """Защищённые настройки (то, чему можно доверять). Файла ещё нет — перенос значений из
-    settings.ini (первый запуск этой версии)."""
+    """Перенос из settings.ini допустим лишь при первом создании защищённых настроек."""
     global _secure_cache
     import trustseal
     path = userdata.SECURE_SETTINGS_FILE
     with _secure_lock:
-        if not path.exists():
+        if not path.exists() and trustseal.can_import_legacy(path):
             ini = store()
             data = {k: _typed(ini.value(k), DEFAULTS[k]) for k in DEFAULTS
                     if secure(k) and ini.contains(k)}
-            _write_secure(data)
+            _write_secure(data)  # Однократно завершить перенос даже для пустого INI.
         raw = trustseal.read(path)
         if _secure_cache is not None and _secure_cache[0] == raw:
             return _secure_cache[1]

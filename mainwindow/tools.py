@@ -21,7 +21,7 @@ class ToolsMixin:
                     "drivers": "btnDrivers", "extensions": "btnExtensions", "vpn": "btnVpn"}
 
     def tool_blocked(self, button_id: str) -> bool:
-        """Новый вход требует разрешение, уже открытое окно сохраняет доступ."""
+        """Перед входом в запрещённый инструмент проверяем общий срок доступа."""
         if button_id == "btnMemoryDeep":
             from processmanager import memview
             if access.retained(memview._injection_window, button_id):
@@ -53,7 +53,7 @@ class ToolsMixin:
             if access.allowed(button_id):
                 self.open_recovery(tab)
                 return
-        self.open_recovery(0)  # все запрещены: точечный запрос пароля
+        self.open_recovery(0)  # при запрете запрашиваем временный доступ
 
     def _open_elevated(self, name: str, tab: int = 0, action: str | None = None) -> bool:
         """Повысить только инструмент; главное окно и его пользователь не меняются."""
@@ -145,7 +145,7 @@ class ToolsMixin:
             self._apply_recovery_access()
         if self.tray is not None:
             self.tray.apply_access(access.allowed)
-        # Истечение TTL само по себе не закрывает ранее авторизованные окна.
+            self.tray.set_exit_allowed(not cfg.get("general/block_exit") or access.temporary("exit"))
         scan_ok = access.allowed("btnFileAnalyzer") or access.retained(self.scan_page, "btnFileAnalyzer")
         self.shell.set_page_visible(SCAN_PAGE, scan_ok)
         for name, button_id in (("btnScanPath", "btnFileAnalyzer"),
@@ -164,12 +164,12 @@ class ToolsMixin:
                 window.hide()
 
     def _apply_off_locks(self):
-        """Кнопки выключения защиты и сети неактивны, если выключать запрещено."""
-        for buttons, running, locked in (
+        """При запрете кнопки запрашивают доступ, пока администратор не подтвердил его."""
+        for buttons, running, locked, scope in (
                 ((self.protect_btn, self.dashboard.btn_protection), self.monitor is not None,
-                 access.protection_locked()),
-                ((self.net_btn,), self.net_monitor is not None, access.network_locked())):
-            blocked = running and locked
+                 access.protection_locked(), "protection"),
+                ((self.net_btn,), self.net_monitor is not None, access.network_locked(), "network")):
+            blocked = running and locked and not access.temporary(scope)
             for button in buttons:
                 button.setEnabled(True)
                 button.setToolTip(access.OFF_LOCKED_TIP if blocked else "")

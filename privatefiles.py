@@ -72,10 +72,11 @@ def protect_directory(folder: Path, *, recursive: bool = False,
                 _set_acl(entry, administrators, system_only)
 
 
-def write_bytes(path: Path, data: bytes, *, administrators: bool = False) -> None:
-    """До записи содержимого закрыть папку и новый файл; ошибка ACL отменяет запись."""
+def write_bytes(path: Path, data: bytes, *, administrators: bool = False,
+                create_only: bool = False) -> None:
+    """До записи закрыть папку и файл. При восстановлении не заменять появившийся файл."""
     path = Path(os.path.abspath(path))
-    protect_directory(path.parent, recursive=True, administrators=administrators)
+    protect_directory(path.parent, recursive=not create_only, administrators=administrators)
     _check_path(path)
     fd, name = tempfile.mkstemp(prefix=".sbit-", dir=path.parent)
     temporary = Path(name)
@@ -85,7 +86,12 @@ def write_bytes(path: Path, data: bytes, *, administrators: bool = False) -> Non
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        if not create_only:
+            os.replace(temporary, path)
+        elif sys.platform == "win32":
+            os.rename(temporary, path)  # Windows отказывает, если назначение уже существует.
+        else:
+            os.link(temporary, path)  # POSIX rename заменил бы чужое изменение.
     finally:
         temporary.unlink(missing_ok=True)
 

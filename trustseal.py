@@ -30,6 +30,7 @@ r"""Защита списков доверия от подмены.
 import ctypes
 import sys
 import hashlib
+import json
 import os
 import secrets
 import subprocess
@@ -277,7 +278,7 @@ def saved(path) -> bool:
     return stored
 
 
-def read(path) -> bytes:
+def read(path, *, refresh=False) -> bytes:
     """Содержимое, которому можно доверять: сам файл или его защищённая копия."""
     path = Path(path)
     if not enabled():
@@ -287,7 +288,7 @@ def read(path) -> bytes:
         mirror = _mirror(path)
         stamps = (_stamp(path), _stamp(mirror))
         hit = _cache.get(key)
-        if hit and hit[0] == stamps:
+        if not refresh and hit and hit[0] == stamps:
             return hit[1]
         data = _read(path)
         result = data
@@ -318,6 +319,8 @@ def read(path) -> bytes:
                 result = b""
         elif data:
             _store(path, data)
+        elif key in _pending and candidate_digest(path) == "missing" and mirror_version(path) == "missing":
+            _pending.pop(key, None)  # Новый неподтверждённый файл уже удалён.
         _cache[key] = ((_stamp(path), _stamp(mirror)), result)
         return result
 
@@ -327,6 +330,40 @@ def _pending_first(path: Path) -> bool:
     со старой версии, когда первым прочитали другой файл. Пока в папке нет отметки «все
     файлы приняты», такой файл тоже принимается как есть."""
     return not (_trusted_dir() / ".initialized").exists()
+
+
+def can_import_legacy(path: Path) -> bool:
+    """Пропажа локального JSON после обновления не разрешает повторный импорт из INI."""
+    if not enabled() or not root_trusted():
+        return True
+    try:
+        return _pending_first(path) and mirror_version(path) == "missing"
+    except OSError:
+        return False  # Ошибка чтения копии не разрешает импорт.
+
+
+def restore_missing(path: Path) -> None:
+    """Восстановить отсутствующий локальный JSON строго из уже действующей копии."""
+    import privatefiles
+    key = str(path)
+    with _lock:
+        if not enabled() or key not in _pending or not root_trusted():
+            raise PermissionError("Защищённая копия недоступна для восстановления")
+        mirror = _mirror(path)
+        privatefiles._check_path(mirror)
+        data = mirror.read_bytes()
+        try:
+            valid = isinstance(json.loads(data.decode("utf-8")), dict)
+        except (ValueError, RecursionError):
+            valid = False
+        if not valid:
+            raise ValueError("Защищённая копия повреждена")
+        _cache.pop(key, None)
+        privatefiles.write_bytes(path, data, create_only=True)
+        if path.read_bytes() != data or mirror.read_bytes() != data:
+            raise ValueError("Конфигурация изменилась во время восстановления")
+        _self_saved.pop(key, None)
+        _pending.pop(key, None)
 
 
 def finish_first_run(paths) -> None:
@@ -352,13 +389,16 @@ def candidate_digest(path) -> str:
     try:
         return _sha(Path(path).read_bytes())
     except FileNotFoundError:
-        return "missing"  # «Вернуть прежнее» доступно и для удалённого локального файла.
+        return "missing"
 
 
 def accept(path, *, expected_sha256: str | None = None) -> None:
     """Подтвердить только после устойчивого сохранения; сбой не снимает pending."""
     path = Path(path)
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError as error:
+        raise ValueError("Файл удалён после проверки. Подтверждать нечего.") from error
     digest, key = _sha(data), str(path)
     if expected_sha256 is not None and digest != expected_sha256:
         raise ValueError("Файл изменился после показа предупреждения; проверьте его заново")
@@ -374,7 +414,7 @@ def accept(path, *, expected_sha256: str | None = None) -> None:
         if mirror_version(path) != "sha256:" + digest:
             raise OSError("Защищённая копия не обновлена; подтверждение не сохранено")
     with _lock:
-        if path.read_bytes() != data:
+        if candidate_digest(path) != digest:
             _pending[key] = "изменён во время подтверждения"
             _cache.pop(key, None)
             raise ValueError("Файл изменился во время подтверждения; новое содержимое не принято")

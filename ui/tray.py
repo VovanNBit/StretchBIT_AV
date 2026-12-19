@@ -111,7 +111,7 @@ class TrayIcon(QSystemTrayIcon):
         self.activated.connect(self._on_activated)
 
     def apply_access(self, allowed) -> None:
-        """Запрещённые инструменты доступны для запроса точечного разрешения."""
+        """Для заблокированных инструментов можно запросить временный доступ."""
         for button_id, action in self.tool_actions.items():
             permitted = (any(map(allowed, RECOVERY_TOOLS)) if button_id == RECOVERY
                          else allowed(button_id))
@@ -121,9 +121,9 @@ class TrayIcon(QSystemTrayIcon):
             action.setText(title if permitted else title + " 🔒")
 
     def set_exit_allowed(self, allowed: bool) -> None:
-        """При запрете пункт остаётся доступен для ввода пароля."""
+        """При запрете пункт остаётся доступен для подтверждения."""
         self.exit_action.setEnabled(True)
-        self.exit_action.setText("Выход" if allowed else "Выход (по паролю)")
+        self.exit_action.setText("Выход" if allowed else "Выход (с подтверждением)")
 
     def _on_menu_shown(self):
         self._menu_shown = time.monotonic()

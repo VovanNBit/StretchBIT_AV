@@ -42,9 +42,9 @@ inspections/
 
 # своя база хэшей (удалённые из карантина файлы) — только на этом компьютере
 signatures/hashes.txt
-# словарь орфографии PyCharm и файл-память OPENCODE.md — не для репозитория
+# Словарь PyCharm и локальная копия памяти агента из ветки docs/ai-reference
 dictionaries/
-OPENCODE.md
+/AI_memory.md
 
 # релизная сборка (python build_release.py)
 dist/
