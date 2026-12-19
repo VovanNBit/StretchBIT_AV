@@ -1,6 +1,6 @@
 # StretchBIT · указатель документации
 
-Рабочая ветка `docs/ai-reference` · обновлено 19 декабря 2026 года.
+Рабочая ветка `docs/ai-reference` · обновлено 20 декабря 2026 года.
 [Предрелизная проверка 2.0.0-rc.1 и замеры ОЗУ](audits/RC_2.0.0-rc.1.md). Код продукта находится в `myav`. Правки основной программы приняты. Этап 6 закрыт. [Этап 7 на ручной приёмке](native/current/NATIVE_GUI_STAGE7_REPORT.md) · [Как проверить сборку](native/current/NATIVE_GUI_ACCEPTANCE.md).
 
 **Начать с [памяти агента](../AI_memory.md), [регламента](WORKFLOW.md) и [карты кода](architecture/PROJECT.md).**
@@ -11,7 +11,7 @@
 
 | Задача | Материалы |
 |---|---|
-| Выбрать Test, Release или обе редакции | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) |
+| Выбрать редакцию, папку выпуска и хэши | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
 | Найти настройки обычного GUI, dev_gui, Test и Release | [Профили конфигурации](architecture/PROJECT.md#профили-конфигурации) |
 | Запустить GUI и ядро из IDE без сборки | [dev_gui.py, UAC и проверка канала](architecture/SERVICE.md#запуск-из-ide-с-локальным-ядром) |
 | Понять границы GUI и службы | [Архитектура службы](architecture/SERVICE.md) · [Модель доступа](architecture/SECURITY.md) · [Разрешения инструментов](architecture/TOOL_PERMISSIONS.md) |
