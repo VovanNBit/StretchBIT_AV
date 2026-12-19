@@ -342,9 +342,15 @@ def test_snapshot_restricts_original_user_file_and_handle(tmp_path, monkeypatch,
         tooltrust.snapshot(job("trust.inspect", handle=42), 42)
 
 
-def test_config_root_comes_from_original_pid_token_not_approver(tmp_path, monkeypatch):
+@pytest.mark.parametrize("frozen", [False, True])
+def test_config_root_comes_from_original_pid_token_not_approver(tmp_path, monkeypatch, frozen):
+    import sys
+    import userdata
+    from diag import edition
     from service import winapi
     import usercontext
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    monkeypatch.setattr(edition, "is_test", lambda: True)
     opened, closed = [], []
     def open_token(process, flags, output):
         assert process == 77 and flags == winapi.TOKEN_QUERY
@@ -357,11 +363,13 @@ def test_config_root_comes_from_original_pid_token_not_approver(tmp_path, monkey
     monkeypatch.setattr(winapi, "token_sid", lambda token: OWNER[0])
     monkeypatch.setattr(winapi, "session_of", lambda pid: OWNER[1])
     def folder(kind, token=None):
-        assert token == 88 and kind == usercontext.ROAMING
+        assert token == 88 and kind == (usercontext.ROAMING if frozen else usercontext.LOCAL)
         return tmp_path
     monkeypatch.setattr(usercontext, "known_folder", folder)
     path = tooltrust.config_directory(OWNER)
-    assert path.parent == tmp_path and path.name.startswith("StretchBitConfiguration")
+    expected = (tmp_path / "StretchBitConfiguration-test" if frozen else
+                tmp_path / "StretchBIT-gui" / userdata.source_key())
+    assert path == expected
     assert opened == [OWNER[2]] and closed == [88, 77]
 
 

@@ -65,8 +65,12 @@ def enabled() -> bool:
 def protected_dir() -> Path:
     if _env_dir():
         return Path(_env_dir())
-    from diag import edition
     root = Path(os.environ.get("ProgramData") or r"C:\ProgramData")
+    if _dev():
+        # Отдельные копии, ключ и отметка первого запуска. Сохраняем требования к ACL.
+        import userdata
+        return root / ("StretchBIT-gui-" + userdata.source_key())
+    from diag import edition
     return root / ("StretchBIT-test" if edition.is_test() else "StretchBIT")
 
 

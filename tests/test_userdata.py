@@ -1,10 +1,16 @@
-"""Папка конфигурации пользователя (userdata.py): перенос из папки программы и реестра."""
+"""Профили исходников и сборок, перенос из папки программы и реестра."""
+import hashlib
 import json
+import os
+from pathlib import Path
+import subprocess
 import sys
 
 import pytest
 
+import trustseal
 import userdata
+import usercontext
 
 
 def test_config_dir_from_env_in_tests():
@@ -18,6 +24,93 @@ def test_config_dir_from_env_in_tests():
         assert userdata.CONFIG_DIR in path.parents
     # файлы релиза остаются в signatures/ программы (release_overrides подменяет conftest)
     assert exclusions.RELEASE_FILE.parent.name == "signatures"
+
+
+def test_source_profile_depends_on_project_not_cwd_or_edition(tmp_path, monkeypatch):
+    project = tmp_path / "Проект GUI"
+    monkeypatch.setattr(userdata, "APP_DIR", project)
+    monkeypatch.setattr(usercontext, "local_dir", lambda: tmp_path / "Local")
+    monkeypatch.delenv(userdata.ENV)
+    monkeypatch.delenv(trustseal.ENV_DIR)
+    monkeypatch.setenv("ProgramData", str(tmp_path / "machine"))
+    key = hashlib.sha1(os.path.normcase(str(project)).encode("utf-8"), usedforsecurity=False).hexdigest()
+    expected = tmp_path / "Local" / "StretchBIT-gui" / key
+    assert userdata._config_dir() == expected
+    assert trustseal.protected_dir() == tmp_path / "machine" / ("StretchBIT-gui-" + key)
+    monkeypatch.chdir(tmp_path)
+    assert userdata._config_dir() == expected
+    monkeypatch.setattr(userdata, "APP_DIR", tmp_path / "another")
+    assert userdata._config_dir() != expected
+    assert trustseal.protected_dir().name != "StretchBIT-gui-" + key
+
+
+@pytest.mark.parametrize("test,suffix", [(True, "-test"), (False, "")])
+def test_profile_overrides_only_apply_to_source(tmp_path, monkeypatch, test, suffix):
+    from diag import edition
+    monkeypatch.setattr(usercontext, "roaming_dir", lambda: tmp_path / "client")
+    monkeypatch.setattr(edition, "is_test", lambda: test)
+    monkeypatch.setenv(userdata.ENV, str(tmp_path / "custom"))
+    monkeypatch.setenv(trustseal.ENV_DIR, str(tmp_path / "seal"))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "machine"))
+    assert userdata._config_dir() == tmp_path / "custom"
+    assert trustseal.protected_dir() == tmp_path / "seal"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert userdata._config_dir() == tmp_path / "client" / ("StretchBitConfiguration" + suffix)
+    assert trustseal.protected_dir() == tmp_path / "machine" / ("StretchBIT" + suffix)
+
+
+def test_gui_settings_survive_restart_without_importing_test_profile(tmp_path):
+    """Два независимых запуска QSettings. Все места записи находятся во временной папке."""
+    old = tmp_path / "Roaming" / "StretchBitConfiguration-test"
+    old.mkdir(parents=True)
+    ini = old / "settings.ini"
+    ini.write_bytes(b"[general]\ntheme=light\n")
+    env = dict(os.environ, PYTHONPATH=str(userdata.APP_DIR), STRETCHBIT_SEAL_DIR=str(tmp_path / "seal"))
+    env.pop(userdata.ENV, None)
+    env.pop(trustseal.ENV_OFF, None)
+    script = """
+import sys
+from pathlib import Path
+import usercontext
+base = Path(sys.argv[1])
+usercontext.local_dir = lambda: base / "Local"
+usercontext.roaming_dir = lambda: base / "Roaming"
+import userdata
+from ui import settings
+from scanner import exclusions, whitelist
+from vpn import profiles
+from recovery import journal
+root = base / "Local" / "StretchBIT-gui" / userdata.source_key()
+for path in (userdata.SETTINGS_FILE, userdata.SECURE_SETTINGS_FILE, exclusions.EXCLUSIONS_FILE,
+             whitelist.WHITELIST_FILE, profiles.PROFILES_FILE, journal.JOURNAL_DIR):
+    assert root in path.parents
+userdata.protect_config()
+assert Path(settings.store().fileName()) == root / "settings.ini"
+if sys.argv[2] == "write":
+    assert not settings.store().contains("general/theme")
+    settings.set_("general/theme", "dark")
+    settings.set_("lock/protection", True)
+    settings.store().sync()
+else:
+    assert settings.get("general/theme") == "dark"
+    assert settings.get("lock/protection") is True
+"""
+    for mode in ("write", "read"):
+        subprocess.run([sys.executable, "-B", "-c", script, str(tmp_path), mode],
+                       env=env, cwd=tmp_path, check=True, timeout=30)
+    assert ini.read_bytes() == b"[general]\ntheme=light\n"
+    assert list(old.iterdir()) == [ini]
+
+
+def test_source_profile_does_not_move_legacy_files_or_import_hkcu(tmp_path, monkeypatch):
+    monkeypatch.delenv(userdata.ENV)
+    old = tmp_path / "vpn_profiles"
+    old.mkdir()
+    monkeypatch.setattr(userdata, "CONFIG_DIR", tmp_path / "new")
+    monkeypatch.setattr(userdata, "MOVES", ((old, tmp_path / "new" / "vpn_profiles"),))
+    monkeypatch.setattr(userdata, "_migrate_registry", lambda: pytest.fail("Обращение к HKCU"))
+    assert userdata.migrate() == []
+    assert old.is_dir() and not userdata.CONFIG_DIR.exists()
 
 
 def test_migrate_moves_and_fixes_journal_paths(tmp_path, monkeypatch):
@@ -86,7 +179,6 @@ def test_settings_go_to_ini():
     from ui import settings as cfg
     cfg.set_("general/theme", "dark")
     try:
-        from pathlib import Path
         assert Path(cfg.store().fileName()) == userdata.SETTINGS_FILE
         assert cfg.get("general/theme") == "dark"
     finally:

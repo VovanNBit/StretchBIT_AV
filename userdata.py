@@ -1,7 +1,8 @@
 r"""Конфигурация пользователя — отдельно от папки программы.
 
     %APPDATA%\StretchBitConfiguration        — релизная версия
-    %APPDATA%\StretchBitConfiguration-test   — тестовая (и запуск из исходников)
+    %APPDATA%\StretchBitConfiguration-test   — тестовая сборка
+    %LOCALAPPDATA%\StretchBIT-gui\<SHA-1>    — gui.py из этой папки проекта
 
 Внутри:
     settings.ini        — все настройки (раньше реестр HKCU\Software\StudyAV\myav), в том
@@ -22,6 +23,7 @@ r"""Конфигурация пользователя — отдельно от 
 
 Путь можно подменить переменной окружения STRETCHBIT_CONFIG_DIR (тесты: tests/conftest.py).
 """
+import hashlib
 import os
 import shutil
 import sys
@@ -34,15 +36,30 @@ APP_DIR = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__
 OLD_REGISTRY = ("StudyAV", "myav")
 
 
+def source_key() -> str:
+    """Метка рабочей копии. APP_DIR уже разрешён относительно файла, независимо от cwd."""
+    path = os.path.normcase(str(APP_DIR))
+    return hashlib.sha1(path.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def default_config_dir(token=None) -> Path:
+    """Штатная папка владельца окна. Ядро передаёт проверенный токен исходного GUI."""
+    import usercontext
+    if not getattr(sys, "frozen", False):
+        root = (usercontext.local_dir() if token is None
+                else usercontext.known_folder(usercontext.LOCAL, token))
+        return root / "StretchBIT-gui" / source_key()
+    from diag import edition
+    root = (usercontext.roaming_dir() if token is None
+            else usercontext.known_folder(usercontext.ROAMING, token))
+    return root / (NAME + ("-test" if edition.is_test() else ""))
+
+
 def _config_dir() -> Path:
-    # подмена папки — только при запуске из исходников (тесты): в собранной программе
-    # переменную окружения пользователя может поставить кто угодно
+    # Явный профиль dev_gui.py и тестов действует только в исходниках и только локально.
     if os.environ.get(ENV) and not getattr(sys, "frozen", False):
         return Path(os.environ[ENV])
-    from diag import edition
-    from usercontext import roaming_dir
-    root = roaming_dir()
-    return root / (NAME + ("-test" if edition.is_test() else ""))
+    return default_config_dir()
 
 
 CONFIG_DIR = _config_dir()
@@ -130,10 +147,9 @@ def migrate(force: bool = False) -> list[str]:
     """Перенести прежние данные из папки программы и реестра. Что перенесено — список строк.
     Существующее в конфигурации не перезаписывается: прежний файл тогда остаётся на месте.
 
-    С подменённой папкой (STRETCHBIT_CONFIG_DIR — тесты) ничего не переносится: тест,
-    импортировавший gui.py, 09.11.2026 перенёс настоящие профили VPN, журнал и белый список
-    проекта во временную папку. force — только для теста самого переноса (MOVES подменён)."""
-    if os.environ.get(ENV) and not force:
+    Профили исходников создаются независимо. Только сборка переносит старые файлы
+    и HKCU. force — только для теста самого переноса (MOVES подменён)."""
+    if not force and (not getattr(sys, "frozen", False) or os.environ.get(ENV)):
         return []
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     done = []

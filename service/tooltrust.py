@@ -16,8 +16,6 @@ MAX_BYTES = 1024 * 1024
 def config_directory(owner):
     """Каталог токена исходного PID, не ENV, профиля администратора UAC или пути GUI."""
     from ctypes import wintypes
-    from diag import edition
-    from usercontext import ROAMING, known_folder
     import userdata
 
     process = winapi.k32().OpenProcess(0x1000, False, owner[2])
@@ -32,8 +30,7 @@ def config_directory(owner):
         with fs.owned(token.value):
             if winapi.token_sid(token.value) != owner[0] or winapi.session_of(owner[2]) != owner[1]:
                 raise PermissionError("Учётная запись исходного окна изменилась")
-            return known_folder(ROAMING, token.value) / (
-                userdata.NAME + ("-test" if edition.is_test() else ""))
+            return userdata.default_config_dir(token.value)
 
 
 def snapshot(job, handle_value):
