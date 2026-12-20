@@ -13,7 +13,7 @@
 | Проверить, какие правила попадут в обе редакции | [Общие и личные исключения](architecture/PROJECT.md#общие-и-личные-исключения) · [Сетевые маячки](architecture/PROJECT.md#сетевые-маячки) |
 | Разобрать сетевое событие System с PID 4 | [Привязка DNS и TLS, DGA и фильтр событий](architecture/SECURITY.md#эвристика-dga-в-dns-и-tls) |
 | Проверить версию драйвера и исправление уязвимости | [LOLDrivers, версии драйверов, сборки Windows и CVE](architecture/PROJECT.md#уязвимые-драйверы) · [Замена прежней базы](architecture/PROJECT.md#переход-на-новый-формат-loldrivers) |
-| Найти код вкладок, темы и ссылку «Поддержать автора» | [Интерфейс вкладок](architecture/PROJECT.md#интерфейс-вкладок) |
+| Найти настройки, свойства процесса, индикаторы задач и «Поддержать автора» | [Интерфейс вкладок](architecture/PROJECT.md#интерфейс-вкладок) |
 | Найти настройки обычного GUI, dev_gui, Test и Release | [Профили конфигурации](architecture/PROJECT.md#профили-конфигурации) |
 | Найти скрипт после переноса из `tools/` | [Структура dev_tools и команды](architecture/PROJECT.md#инструменты-разработки) |
 | Проверить изменения через `python dev_tools/check.py` | [Итоговые проверки](WORKFLOW.md#итоговые-проверки) |
@@ -25,7 +25,7 @@
 | Сравнить оценку ядра и действующий вердикт | [Две очереди YARA, память, поведение, подписи и результаты тестов](audits/THREAT_RISK_SHADOW.md) |
 | Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
 | Вернуться к отложенной приёмке панели разработчика | [Локальный стенд, тесты, API и перенос через SFTP](operations/DIAGNOSTICS_SERVER.md) |
-| Разобраться в диагностике и согласии | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
+| Проверить согласия, состав сводки и подготовку ZIP | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
 | Посмотреть очередь идей и варианты источников | [Будущие реализации](../AI_memory.md#будущие-реализации) · [Репутация по SHA-256](architecture/REPUTATION.md) |
 | Обновить документы или разобраться в рабочих копиях | [Ветки, каталоги и публикация](operations/DOCUMENTATION_BRANCH.md) |
 
