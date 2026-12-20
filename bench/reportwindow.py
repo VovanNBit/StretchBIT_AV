@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from bench import resources
 from bench.resources import Report, Sampler
+from ui.widgets import TaskProgress
 
 PALETTE = ["#7f8c8d", "#2980b9", "#c0392b", "#27ae60", "#8e44ad", "#d35400", "#16a085",
            "#f39c12", "#2c3e50"]
@@ -29,7 +30,7 @@ HEADERS = ["Сценарий", "Время, с", "ЦП среднее, %", "ЦП
 
 class _Bridge(QObject):
     progress = Signal(str)
-    done = Signal(bool)
+    done = Signal(bool, str)
 
 
 class ResourceReportWindow(QMainWindow):
@@ -87,6 +88,8 @@ class ResourceReportWindow(QMainWindow):
         layout.addLayout(row)
         self.status = QLabel("Замер ещё не запускался")
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Замер потребления ресурсов")
+        layout.addWidget(self.progress)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.table = QTableWidget(0, len(HEADERS))
@@ -134,6 +137,7 @@ class ResourceReportWindow(QMainWindow):
         self.start_btn.setEnabled(False)
         self.save_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self.progress.start()
         self.sampler.start()
         self.timer.start()
         files = self.files_spin.value()
@@ -141,20 +145,29 @@ class ResourceReportWindow(QMainWindow):
 
     def _job(self, files: int):
         from ui import settings as cfg
-        resources.run_all(self.report, self.sampler, self._cancel, self.bridge.progress.emit,
-                          files=files, workers=int(cfg.get("scan/workers")))
-        self.sampler.stop()
-        self.bridge.done.emit(self._cancel.is_set())
+        failure = ""
+        try:
+            resources.run_all(self.report, self.sampler, self._cancel, self.bridge.progress.emit,
+                              files=files, workers=int(cfg.get("scan/workers")))
+        except Exception as error:
+            failure = f"Измерение прервано. {error}"
+        finally:
+            self.sampler.stop()
+            self.bridge.done.emit(self._cancel.is_set(), failure)
 
-    def _on_done(self, cancelled: bool):
+    def _on_done(self, cancelled: bool, failure: str = ""):
+        self.progress.finish()
         self.timer.stop()
         if self._restore is not None:
             self._restore(self._state)
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
-        self.save_btn.setEnabled(True)
+        self.save_btn.setEnabled(bool(self.report.summaries) or not failure)
         self._redraw()
         self._fill_table()
+        if failure:
+            self.status.setText(failure)
+            return
         total = sum(s.seconds for s in self.report.summaries)
         peak = max((s.rss_peak for s in self.report.summaries), default=0)
         ram = self.report.total_ram or 1

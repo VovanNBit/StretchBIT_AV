@@ -1,12 +1,51 @@
 """Общие заготовки виджетов: дерево и таблица со стандартными настройками, строка дерева
 с сортировкой по числу, подсказка с полным текстом обрезанной ячейки."""
+import re
+
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox,
-    QHeaderView, QStyledItemDelegate, QTableWidget, QToolTip, QTreeWidget, QTreeWidgetItem,
+    QHeaderView, QProgressBar, QStyledItemDelegate, QTableWidget, QToolTip, QTreeWidget, QTreeWidgetItem,
     QWidget,
 )
+
+
+class TaskProgress(QProgressBar):
+    """Индикатор работает до завершения задачи, в том числе при неизвестном объёме."""
+
+    def __init__(self, title: str):
+        super().__init__()
+        self.setAccessibleName(title)
+        self.setFixedHeight(10)
+        self.setTextVisible(False)
+        self.setStyleSheet("QProgressBar { border: none; background: palette(alternate-base); "
+                           "border-radius: 5px; } QProgressBar::chunk { background: palette(highlight); "
+                           "border-radius: 5px; }")
+        self.hide()
+
+    def start(self):
+        self.setRange(0, 0)
+        self.setToolTip(self.accessibleName())
+        self.show()
+
+    def advance(self, done: int, total: int):
+        if total <= 0 or done < 0 or done > total:
+            return
+        self.setRange(0, total)
+        self.setValue(done)
+        self.setToolTip(f"{self.accessibleName()} · {done} из {total}")
+
+    def process_update(self, message: str):
+        # Одинаковый формат у двух операций пакетной проверки системного ядра.
+        match = re.fullmatch(r"Проверено процессов: (\d{1,8})/(\d{1,8})", message.strip())
+        if match:
+            self.advance(int(match[1]), int(match[2]))
+
+    def finish(self):
+        self.hide()
+        self.setRange(0, 100)
+        self.reset()
 
 
 def item_less(item: QTreeWidgetItem, other: QTreeWidgetItem, role: int) -> bool:

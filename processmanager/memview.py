@@ -14,7 +14,8 @@ from analyzer.code import hexdump
 from processmanager import memdeep
 from processmanager.colors import text_color
 from processmanager.system import open_in_explorer
-from ui.widgets import SortItem, make_tree
+from ui import cards
+from ui.widgets import SortItem, TaskProgress, make_tree
 
 LEVEL_COLORS = {"suspicious": (255, 160, 110), "check": (255, 235, 150)}
 LEVEL_TEXT = {"suspicious": "Подозрительно", "check": "На проверку", "normal": ""}
@@ -157,6 +158,7 @@ def _size(n: int) -> str:
 class _Bridge(QObject):
     report = Signal(object)
     modules = Signal(object)
+    batch = Signal(str)
     progress = Signal(int, int, object)  # сделано, всего, отчёт
     finished = Signal()
     message = Signal(str)
@@ -187,6 +189,10 @@ class MemoryDialog(QDialog):
         self.summary = QLabel("Читаю память процесса...")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
+        self.progress = TaskProgress("Проверка памяти и подписей модулей")
+        layout.addWidget(self.progress)
+        self.bridge.message.connect(self.summary.setText)
+        self.bridge.finished.connect(self._read_finished)
 
         tabs = QTabWidget()
         regions = QWidget()
@@ -195,12 +201,12 @@ class MemoryDialog(QDialog):
         self.filter = QComboBox()
         self.filter.addItems(FILTERS)
         self.filter.currentIndexChanged.connect(lambda _: self._fill_regions())
-        refresh = QPushButton("Обновить")
-        refresh.clicked.connect(self.start)
+        self.refresh = QPushButton("Обновить")
+        self.refresh.clicked.connect(self.start)
         row.addWidget(QLabel("Показать:"))
         row.addWidget(self.filter)
         row.addStretch()
-        row.addWidget(refresh)
+        row.addWidget(self.refresh)
         box.addLayout(row)
         self.regions_tree = _tree(
             ["Адрес", "Размер", "Права", "Тип", "Состояние", "Оценка", "Причина", "Файл"],
@@ -260,29 +266,43 @@ class MemoryDialog(QDialog):
         _text_dialog(self, os.path.basename(path), "\n".join(lines),
                      folder=path if os.path.exists(path) else "")
 
+    def _read_finished(self):
+        self.progress.finish()
+        self.refresh.setEnabled(True)
+
     def start(self) -> None:
-        if self._reader is not None and self._reader.is_alive():
+        if not self.refresh.isEnabled():
             return
+        self.refresh.setEnabled(False)
         self.summary.setText("Читаю память процесса...")
+        self.progress.start()
         self._reader = threading.Thread(target=self._job, daemon=True)
         self._reader.start()
 
     def _job(self) -> None:
         from service import toolviews
-        report = toolviews.memory_report(self.pid, self.name, self.created)
-        self.bridge.report.emit(report)
-        if report.modules:
-            memdeep.assess_modules(report.modules)  # подписи модулей: долго
-            self.bridge.modules.emit(report)
+        try:
+            report = toolviews.memory_report(self.pid, self.name, self.created)
+            self.bridge.report.emit(report)
+            if report.modules:
+                memdeep.assess_modules(report.modules)
+                self.bridge.modules.emit(report)
+        except Exception as error:
+            self.bridge.message.emit(f"Не удалось завершить проверку памяти. {error}")
+        finally:
+            self.bridge.finished.emit()
 
     def _on_report(self, report) -> None:
         self.report = report
         self.summary.setText(report.summary() + (" (32-разрядный процесс)" if report.wow64 else ""))
         self._fill_regions()
-        self._fill_modules(checking=True)
+        self._fill_modules(checking=bool(report.modules))
+        if report.modules:
+            self.summary.setText(self.summary.text() + " Проверяю подписи модулей…")
 
     def _on_modules(self, report) -> None:
         if report is self.report:
+            self.summary.setText(report.summary() + (" (32-разрядный процесс)" if report.wow64 else ""))
             self._fill_modules(checking=False)
 
     def _fill_regions(self) -> None:
@@ -350,11 +370,17 @@ class InjectionScanDialog(QDialog):
         self.bridge.progress.connect(self._on_progress)
         self.bridge.finished.connect(self._on_finished)
 
-        layout = QVBoxLayout(self)
-        self.status = QLabel("")
+        self._failure = ""
+        self._batch_error = ""
+        layout = cards.layout(self, "Память процессов")
+        self.status = QLabel("Получаю список процессов…")
         self.bridge.message.connect(self.status.setText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Поиск внедрения кода")
+        layout.addWidget(self.progress)
+        self.bridge.batch.connect(self._on_batch)
+        self.progress.start()
         self.tree = _tree(["Процесс", "PID", "Подозрительных", "На проверку", "Приватных X",
                            "RWX", "Главная причина"],
                           [200, 70, 120, 100, 100, 70, 380])
@@ -363,7 +389,7 @@ class InjectionScanDialog(QDialog):
         layout.addWidget(self.tree, 1)
         row = QHBoxLayout()
         self.btn_stop = QPushButton("Остановить")
-        self.btn_stop.clicked.connect(self._cancel.set)
+        self.btn_stop.clicked.connect(self._stop)
         row.addWidget(QLabel("Двойной щелчок или правая кнопка: описание процесса и "
                              "действия (карта памяти, завершить, сканер)."))
         row.addStretch()
@@ -373,26 +399,39 @@ class InjectionScanDialog(QDialog):
         self._found = 0
         threading.Thread(target=self._job, daemon=True).start()
 
+    def _stop(self):
+        self._cancel.set()
+        self.btn_stop.setEnabled(False)
+        self.status.setText("Останавливаю проверку…")
+
+    def _on_batch(self, message: str):
+        if not self._cancel.is_set():
+            self.status.setText(message)
+            self.progress.process_update(message)
+
     def _job(self) -> None:
+        try:
+            self._scan()
+        except Exception as error:
+            self._failure = f"Проверка прервана. {error}"
+        finally:
+            self.bridge.finished.emit()
+
+    def _scan(self):
         from service import toolclient, toolviews
         if toolclient.available("process.memory_batch"):
-            try:
-                data = toolviews.process_batch(maps=True, cancel=self._cancel)
-                for index, row in enumerate(data["items"], 1):
-                    report = toolviews.memory_from_data(row["result"])
-                    report.exe = row["exe"]
-                    report.created = row["created"]
-                    report.broker_counts = row.get("counts")
-                    self.bridge.progress.emit(index, data["total"], report)
-                self._batch_error = (f"Частичная проверка: {len(data['items'])}/{data['total']}."
-                                     if data["incomplete"] else "")
-                errors = sum(bool(row["result"].get("error")) for row in data["items"])
-                if errors:
-                    self._batch_error += f" Недоступно или с ошибкой: {errors} процессов."
-            except (OSError, ValueError) as error:
-                self._batch_error = str(error)
-            finally:
-                self.bridge.finished.emit()
+            data = toolviews.process_batch(maps=True, cancel=self._cancel, say=self.bridge.batch.emit)
+            for index, row in enumerate(data["items"], 1):
+                report = toolviews.memory_from_data(row["result"])
+                report.exe = row["exe"]
+                report.created = row["created"]
+                report.broker_counts = row.get("counts")
+                self.bridge.progress.emit(index, data["total"], report)
+            self._batch_error = (f"Частичная проверка: {len(data['items'])}/{data['total']}."
+                                 if data["incomplete"] else "")
+            errors = sum(bool(row["result"].get("error")) for row in data["items"])
+            if errors:
+                self._batch_error += f" Недоступно или с ошибкой: {errors} процессов."
             return
         if not self.procs:
             self.procs = all_processes()
@@ -410,12 +449,16 @@ class InjectionScanDialog(QDialog):
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             for i, report in enumerate(pool.map(work, self.procs), 1):
+                if report is None:
+                    break
                 self.bridge.progress.emit(i, len(self.procs), report)
-        self.bridge.finished.emit()
 
     def _on_progress(self, done: int, total: int, report) -> None:
-        self.status.setText(f"Проверено процессов: {done} из {total}. "
-                            f"С признаками внедрения: {self._found}")
+        self._done = done
+        if not self._cancel.is_set() and (self.progress.maximum() == 0 or done >= self.progress.value()):
+            self.progress.advance(done, total)
+            self.status.setText(f"Проверено процессов: {done} из {total}. "
+                                f"С признаками внедрения: {self._found}")
         if report is None or report.error:
             return
         suspicious = [r for r in report.regions if r.level == "suspicious"]
@@ -441,14 +484,18 @@ class InjectionScanDialog(QDialog):
         self.tree.addTopLevelItem(item)
 
     def _on_finished(self) -> None:
+        self.progress.finish()
         self.btn_stop.setEnabled(False)
         self.tree.sortItems(2, Qt.SortOrder.DescendingOrder)
         prefix = "Остановлено" if self._cancel.is_set() else "Готово"
+        if self._failure:
+            self.status.setText(self._failure)
+            return
         self.status.setText(
-            f"{prefix}. Процессов с подозрительными регионами: {self._found}, всего в списке: "
+            f"{prefix}. Проверено процессов: {self._done}. С подозрительными регионами: {self._found}, всего в списке: "
             f"{self.tree.topLevelItemCount()}. Жёлтые строки чаще всего нормальны (JIT, "
              "переходники); оранжевые стоит открыть и проверить.")
-        if getattr(self, "_batch_error", ""):
+        if self._batch_error:
             self.status.setText(self.status.text() + "\n" + self._batch_error)
 
     def _open(self, item, _column=0) -> None:

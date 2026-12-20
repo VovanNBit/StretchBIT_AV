@@ -1,5 +1,12 @@
+from unittest.mock import Mock
+
+import pytest
+
 from networkmonitor.connections import Conn, analyze, is_external
+from networkmonitor.dns_etw import DnsQuery
 from networkmonitor.ioc import load_ip_blocklist
+from networkmonitor.tls import ClientHello, TlsEvent
+
 
 def conn(**kw):
     base = dict(pid=1, name="app.exe", exe=r"C:\Program Files\App\app.exe",
@@ -70,6 +77,71 @@ def test_system_ioc_and_ja3_are_not_whitelisted(tmp_path):
         "IOC", "DOMAIN", "SNI", "JA3"}
 
 
+# Синтетическая зона, метка воспроизводит все четыре признака из сообщения пользователя.
+DGA_HOST = "sdmntprsouthcentralus.example"
+
+
+@pytest.fixture
+def host_monitor(tmp_path, monkeypatch):
+    events = []
+    mon = _monitor(tmp_path, events)
+    observed = Mock()
+    monkeypatch.setattr("scanner.risk.process", observed)
+    monkeypatch.setattr("networkmonitor.netmon.STORY.contacted", Mock())
+    monkeypatch.setattr(mon, "_process", lambda pid: ("System", "", 100.))
+    monkeypatch.setattr(mon, "_signature", lambda exe: ("", False))
+    monkeypatch.setattr(mon, "excluded", lambda exe: False)
+    return mon, events, observed
+
+
+def _observe_host(mon, pid=4, name="System", exe=""):
+    mon._on_dns(DnsQuery(150., pid, DGA_HOST, source="etw", process_name=name,
+                         process_exe=exe, process_created=100., identity_status="captured"))
+    mon._on_tls(TlsEvent(151., pid, name, exe, "192.0.2.1:443", ClientHello(DGA_HOST, "abc", "")))
+    mon._flush()
+
+
+def test_system_dga_is_only_a_host_observation(host_monitor):
+    mon, events, observed = host_monitor
+    _observe_host(mon)
+    assert [kind for kind, _ in events] == ["dns", "tls"]
+    for _, (row,) in events:
+        assert row.pid == 4 and row.level == "info" and "DGA" in row.verdict
+        assert "8 согласных подряд" in row.verdict
+    observed.assert_not_called()
+
+
+def test_system_dga_does_not_hide_later_feed_matches(host_monitor):
+    mon, events, observed = host_monitor
+    _observe_host(mon)
+    mon._domains[DGA_HOST] = "test-feed"
+    _observe_host(mon)
+    mon._ja3["abc"] = "test-family"
+    _observe_host(mon)
+    alerts = [event for kind, event in events if kind == "alert"]
+    assert [a.rule for a in alerts] == ["DOMAIN", "SNI", "JA3"]
+    assert all(a.level == "critical" and a.pid == 4 for a in alerts)
+    assert observed.call_count == 3
+
+
+@pytest.mark.parametrize("pid,name", [(12345, "System"), (4, "other.exe")])
+def test_dga_requires_system_identity_for_info(host_monitor, pid, name):
+    mon, events, observed = host_monitor
+    _observe_host(mon, pid, name)
+    alerts = [event for kind, event in events if kind == "alert"]
+    assert [(a.rule, a.level) for a in alerts] == [("DGA", "warning")] * 2
+    assert observed.call_count == 2
+
+
+def test_system_dga_never_overrides_file_detection(host_monitor, monkeypatch):
+    mon, events, _ = host_monitor
+    monkeypatch.setattr(mon, "_verdict", lambda exe: "test detection" if exe else "")
+    _observe_host(mon, exe="sample.exe")
+    alerts = [event for kind, event in events if kind == "alert"]
+    assert len(alerts) == 2
+    assert all(a.level == "critical" and "test detection" in a.detail for a in alerts)
+
+
 def test_processes_without_exe_do_not_merge_by_name():
     from networkmonitor.beacon import BeaconDetector, MIN_EVENTS
     detector = BeaconDetector()
@@ -82,7 +154,6 @@ def test_processes_without_exe_do_not_merge_by_name():
 
 def test_dns_pair_limit_and_expiry_keep_both_indexes_consistent(tmp_path, monkeypatch):
     from networkmonitor import netmon
-    from networkmonitor.dns_etw import DnsQuery
 
     mon = netmon.NetworkMonitor(tmp_path, tmp_path, tmp_path, lambda *_: None,
                                 watch_dns=False, watch_tls=False)

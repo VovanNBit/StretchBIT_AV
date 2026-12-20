@@ -230,28 +230,82 @@ def test_support_controls_are_admin_only_and_disabled(app):
     page.set_debug(True)
     assert not page.group_support.isHidden()
     assert not page.chk_support_extra.isEnabled()
-    assert not page.btn_support_send.isEnabled()
-    assert not page.btn_support_vpn.isEnabled()
-    assert page.btn_support_vpn.isHidden()
+    assert not page.chk_support_vpn.isEnabled()
+    assert not hasattr(page, "btn_support_send") and not hasattr(page, "btn_support_vpn")
+    assert support.optional_scopes() == {}
     assert cfg.secure("support/extra") and cfg.secure("support/vpn")
 
 
 def test_extra_consent_explained_before_enabling(app, monkeypatch):
     from ui.pages import SettingsPage
     cfg.set_("support/extra", False)
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)  # без сетевого транспорта
+    monkeypatch.setattr("ui.access.temporary", lambda key: key == "settings")
     page = SettingsPage()
-    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)  # только проверка будущего обработчика
+    page.set_debug(True)
     seen = []
     monkeypatch.setattr(QMessageBox, "question",
                         lambda parent, title, text, *a: seen.append(text) or QMessageBox.StandardButton.No)
-    page._support_toggle(True)
-    assert support.EXTRA_DETAILS in seen and not cfg.get("support/extra")
+    page.chk_support_extra.click()
+    assert support.EXTRA_DETAILS in seen[0] and support.REPORTS_URL in seen[0]
+    assert not cfg.get("support/extra")
     monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
-    page._support_toggle(True)
-    assert cfg.get("support/extra") and not page.btn_support_vpn.isHidden()
-    assert not cfg.get("support/vpn")  # отдельное согласие не следует из общего
-    page._support_toggle(False)
+    page.chk_support_extra.click()
+    assert cfg.get("support/extra") and page.chk_support_vpn.isEnabled()
+    assert support.optional_scopes() == {"extra": "extra"}
+    page.chk_support_vpn.click()
+    assert support.optional_scopes() == {"extra": "extra", "vpn": "extra+vpn"}
+    page.chk_support_extra.click()
     assert not cfg.get("support/extra") and not cfg.get("support/vpn")
+    assert not page.chk_support_vpn.isEnabled() and not support.optional_scopes()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: page.set_debug(False) or QMessageBox.StandardButton.Yes)
+    page.chk_support_extra.click()
+    assert not cfg.get("support/extra")
+
+
+def test_optional_report_needs_consent_and_leaves_no_queue(monkeypatch, tmp_path):
+    cfg.set_("support/extra", True)
+    cfg.set_("support/vpn", False)
+    monkeypatch.setattr(support.datadirs, "LOGS", tmp_path)
+    monkeypatch.setattr(support.datadirs, "APP_CACHE", tmp_path / "cache")
+    with pytest.raises(PermissionError), support.prepare_optional_report("extra"):
+        pytest.fail("транспорт выключен")
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
+    for denied in ("essential", "crash", "vpn", "invalid"):
+        with pytest.raises(PermissionError), support.prepare_optional_report(denied):
+            pytest.fail("нет отдельного согласия")
+    cfg.set_("support/vpn", True)
+    for kind, expected in (("vpn", "extra+vpn"), ("extra", "extra")):
+        with support.prepare_optional_report(kind) as (url, scope, report):
+            assert url == "https://reports.example.org/api/v1/reports/" and scope == expected
+            with zipfile.ZipFile(report) as data:
+                assert set(data.namelist()) == {"manifest.json", "events.jsonl"}
+                assert json.loads(data.read("manifest.json"))["kind"] == kind
+        assert not report.exists()
+
+
+def test_revoking_consent_while_preparing_discards_report(monkeypatch):
+    collected = []
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
+    cfg.set_("support/extra", True)
+
+    def revoke(path, kind):
+        collected.append(path)
+        path.touch()
+        cfg.set_("support/extra", False)
+
+    monkeypatch.setattr(support, "collect", revoke)
+    with pytest.raises(PermissionError), support.prepare_optional_report("extra"):
+        pytest.fail("согласие отозвано")
+    assert len(collected) == 1 and not collected[0].exists()
+
+
+def test_vpn_summary_drops_unrelated_or_malformed_records(tmp_path):
+    record = {"time": 1, "component": "vpn", "level": "ERROR"}
+    rows = [record, dict(record, component="app"), dict(record, component=[]),
+            dict(record, time=True), dict(record, level={})]
+    (tmp_path / support.FILES["vpn"]).write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    assert support.records(tmp_path, "vpn") == [record]
 
 
 def test_watchdog_offers_report_before_recovery_without_restart(monkeypatch):

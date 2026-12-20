@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from processmanager.colors import text_color
+from ui.widgets import TaskProgress
 from recovery import activity
 from usbguard import repair
 from usbguard.scan import DriveReport, add_program_verdicts, removable_drives, scan_drive, \
@@ -115,6 +116,8 @@ class UsbWindow(QMainWindow):
         self.status = QLabel("Выберите накопитель и нажмите «Проверить»")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Операция с USB-накопителем")
+        layout.addWidget(self.progress)
 
         self.tree = QTreeWidget()
         # путь и подробности — в «Описании» (двойной щелчок или правая кнопка)
@@ -179,8 +182,15 @@ class UsbWindow(QMainWindow):
         self._update_buttons()
         self.status.setText(f"Проверяю {data[0][:2]}...")
         self.tree.clear()
-        threading.Thread(target=lambda: self.bridge.done.emit(check_drive(*data)),
-                         daemon=True).start()
+
+        def inspect():
+            try:
+                report = check_drive(*data)
+            except Exception as error:
+                report = DriveReport(*data, error=str(error))
+            self.bridge.done.emit(report)
+
+        threading.Thread(target=inspect, daemon=True).start()
 
     def _on_done(self, report: DriveReport) -> None:
         self._busy = False
@@ -203,6 +213,10 @@ class UsbWindow(QMainWindow):
         self._update_buttons()
 
     def _update_buttons(self) -> None:
+        if self._busy:
+            self.progress.start()
+        else:
+            self.progress.finish()
         has_drive = self.drives.count() > 0 and not self._busy
         fixable = bool(self.report and any(f.fix for f in self.report.findings))
         self.btn_check.setEnabled(has_drive)

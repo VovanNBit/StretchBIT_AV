@@ -21,7 +21,7 @@ from scanner.hashing import load_all_signatures
 from scanner.whitelist import trusted_hashes
 from ui.access import ToolAdminButton
 from ui.textutil import elide
-from ui.widgets import SortItem, make_tree
+from ui.widgets import SortItem, TaskProgress, make_tree
 from quarantine import NeedAdmin
 
 SIG_DIR = Path(__file__).resolve().parent.parent / "signatures"
@@ -59,6 +59,8 @@ class Bridge(QObject):
     entries = Signal(object)
     updated = Signal(str)
     progress = Signal(str)
+    count = Signal(int, int)
+    failed = Signal(str)
     done = Signal(object)
 
 
@@ -192,6 +194,10 @@ class AutorunsWindow(QMainWindow):
         root = QWidget()
         layout = QVBoxLayout(root)
         layout.addLayout(self._build_toolbar())
+        self.progress = TaskProgress("Проверка автозапуска")
+        layout.addWidget(self.progress)
+        self.bridge.count.connect(self.progress.advance)
+        self.bridge.failed.connect(self._scan_failed)
 
         self.main_tabs = QTabWidget()
         self.reg_tabs = QTabWidget()
@@ -333,13 +339,25 @@ class AutorunsWindow(QMainWindow):
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
+        self.progress.start()
         self.btn_scan.setEnabled(False)
         self.scan_details_btn.setEnabled(False)
         self.statusBar().showMessage("Собираю записи автозапуска...")
         self._thread = threading.Thread(target=self._scan_job, daemon=True)
         self._thread.start()
 
+    def _scan_failed(self, error: str):
+        self.progress.finish()
+        self.btn_scan.setEnabled(True)
+        self.statusBar().showMessage(f"Проверка автозапуска прервана. {error}")
+
     def _scan_job(self) -> None:
+        try:
+            self._collect_and_check()
+        except Exception as error:
+            self.bridge.failed.emit(str(error))
+
+    def _collect_and_check(self):
         entries, notes = collect_all(self.bridge.progress.emit)
         notes = [f"Окно пользователя: {note}" for note in notes]
         from service import toolclient, toolviews
@@ -366,8 +384,11 @@ class AutorunsWindow(QMainWindow):
         ctx = Context(load_all_signatures(SIG_DIR), get_rules("all"), trusted_hashes())
         # файлы проверяются в рабочих процессах (интерфейс не тормозит), подписи — здесь
         exes = sorted({e.exe for e in entries if e.exe and os.path.isfile(e.exe)})
-        for path, reason, error in scan_pool.check_files(exes, ctx.signatures, ctx.rules,
-                                                         ctx.whitelist, cancel=self._stop):
+        total = len(exes) + len(entries)
+        results = scan_pool.check_files(exes, ctx.signatures, ctx.rules, ctx.whitelist, cancel=self._stop)
+        for index, (path, reason, error) in enumerate(results, 1):
+            if index == 1 or index % 10 == 0 or index == len(exes):
+                self.bridge.count.emit(index, total)
             ctx.verdicts[path] = "" if error is not None else reason or ""
 
         def work(e: Entry) -> None:
@@ -385,7 +406,8 @@ class AutorunsWindow(QMainWindow):
             for done, future in enumerate(as_completed(futures), 1):
                 future.result()
                 self.bridge.updated.emit(futures[future].key)
-                if done % 20 == 0:
+                if done == 1 or done % 10 == 0 or done == len(entries):
+                    self.bridge.count.emit(len(exes) + done, total)
                     self.bridge.progress.emit(f"Проверено записей: {done}/{len(entries)}")
         self.bridge.done.emit(notes)
 
@@ -411,6 +433,7 @@ class AutorunsWindow(QMainWindow):
             self._update_buttons()
 
     def on_done(self, notes: list[str]) -> None:
+        self.progress.finish()
         self.btn_scan.setEnabled(True)
         counts = {level: sum(1 for e in self.entries.values() if e.level == level)
                   for level in LEVELS}

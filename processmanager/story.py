@@ -205,7 +205,7 @@ def show(parent, pid: int, text: str | None = None) -> None:
     )
     body = render(pid) if text is None else text
     dialog = QDialog(parent)
-    dialog.setWindowTitle(f"Что делал процесс (PID {pid})")
+    dialog.setWindowTitle(f"Сведения о активности процесса (PID {pid})")
     dialog.resize(980, 620)
     box = QVBoxLayout(dialog)
     view = QPlainTextEdit(body)
@@ -214,7 +214,7 @@ def show(parent, pid: int, text: str | None = None) -> None:
     box.addWidget(view, 1)
     row = QHBoxLayout()
     copy = QPushButton("Копировать")
-    copy.clicked.connect(lambda: QApplication.clipboard().setText(body))
+    copy.clicked.connect(lambda: QApplication.clipboard().setText(view.toPlainText()))
     row.addWidget(copy)
     if text is None:
         again = QPushButton("Обновить")

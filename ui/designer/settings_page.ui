@@ -7,233 +7,208 @@
    <layout class="QHBoxLayout" name="layout139"><property name="spacing"><number>10</number></property>
     <item><widget class="QLabel" name="lblTitle"><property name="text"><string>Настройки</string></property></widget></item>
     <item><spacer name="spacer138"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-    <item><widget class="QPushButton" name="btnGeneral"><property name="text"><string>Вернуться к общим настройкам</string></property></widget></item>
+    <item><widget class="QLabel" name="badgeAccess"><property name="text"><string>Режим администратора</string></property></widget></item>
    </layout>
    </item>
    <item><widget class="QWidget" name="generalPanel">
-   <layout class="QVBoxLayout" name="layout106"><property name="spacing"><number>12</number></property>
-    <item><widget class="QFrame" name="cardWindow">
-    <layout class="QVBoxLayout" name="layout90"><property name="spacing"><number>10</number></property>
-     <item>
-     <layout class="QHBoxLayout" name="layout87"><property name="spacing"><number>10</number></property>
-      <item><widget class="QLabel" name="titleWindow"><property name="text"><string>Оформление</string></property></widget></item>
-      <item><spacer name="spacer86"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      <item><widget class="QLabel" name="badgeTheme"><property name="text"><string></string></property></widget></item>
-     </layout>
-     </item>
-     <item><widget class="QComboBox" name="cmbTheme">
-     <item><property name="text"><string>Системная</string></property></item>
-     <item><property name="text"><string>Светлая</string></property></item>
-     <item><property name="text"><string>Тёмная</string></property></item>
-     </widget></item>
-     <item><widget class="QFrame" name="themeLine"></widget></item>
-     <item>
-     <layout class="QHBoxLayout" name="layout89"><property name="spacing"><number>10</number></property>
-      <item><widget class="QCheckBox" name="chkOnTop"><property name="text"><string>Поверх всех окон</string></property></widget></item>
-      <item><spacer name="spacer88"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      <item><widget class="QLabel" name="hintTheme"><property name="text"><string>Изменения применяются сразу.</string></property></widget></item>
-     </layout>
-     </item>
-    </layout>
-    </widget></item>
-    <item>
-    <layout class="QHBoxLayout" name="layout105" stretch="1,1"><property name="spacing"><number>14</number></property>
-     <item><widget class="QFrame" name="cardLogin">
-     <layout class="QVBoxLayout" name="layout96"><property name="spacing"><number>12</number></property>
-      <item>
-      <layout class="QHBoxLayout" name="layout92"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="titleLogin"><property name="text"><string>Режим администратора</string></property></widget></item>
-       <item><spacer name="spacer91"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QLabel" name="iconLock"><property name="text"><string></string></property></widget></item>
-      </layout>
-      </item>
-      <item><widget class="QLabel" name="hintLogin"><property name="text"><string>Управление защитой, запуском программы, расписанием проверок и ограничениями доступа.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QLabel" name="hintAuth"><property name="text"><string>Для входа понадобится пароль программы или подтверждение Windows.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><spacer name="spacer93"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      <item>
-      <layout class="QHBoxLayout" name="layout95"><property name="spacing"><number>10</number></property>
-       <item><widget class="QPushButton" name="btnAdvanced"><property name="text"><string>Войти в режим администратора</string></property></widget></item>
-       <item><spacer name="spacer94"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      </layout>
-      </item>
-     </layout>
-     </widget></item>
-     <item><widget class="QFrame" name="cardSupport">
-     <layout class="QVBoxLayout" name="layout102"><property name="spacing"><number>12</number></property>
-      <item>
-      <layout class="QHBoxLayout" name="layout98"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="titleSupport"><property name="text"><string>Сведения для разработчика</string></property></widget></item>
-       <item><spacer name="spacer97"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QLabel" name="badgeZip"><property name="text"><string>ZIP</string></property></widget></item>
-      </layout>
-      </item>
-      <item><widget class="QLabel" name="lblSupport"><property name="text"><string></string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QLabel" name="hintPrivacy"><property name="text"><string>Архив останется на компьютере. Программа не отправляет его автоматически.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><spacer name="spacer99"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      <item>
-      <layout class="QHBoxLayout" name="layout101"><property name="spacing"><number>10</number></property>
-       <item><widget class="QPushButton" name="btnCollectInfo"><property name="text"><string>Собрать сведения о программе</string></property></widget></item>
-       <item><spacer name="spacer100"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      </layout>
-      </item>
-     </layout>
-     </widget></item>
-    </layout>
-    </item>
-    <item><widget class="QFrame" name="cardReset">
-    <layout class="QVBoxLayout" name="layout104"><property name="spacing"><number>10</number></property>
-     <item><widget class="QLabel" name="titlecardReset"><property name="text"><string>Сброс настроек</string></property></widget></item>
-     <item>
-     <layout class="QHBoxLayout" name="layout103" stretch="1,0"><property name="spacing"><number>10</number></property>
-      <item><widget class="QLabel" name="hintReset"><property name="text"><string>Для возврата к исходным настройкам нужны права администратора StretchBIT.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QPushButton" name="btnReset"><property name="text"><string>Сбросить настройки…</string></property></widget></item>
-     </layout>
-     </item>
-    </layout>
-    </widget></item>
-   </layout>
-   </widget></item>
-   <item><widget class="QWidget" name="adminPanel">
-   <layout class="QVBoxLayout" name="layout137"><property name="spacing"><number>12</number></property>
-    <item>
-    <layout class="QHBoxLayout" name="layout135" stretch="1,1"><property name="spacing"><number>14</number></property>
-     <item><widget class="QGroupBox" name="groupStartup">
-     <layout class="QVBoxLayout" name="layout107"><property name="spacing"><number>10</number></property>
-      <item><widget class="QLabel" name="titlegroupStartup"><property name="text"><string>Запуск и доступ</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkAutostart"><property name="toolTip"><string>Пользовательский GUI запускается при входе в Windows; права службы и launcher не передаются окну.</string></property><property name="text"><string>Запускать окно программы вместе с Windows</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkBlockExit"><property name="text"><string>Запретить закрытие программы</string></property><property name="toolTip"><string>Пункт «Выход» в меню значка в трее неактивен, закрытие окна сворачивает программу в трей. Завершить её можно только через диспетчер задач Windows.</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkPrivilegedLauncher"><property name="visible"><bool>false</bool></property><property name="text"><string>Брокер системных операций включён как часть фонового ядра</string></property></widget></item>
-      <item><widget class="QLabel" name="lblLauncherWarning"><property name="visible"><bool>false</bool></property><property name="wordWrap"><bool>true</bool></property><property name="text"><string>Окна работают от пользователя; системный токен GUI не выдаётся.</string></property></widget></item>
-      <item><widget class="QFrame" name="startupLine"></widget></item>
-     </layout>
-     </widget></item>
-     <item><widget class="QGroupBox" name="groupSchedule">
-     <layout class="QVBoxLayout" name="layout115"><property name="spacing"><number>10</number></property>
-      <item>
-      <layout class="QHBoxLayout" name="layout109"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="titleSchedule"><property name="text"><string>Плановая проверка</string></property></widget></item>
-       <item><spacer name="spacer108"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QLabel" name="badgeSchedule"><property name="text"><string></string></property></widget></item>
-      </layout>
-      </item>
-      <item><widget class="QCheckBox" name="chkSchedule"><property name="toolTip"><string>За 10 минут до начала появится предупреждение: можно сохранить работу в игре или тяжёлой программе, отложить проверку на час или пропустить её.</string></property><property name="text"><string>Проверять компьютер по расписанию</string></property></widget></item>
-      <item>
-      <layout class="QHBoxLayout" name="layout111"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="kind"><property name="text"><string>Проверка</string></property></widget></item>
-       <item><spacer name="spacer110"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QComboBox" name="cmbScheduleKind" /></item>
-      </layout>
-      </item>
-      <item>
-      <layout class="QHBoxLayout" name="layout113"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="period"><property name="text"><string>Расписание</string></property></widget></item>
-       <item><spacer name="spacer112"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QComboBox" name="cmbSchedulePeriod" /></item>
-       <item><widget class="QTimeEdit" name="timeSchedule"><property name="displayFormat"><string>HH:mm</string></property></widget></item>
-      </layout>
-      </item>
-      <item><widget class="QLabel" name="lblScheduleNext"><property name="text"><string></string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><spacer name="spacer114"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-     </layout>
-     </widget></item>
-    </layout>
-    </item>
-    <item>
-    <layout class="QHBoxLayout" name="layout136" stretch="1,1"><property name="spacing"><number>14</number></property>
-     <item><widget class="QGroupBox" name="groupScan">
-     <layout class="QVBoxLayout" name="layout128"><property name="spacing"><number>10</number></property>
-      <item><widget class="QLabel" name="titlegroupScan"><property name="text"><string>Параметры проверки</string></property></widget></item>
-      <item>
-      <layout class="QHBoxLayout" name="layout124"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="mode"><property name="text"><string>Режим сканирования</string></property></widget></item>
-       <item><spacer name="spacer123"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QComboBox" name="cmbScanMode" /></item>
-      </layout>
-      </item>
-      <item><widget class="QCheckBox" name="chkEcoresOnly"><property name="text"><string>Только E-ядра</string></property></widget></item>
-      <item><widget class="QFrame" name="guardLine"></widget></item>
-      <item><widget class="QCheckBox" name="chkDecoys"><property name="toolTip"><string>Вместе с защитой файлов в «Документах» и «Изображениях» создаются защищённые системные папки с файлами-приманками. Если программа начнёт их менять, она будет приостановлена как шифровальщик.</string></property><property name="text"><string>Ловушки для шифровальщиков</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLaunchGuard"><property name="toolTip"><string>Каждая запущенная программа сразу проверяется; пока файл проверяется, процесс приостановлен. Работает вместе с защитой файлов.</string></property><property name="text"><string>Контроль запуска программ</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkStealerGuard"><property name="toolTip"><string>Следит, кто открывает пароли, cookies и ключи браузеров, сеанс Telegram, токены Discord и кошельки. Чужая неподписанная программа приостанавливается. Работает вместе с защитой файлов.</string></property><property name="text"><string>Защита от стилеров (похитителей паролей)</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkAmsi"><property name="toolTip"><string>Windows передаёт программе скрипты PowerShell, VBScript и JScript и макросы Office перед выполнением — уже расшифрованными. Вредоносные блокируются. Нужны права администратора: в системе регистрируется провайдер AMSI. Работает вместе с защитой файлов.</string></property><property name="text"><string>Проверка скриптов перед выполнением (AMSI)</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkPsLog"><property name="toolTip"><string>PowerShell сам пишет блоки скриптов в журнал событий (ETW, событие 4104). Программа проверяет их так же, как AMSI: если скрипт отключил AMSI изнутри, его всё равно видно. Остановить уже выполняющийся скрипт нельзя; попытка отключить AMSI — процесс завершается. Нужны права администратора.</string></property><property name="text"><string>Журнал скриптов PowerShell (событие 4104)</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkPsLogAll"><property name="toolTip"><string>Без этого PowerShell записывает только подозрительные блоки. Включается политика Windows EnableScriptBlockLogging (с откатом в журнале действий). Блоки скриптов попадают и в журнал событий Windows — вместе с тем, что в них написано (например, пароли в командах).</string></property><property name="text"><string>Записывать все блоки скриптов (политика Windows)</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkMemWatch"><property name="toolTip"><string>Ловит внедрение кода в уже запущенные программы: поток, созданный одной программой в другой (сразу, нужны права администратора), и новую исполняемую память (раз в минуту). Память такого процесса проверяется правилами YARA. Работает вместе с защитой файлов.</string></property><property name="text"><string>Наблюдение за памятью процессов (внедрение кода)</string></property></widget></item>
-      <item><widget class="QLabel" name="hintRevocation"><property name="text"><string>Проверка отзыва сертификатов включена всегда.</string></property></widget></item>
-      <item><widget class="QWidget" name="moreScan">
-      <layout class="QVBoxLayout" name="layout122"><property name="spacing"><number>9</number></property>
+     <layout class="QVBoxLayout" name="generalLayout"><property name="spacing"><number>12</number></property>
+      <item><widget class="QFrame" name="cardWindow">
+      <layout class="QVBoxLayout" name="layout90"><property name="spacing"><number>10</number></property>
        <item>
-       <layout class="QHBoxLayout" name="layout117"><property name="spacing"><number>10</number></property>
-        <item><widget class="QLabel" name="captionThreshold"><property name="text"><string>Порог эвристики PE (баллы):</string></property></widget></item>
-        <item><spacer name="spacer116"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-        <item><widget class="QSpinBox" name="spnThreshold"><property name="minimum"><number>1</number></property><property name="maximum"><number>20</number></property><property name="value"><number>7</number></property></widget></item>
+       <layout class="QHBoxLayout" name="layout87"><property name="spacing"><number>10</number></property>
+        <item><widget class="QLabel" name="titleWindow"><property name="text"><string>Оформление</string></property></widget></item>
+        <item><spacer name="spacer86"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+        <item><widget class="QLabel" name="badgeTheme"><property name="text"><string></string></property></widget></item>
        </layout>
        </item>
+       <item><widget class="QComboBox" name="cmbTheme">
+       <item><property name="text"><string>Системная</string></property></item>
+       <item><property name="text"><string>Светлая</string></property></item>
+       <item><property name="text"><string>Тёмная</string></property></item>
+       </widget></item>
+       <item><widget class="QFrame" name="themeLine"></widget></item>
        <item>
-       <layout class="QHBoxLayout" name="layout119"><property name="spacing"><number>10</number></property>
-        <item><widget class="QLabel" name="captionWorkers"><property name="text"><string>Потоков при сканировании памяти:</string></property></widget></item>
-        <item><spacer name="spacer118"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-        <item><widget class="QSpinBox" name="spnWorkers"><property name="minimum"><number>1</number></property><property name="maximum"><number>8</number></property><property name="value"><number>4</number></property></widget></item>
+       <layout class="QHBoxLayout" name="layout89"><property name="spacing"><number>10</number></property>
+        <item><widget class="QCheckBox" name="chkOnTop"><property name="text"><string>Поверх всех окон</string></property></widget></item>
+        <item><spacer name="spacer88"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+        <item><widget class="QLabel" name="hintTheme"><property name="text"><string>Изменения применяются сразу.</string></property></widget></item>
        </layout>
        </item>
-       <item>
-       <layout class="QHBoxLayout" name="layout121"><property name="spacing"><number>10</number></property>
-        <item><widget class="QLabel" name="captionInterval"><property name="text"><string>Обновление диспетчера процессов (сек):</string></property></widget></item>
-        <item><spacer name="spacer120"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-        <item><widget class="QSpinBox" name="spnInterval"><property name="minimum"><number>1</number></property><property name="maximum"><number>10</number></property><property name="value"><number>2</number></property></widget></item>
-       </layout>
-       </item>
-       <item><widget class="QLabel" name="lblScanModeHint"><property name="wordWrap"><bool>true</bool></property><property name="text"><string /></property></widget></item>
-       <item><widget class="QLabel" name="lblEcoresHint"><property name="wordWrap"><bool>true</bool></property><property name="text"><string /></property></widget></item>
       </layout>
       </widget></item>
-      <item>
-      <layout class="QHBoxLayout" name="layout126"><property name="spacing"><number>10</number></property>
-       <item><widget class="QPushButton" name="moreSettings"><property name="text"><string>Дополнительные параметры…</string></property></widget></item>
-       <item><spacer name="spacer125"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+      <item><widget class="QFrame" name="cardLogin">
+      <layout class="QVBoxLayout" name="layout96"><property name="spacing"><number>12</number></property>
+       <item>
+       <layout class="QHBoxLayout" name="layout92"><property name="spacing"><number>10</number></property>
+        <item><widget class="QLabel" name="titleLogin"><property name="text"><string>Режим администратора</string></property></widget></item>
+        <item><spacer name="spacer91"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+        <item><widget class="QLabel" name="iconLock"><property name="text"><string></string></property></widget></item>
+       </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="layout95" stretch="1,0">
+         <item><widget class="QLabel" name="hintLogin"><property name="text"><string>Войдите по паролю программы или через Windows, чтобы настроить защиту, расписание и ограничения.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+         <item><widget class="QPushButton" name="btnAdvanced"><property name="text"><string>Войти в режим администратора</string></property></widget></item>
+        </layout>
+       </item>
       </layout>
-      </item>
-      <item><spacer name="spacer127"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+      </widget></item>
+      <item><widget class="QFrame" name="cardReset">
+      <layout class="QVBoxLayout" name="layout104"><property name="spacing"><number>10</number></property>
+       <item><widget class="QLabel" name="titlecardReset"><property name="text"><string>Сброс настроек</string></property></widget></item>
+       <item>
+       <layout class="QHBoxLayout" name="layout103" stretch="1,0"><property name="spacing"><number>10</number></property>
+        <item><widget class="QLabel" name="hintReset"><property name="text"><string>Для возврата к исходным настройкам нужны права администратора StretchBIT.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+        <item><widget class="QPushButton" name="btnReset"><property name="text"><string>Сбросить настройки…</string></property></widget></item>
+       </layout>
+       </item>
+      </layout>
+      </widget></item>
      </layout>
-     </widget></item>
-     <item><widget class="QGroupBox" name="groupLocks">
-     <layout class="QVBoxLayout" name="layout134"><property name="spacing"><number>10</number></property>
+   </widget></item>
+   <item><widget class="QWidget" name="adminPanel">
+     <layout class="QVBoxLayout" name="adminLayout"><property name="spacing"><number>12</number></property>
       <item>
-      <layout class="QHBoxLayout" name="layout130"><property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="titleLocks"><property name="text"><string>Ограничения доступа</string></property></widget></item>
-       <item><spacer name="spacer129"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-       <item><widget class="QLabel" name="badgeLocks"><property name="text"><string></string></property></widget></item>
+      <layout class="QHBoxLayout" name="layout135" stretch="1,1"><property name="spacing"><number>14</number></property>
+       <item><widget class="QGroupBox" name="groupStartup">
+       <layout class="QVBoxLayout" name="layout107"><property name="spacing"><number>10</number></property>
+        <item><widget class="QLabel" name="titlegroupStartup"><property name="text"><string>Запуск и выход</string></property></widget></item>
+        <item><widget class="QCheckBox" name="chkAutostart"><property name="toolTip"><string>Пользовательский GUI запускается при входе в Windows; права службы и launcher не передаются окну.</string></property><property name="text"><string>Запускать окно программы вместе с Windows</string></property></widget></item>
+        <item><widget class="QCheckBox" name="chkBlockExit"><property name="text"><string>Запретить закрытие программы</string></property><property name="toolTip"><string>Пункт «Выход» в меню значка в трее неактивен, закрытие окна сворачивает программу в трей. Завершить её можно только через диспетчер задач Windows.</string></property></widget></item>
+        <item><widget class="QCheckBox" name="chkPrivilegedLauncher"><property name="visible"><bool>false</bool></property><property name="text"><string>Брокер системных операций включён как часть фонового ядра</string></property></widget></item>
+        <item><widget class="QLabel" name="lblLauncherWarning"><property name="visible"><bool>false</bool></property><property name="wordWrap"><bool>true</bool></property><property name="text"><string>Окна работают от пользователя; системный токен GUI не выдаётся.</string></property></widget></item>
+       </layout>
+       </widget></item>
+       <item><widget class="QGroupBox" name="groupSchedule">
+       <layout class="QVBoxLayout" name="layout115"><property name="spacing"><number>10</number></property>
+        <item>
+        <layout class="QHBoxLayout" name="layout109"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="titleSchedule"><property name="text"><string>Плановая проверка</string></property></widget></item>
+         <item><spacer name="spacer108"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QLabel" name="badgeSchedule"><property name="text"><string></string></property></widget></item>
+        </layout>
+        </item>
+        <item><widget class="QCheckBox" name="chkSchedule"><property name="toolTip"><string>За 10 минут до начала появится предупреждение: можно сохранить работу в игре или тяжёлой программе, отложить проверку на час или пропустить её.</string></property><property name="text"><string>Проверять компьютер по расписанию</string></property></widget></item>
+        <item>
+        <layout class="QHBoxLayout" name="layout111"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="kind"><property name="text"><string>Проверка</string></property></widget></item>
+         <item><spacer name="spacer110"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QComboBox" name="cmbScheduleKind" /></item>
+        </layout>
+        </item>
+        <item>
+        <layout class="QHBoxLayout" name="layout113"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="period"><property name="text"><string>Расписание</string></property></widget></item>
+         <item><spacer name="spacer112"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QComboBox" name="cmbSchedulePeriod" /></item>
+         <item><widget class="QTimeEdit" name="timeSchedule"><property name="displayFormat"><string>HH:mm</string></property></widget></item>
+        </layout>
+        </item>
+        <item><widget class="QLabel" name="lblScheduleNext"><property name="text"><string></string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+        <item><spacer name="spacer114"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+       </layout>
+       </widget></item>
       </layout>
       </item>
-      <item><widget class="QLabel" name="hintLocks"><property name="text"><string>Выберите действия, для которых нужно запрашивать права администратора.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockProtection"><property name="toolTip"><string>Кнопки «Выключить защиту» неактивны. Защита включается при каждом запуске программы.</string></property><property name="text"><string>Запретить выключать защиту файлов</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockNetwork"><property name="toolTip"><string>Кнопка «Выключить мониторинг сети» неактивна. Мониторинг включается при каждом запуске программы.</string></property><property name="text"><string>Запретить выключать мониторинг сети</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockAutoruns"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, пункт в меню трея скрыт.</string></property><property name="text"><string>Запретить инструмент «Сканер автозапуска»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockMemory"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, в диспетчере процессов скрыты карта памяти процесса и поиск внедрения кода.</string></property><property name="text"><string>Запретить инструмент «Память: RWX-регионы и модули»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockUsb"><property name="toolTip"><string>Кнопка на странице «Инструменты» и пункт меню в трее скрыты. Проверка и лечение флешек при подключении работают всегда, пока включена защита.</string></property><property name="text"><string>Запретить инструмент «USB-накопители»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockFileAnalyzer"><property name="toolTip"><string>Страница «Сканирование папки/файла», кнопки быстрой проверки на главной и пункт трея скрыты; файлы из Проводника и перетаскивание не открываются. Защита файлов работает.</string></property><property name="text"><string>Запретить инструмент «Сканирование папки/файла»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockProcessManager"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, кнопка на главной и пункт трея скрыты.</string></property><property name="text"><string>Запретить инструмент «Диспетчер процессов»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockLinkCheck"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Проверка ссылки и файла»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockPasswordLeak"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Проверка пароля по утечкам»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockRestorePoint"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, вкладка «Точки восстановления» в окне проверки системы скрыта.</string></property><property name="text"><string>Запретить инструмент «Создать точку восстановления»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockSfcDism"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, вкладка «Целостность Windows» в окне проверки системы скрыта.</string></property><property name="text"><string>Запретить инструмент «Проверка целостности (SFC/DISM)»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockSystemChecks"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, пункт трея и вкладка «Проверка системы» в окне восстановления скрыты.</string></property><property name="text"><string>Запретить инструмент «Проверка системы»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockDrivers"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Уязвимые драйверы»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockExtensions"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Расширения браузеров»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockVpn"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, окно VPN закрывается.</string></property><property name="text"><string>Запретить инструмент «VPN»</string></property></widget></item>
-      <item><widget class="QCheckBox" name="chkLockJournal"><property name="toolTip"><string>Вкладка «Действия» (журнал и отмена действий) и кнопка журнала на главной скрыты. Карантин, белый список и исключения остаются.</string></property><property name="text"><string>Запретить инструмент «Журнал действий и откат»</string></property></widget></item>
-      <item>
-      <layout class="QHBoxLayout" name="layout132"><property name="spacing"><number>10</number></property>
-       <item><widget class="QPushButton" name="moreLocks"><property name="text"><string>Все ограничения…</string></property></widget></item>
-       <item><spacer name="spacer131"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-      </layout>
-      </item>
-      <item><spacer name="spacer133"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
      </layout>
-     </widget></item>
-    </layout>
-    </item>
-   </layout>
+   </widget></item>
+   <item><widget class="QWidget" name="scanPanel">
+     <layout class="QVBoxLayout" name="scanLayout"><property name="spacing"><number>12</number></property>
+      <item><widget class="QGroupBox" name="groupScan">
+      <layout class="QVBoxLayout" name="layout128"><property name="spacing"><number>10</number></property>
+       <item><widget class="QLabel" name="titlegroupScan"><property name="text"><string>Параметры проверки</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkDecoys"><property name="toolTip"><string>Вместе с защитой файлов в «Документах» и «Изображениях» создаются защищённые системные папки с файлами-приманками. Если программа начнёт их менять, она будет приостановлена как шифровальщик.</string></property><property name="text"><string>Ловушки для шифровальщиков</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkLaunchGuard"><property name="toolTip"><string>Каждая запущенная программа сразу проверяется; пока файл проверяется, процесс приостановлен. Работает вместе с защитой файлов.</string></property><property name="text"><string>Контроль запуска программ</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkStealerGuard"><property name="toolTip"><string>Следит, кто открывает пароли, cookies и ключи браузеров, сеанс Telegram, токены Discord и кошельки. Чужая неподписанная программа приостанавливается. Работает вместе с защитой файлов.</string></property><property name="text"><string>Защита от стилеров (похитителей паролей)</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkAmsi"><property name="toolTip"><string>Windows передаёт программе скрипты PowerShell, VBScript и JScript и макросы Office перед выполнением — уже расшифрованными. Вредоносные блокируются. Нужны права администратора: в системе регистрируется провайдер AMSI. Работает вместе с защитой файлов.</string></property><property name="text"><string>Проверка скриптов перед выполнением (AMSI)</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkPsLog"><property name="toolTip"><string>PowerShell сам пишет блоки скриптов в журнал событий (ETW, событие 4104). Программа проверяет их так же, как AMSI: если скрипт отключил AMSI изнутри, его всё равно видно. Остановить уже выполняющийся скрипт нельзя; попытка отключить AMSI — процесс завершается. Нужны права администратора.</string></property><property name="text"><string>Журнал скриптов PowerShell (событие 4104)</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkPsLogAll"><property name="toolTip"><string>Без этого PowerShell записывает только подозрительные блоки. Включается политика Windows EnableScriptBlockLogging (с откатом в журнале действий). Блоки скриптов попадают и в журнал событий Windows — вместе с тем, что в них написано (например, пароли в командах).</string></property><property name="text"><string>Записывать все блоки скриптов (политика Windows)</string></property></widget></item>
+       <item><widget class="QCheckBox" name="chkMemWatch"><property name="toolTip"><string>Ловит внедрение кода в уже запущенные программы: поток, созданный одной программой в другой (сразу, нужны права администратора), и новую исполняемую память (раз в минуту). Память такого процесса проверяется правилами YARA. Работает вместе с защитой файлов.</string></property><property name="text"><string>Наблюдение за памятью процессов (внедрение кода)</string></property></widget></item>
+       <item><widget class="QLabel" name="hintRevocation"><property name="text"><string>Проверка отзыва сертификатов включена всегда.</string></property></widget></item>
+       <item>
+       <layout class="QHBoxLayout" name="layout126"><property name="spacing"><number>10</number></property>
+        <item><widget class="QPushButton" name="moreSettings"><property name="text"><string>Дополнительные параметры…</string></property></widget></item>
+        <item><spacer name="spacer125"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+       </layout>
+       </item>
+       <item><widget class="QWidget" name="moreScan">
+       <layout class="QVBoxLayout" name="layout122"><property name="spacing"><number>9</number></property>
+        <item>
+        <layout class="QHBoxLayout" name="layout124"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="mode"><property name="text"><string>Режим сканирования</string></property></widget></item>
+         <item><spacer name="spacer123"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QComboBox" name="cmbScanMode" /></item>
+        </layout>
+        </item>
+        <item><widget class="QLabel" name="lblScanModeHint"><property name="wordWrap"><bool>true</bool></property><property name="text"><string /></property></widget></item>
+        <item><widget class="QCheckBox" name="chkEcoresOnly"><property name="text"><string>Только E-ядра</string></property></widget></item>
+        <item><widget class="QLabel" name="lblEcoresHint"><property name="wordWrap"><bool>true</bool></property><property name="text"><string /></property></widget></item>
+        <item><widget class="QFrame" name="guardLine"></widget></item>
+        <item>
+        <layout class="QHBoxLayout" name="layout117"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="captionThreshold"><property name="text"><string>Порог эвристики PE (баллы):</string></property></widget></item>
+         <item><spacer name="spacer116"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QSpinBox" name="spnThreshold"><property name="minimum"><number>1</number></property><property name="maximum"><number>20</number></property><property name="value"><number>7</number></property></widget></item>
+        </layout>
+        </item>
+        <item>
+        <layout class="QHBoxLayout" name="layout119"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="captionWorkers"><property name="text"><string>Потоков при сканировании памяти:</string></property></widget></item>
+         <item><spacer name="spacer118"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QSpinBox" name="spnWorkers"><property name="minimum"><number>1</number></property><property name="maximum"><number>8</number></property><property name="value"><number>4</number></property></widget></item>
+        </layout>
+        </item>
+        <item>
+        <layout class="QHBoxLayout" name="layout121"><property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="captionInterval"><property name="text"><string>Обновление диспетчера процессов (сек):</string></property></widget></item>
+         <item><spacer name="spacer120"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+         <item><widget class="QSpinBox" name="spnInterval"><property name="minimum"><number>1</number></property><property name="maximum"><number>10</number></property><property name="value"><number>2</number></property></widget></item>
+        </layout>
+        </item>
+       </layout>
+       </widget></item>
+      </layout>
+      </widget></item>
+     </layout>
+   </widget></item>
+   <item><widget class="QWidget" name="locksPanel">
+     <layout class="QVBoxLayout" name="locksLayout"><property name="spacing"><number>12</number></property>
+      <item><widget class="QGroupBox" name="groupLocks">
+      <layout class="QVBoxLayout" name="layout134"><property name="spacing"><number>10</number></property>
+       <item>
+       <layout class="QHBoxLayout" name="layout130"><property name="spacing"><number>10</number></property>
+        <item><widget class="QLabel" name="titleLocks"><property name="text"><string>Ограничения доступа</string></property></widget></item>
+        <item><spacer name="spacer129"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+        <item><widget class="QLabel" name="badgeLocks"><property name="text"><string></string></property></widget></item>
+       </layout>
+       </item>
+       <item><widget class="QLabel" name="hintLocks"><property name="text"><string>Выберите действия, для которых нужно запрашивать права администратора.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+       <item><layout class="QGridLayout" name="lockGrid"><property name="spacing"><number>12</number></property>
+        <item row="0" column="0"><widget class="QCheckBox" name="chkLockProtection"><property name="toolTip"><string>Кнопки «Выключить защиту» неактивны. Защита включается при каждом запуске программы.</string></property><property name="text"><string>Запретить выключать защиту файлов</string></property></widget></item>
+        <item row="1" column="0"><widget class="QCheckBox" name="chkLockNetwork"><property name="toolTip"><string>Кнопка «Выключить мониторинг сети» неактивна. Мониторинг включается при каждом запуске программы.</string></property><property name="text"><string>Запретить выключать мониторинг сети</string></property></widget></item>
+        <item row="2" column="0"><widget class="QCheckBox" name="chkLockAutoruns"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, пункт в меню трея скрыт.</string></property><property name="text"><string>Запретить инструмент «Сканер автозапуска»</string></property></widget></item>
+        <item row="3" column="0"><widget class="QCheckBox" name="chkLockMemory"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, в диспетчере процессов скрыты карта памяти процесса и поиск внедрения кода.</string></property><property name="text"><string>Запретить инструмент «Память: RWX-регионы и модули»</string></property></widget></item>
+        <item row="4" column="0"><widget class="QCheckBox" name="chkLockUsb"><property name="toolTip"><string>Кнопка на странице «Инструменты» и пункт меню в трее скрыты. Проверка и лечение флешек при подключении работают всегда, пока включена защита.</string></property><property name="text"><string>Запретить инструмент «USB-накопители»</string></property></widget></item>
+        <item row="5" column="0"><widget class="QCheckBox" name="chkLockFileAnalyzer"><property name="toolTip"><string>Страница «Сканирование папки/файла», кнопки быстрой проверки на главной и пункт трея скрыты; файлы из Проводника и перетаскивание не открываются. Защита файлов работает.</string></property><property name="text"><string>Запретить инструмент «Сканирование папки/файла»</string></property></widget></item>
+        <item row="6" column="0"><widget class="QCheckBox" name="chkLockProcessManager"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, кнопка на главной и пункт трея скрыты.</string></property><property name="text"><string>Запретить инструмент «Диспетчер процессов»</string></property></widget></item>
+        <item row="7" column="0"><widget class="QCheckBox" name="chkLockLinkCheck"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Проверка ссылки и файла»</string></property></widget></item>
+        <item row="0" column="1"><widget class="QCheckBox" name="chkLockPasswordLeak"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Проверка пароля по утечкам»</string></property></widget></item>
+        <item row="1" column="1"><widget class="QCheckBox" name="chkLockRestorePoint"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, вкладка «Точки восстановления» в окне проверки системы скрыта.</string></property><property name="text"><string>Запретить инструмент «Создать точку восстановления»</string></property></widget></item>
+        <item row="2" column="1"><widget class="QCheckBox" name="chkLockSfcDism"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, вкладка «Целостность Windows» в окне проверки системы скрыта.</string></property><property name="text"><string>Запретить инструмент «Проверка целостности (SFC/DISM)»</string></property></widget></item>
+        <item row="3" column="1"><widget class="QCheckBox" name="chkLockSystemChecks"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, пункт трея и вкладка «Проверка системы» в окне восстановления скрыты.</string></property><property name="text"><string>Запретить инструмент «Проверка системы»</string></property></widget></item>
+        <item row="4" column="1"><widget class="QCheckBox" name="chkLockDrivers"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Уязвимые драйверы»</string></property></widget></item>
+        <item row="5" column="1"><widget class="QCheckBox" name="chkLockExtensions"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна.</string></property><property name="text"><string>Запретить инструмент «Расширения браузеров»</string></property></widget></item>
+        <item row="6" column="1"><widget class="QCheckBox" name="chkLockVpn"><property name="toolTip"><string>Кнопка на странице «Инструменты» неактивна, окно VPN закрывается.</string></property><property name="text"><string>Запретить инструмент «VPN»</string></property></widget></item>
+        <item row="7" column="1"><widget class="QCheckBox" name="chkLockJournal"><property name="toolTip"><string>Вкладка «Действия» (журнал и отмена действий) и кнопка журнала на главной скрыты. Карантин, белый список и исключения остаются.</string></property><property name="text"><string>Запретить инструмент «Журнал действий и откат»</string></property></widget></item>
+       </layout></item>
+      </layout>
+      </widget></item>
+     </layout>
+   </widget></item>
+   <item><widget class="QWidget" name="diagnosticsPanel">
+     <layout class="QVBoxLayout" name="diagnosticsLayout"><property name="spacing"><number>12</number></property>
+
+     </layout>
    </widget></item>
    <item><spacer name="spacer140"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
   </layout>

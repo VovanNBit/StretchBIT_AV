@@ -1,19 +1,22 @@
 """Безопасные технические сводки и заглушка отправки.
 
-Нет HTTP-клиента, URL, очереди и фоновой отправки. Сырые журналы никогда не
+Нет HTTP-клиента, очереди и фоновой отправки. Сырые журналы никогда не
 передаются этому интерфейсу: только фиксированная схема без свободного текста.
 """
 import json
 import logging
 import platform
 import re
+import tempfile
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import appinfo
 import datadirs
 
+REPORTS_URL = "https://reports.example.org/api/v1/reports/"
 SENDING_AVAILABLE = False  # включение требует реализации транспорта и новой EULA
 MAX_BYTES = 2 * 2**20
 MAX_RECORDS = 5000
@@ -28,15 +31,13 @@ EXTRA_DETAILS = (
     "известные SHA-256 файлов. Включаются также обычные события, не только ошибки.\n\n"
     "Не передаются сырые строки app.log, тексты команд, содержимое файлов, имена и пути, "
     "имя пользователя/компьютера, IP/MAC, URL, ключи, снимки и комментарии. "
-    "VPN-диагностика не включается без отдельного согласия.\n\n"
-    "Сейчас отправка не подключена; никаких сетевых запросов или очереди нет.")
+    "VPN-диагностика не включается без отдельного согласия.")
 VPN_DETAILS = (
     "Версия и издание StretchBIT, версия/разрядность Windows. Отдельная диагностика VPN: "
     "время события, уровень и числовой код/тип ошибки (если известны), "
     "известные SHA-256 файлов. Только техническая сводка из отдельного журнала.\n\n"
     "Без сырых строк VPN-ядер, серверов, IP, доменов, истории посещений, профилей, "
-    "подписок, UUID, паролей, токенов, маршрутов и конфигураций.\n\n"
-    "Сейчас отправка не подключена.")
+    "подписок, UUID, паролей, токенов, маршрутов и конфигураций.")
 
 
 def summary(record: logging.LogRecord) -> dict:
@@ -70,15 +71,17 @@ def valid_record(raw) -> dict | None:
     if not isinstance(raw, dict):
         return None
     stamp = raw.get("time")
-    if not isinstance(stamp, int) or not 0 <= stamp < 2**40:
+    if type(stamp) is not int or not 0 <= stamp < 2**40:
         return None
     result = {"time": stamp, "component": raw.get("component"), "level": raw.get("level")}
+    if not isinstance(result["component"], str) or not isinstance(result["level"], str):
+        return None
     if result["component"] not in COMPONENTS | {"other"} or result["level"] not in LEVELS.values():
         return None
-    if raw.get("error") in ERRORS | {"Error"}:
+    if isinstance(raw.get("error"), str) and raw["error"] in ERRORS | {"Error"}:
         result["error"] = raw["error"]
     code = raw.get("code")
-    if isinstance(code, int) and 0 <= code < 2**32:
+    if type(code) is int and 0 <= code < 2**32:
         result["code"] = code
     hashes = raw.get("sha256")
     if isinstance(hashes, list):
@@ -105,7 +108,7 @@ def records(folder: Path, kind: str) -> list[dict]:
                 if value is not None:
                     if kind == "essential" and value["level"] not in ("ERROR", "CRITICAL"):
                         continue
-                    if kind != "vpn" and value["component"] == "vpn":
+                    if (kind == "vpn") != (value["component"] == "vpn"):
                         continue
                     out.append(value)
     except OSError:
@@ -130,6 +133,17 @@ def crash_frames(folders) -> list[dict]:
             if frame:
                 frames.append({"line": frame["line"], "sha256": frame["sha256"]})
     return frames[-64:]
+
+
+def optional_scopes() -> dict[str, str]:
+    """Допустимые пары kind и scope для API. Не дают права на сетевую передачу."""
+    from ui import settings as cfg
+    if not SENDING_AVAILABLE or not cfg.get("support/extra"):
+        return {}
+    scopes = {"extra": "extra"}
+    if cfg.get("support/vpn"):
+        scopes["vpn"] = "extra+vpn"
+    return scopes
 
 
 def collect(target: Path, kind: str = "essential") -> dict:
@@ -158,7 +172,6 @@ def collect(target: Path, kind: str = "essential") -> dict:
                            "arch": manifest["arch"]}
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    import tempfile
     import os
     fd, name = tempfile.mkstemp(prefix="sbit-report-", suffix=".part", dir=target.parent)
     os.close(fd)
@@ -178,6 +191,20 @@ def collect(target: Path, kind: str = "essential") -> dict:
         tmp.unlink(missing_ok=True)
         raise
     return manifest
+
+
+@contextmanager
+def prepare_optional_report(kind: str):
+    """На время вызова готовит URL и поля scope/report, без HTTP и постоянной очереди."""
+    scope = optional_scopes().get(kind)
+    if not scope:
+        raise PermissionError("Автоматическая диагностика этого вида не разрешена.")
+    with tempfile.TemporaryDirectory(prefix="stretchbit-report-") as folder:
+        report = Path(folder) / "report.zip"
+        collect(report, kind)
+        if optional_scopes().get(kind) != scope:
+            raise PermissionError("Согласие на диагностику отозвано.")
+        yield REPORTS_URL, scope, report
 
 
 def request_send(kind: str = "essential") -> str:

@@ -306,7 +306,7 @@ class ProtectJournalPage(QWidget):
             actions.append(("Открыть в сканере", lambda d: self.analyze.emit(path)))
         if r.get("story"):
             from processmanager import story
-            actions.append(("Что делал процесс", lambda d: story.show(d, r.get("pid", 0),
+            actions.append(("Сведения о активности процесса", lambda d: story.show(d, r.get("pid", 0),
                                                                      r["story"])))
         show_details(self, "Журнал защиты: описание", rows, actions)
 

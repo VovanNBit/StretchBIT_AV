@@ -23,8 +23,6 @@ def main() -> int:
         "или потеря питания. Потеря связи со службой сама по себе не означает падение GUI.\n\n"
         "Сервер отправки пока не подключён. Можно сохранить отчёт локально; "
         "это окно показал сторож, а не повторный запуск программы.")
-    send = box.addButton("Отправить crash-report", QMessageBox.ButtonRole.ActionRole)
-    send.setEnabled(False)
     save = box.addButton("Сохранить отчёт…", QMessageBox.ButtonRole.AcceptRole)
     box.addButton("Не сейчас", QMessageBox.ButtonRole.RejectRole)
     box.exec()

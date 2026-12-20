@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from analyzer import strings as strmod
 from processmanager.colors import text_color
+from ui.widgets import TaskProgress
 
 COLUMNS = ["Смещение", "Вид", "Категория", "Строка"]
 MARK = (255, 255, 170)
@@ -113,6 +114,8 @@ class StringsTab(QWidget):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Поиск строк")
+        layout.addWidget(self.progress)
 
         self.model = StringsModel()
         self.table = QTableView()
@@ -158,16 +161,18 @@ class StringsTab(QWidget):
         self._cancel = cancel = threading.Event()
         self._request += 1
         if self._path is None:
+            self.progress.finish()
             self.status.setText("")
             return
         request, path, min_len = self._request, self._path, self.min_len.value()
+        self.progress.start()
         self.status.setText("Ищу строки во всём файле...")
 
         def work():
             try:
                 found, note = strmod.extract(
                     path, min_len, cancel, lambda text: self._bridge.progress.emit(request, text))
-            except (OSError, ValueError) as e:
+            except Exception as e:
                 found, note = [], f"Не удалось прочитать файл: {e}"
             self._bridge.done.emit(request, found, note)
 
@@ -176,6 +181,7 @@ class StringsTab(QWidget):
     def _on_done(self, request: int, found, note: str) -> None:
         if request != self._request:
             return
+        self.progress.finish()
         self.model.all = found
         self._note = note
         self.apply_filter()

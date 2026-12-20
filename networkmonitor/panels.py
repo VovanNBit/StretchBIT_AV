@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from networkmonitor import firewall
 from ui.textutil import elide
+from ui.widgets import TaskProgress
 
 MAX_ROWS = 3000
 LEVEL_COLOR = {"critical": QColor("red"), "warning": QColor("darkorange"),
@@ -21,7 +22,7 @@ LEVEL_COLOR = {"critical": QColor("red"), "warning": QColor("darkorange"),
 
 class NetBridgeSignals(QObject):
     done = Signal(str, bool)      # сообщение, успех
-    rules = Signal(object)
+    rules = Signal(object, object, str)
 
 
 def _table(columns: list[tuple[str, int]]) -> QTableWidget:
@@ -151,7 +152,7 @@ class _RecordsPanel(QWidget):
         self.table.setRowCount(0)
 
     def _visible(self, r) -> bool:
-        if self.only_flagged.isChecked() and not r.level:
+        if self.only_flagged.isChecked() and r.level not in ("warning", "critical"):
             return False
         text = self.filter.text().strip().lower()
         return not text or any(text in v.lower() for v in self.values(r))
@@ -314,6 +315,9 @@ class BlockPanel(QWidget):
                              "и отменяется оттуда. Нужны права администратора.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Чтение правил брандмауэра")
+        layout.addWidget(self.progress)
+        self._refresh_again = False
         self.table = _table(self.COLUMNS)
         layout.addWidget(self.table, 1)
 
@@ -344,8 +348,7 @@ class BlockPanel(QWidget):
         for w in (self.system_filter, self.system_search, self.system_status, self.system_table):
             w.setVisible(on)
         if on:
-            self.system_rules = firewall.list_system_rules()
-            self._fill_system()
+            self.refresh()
 
     def _fill_system(self) -> None:
         mode, query = self.system_filter.currentIndex(), self.system_search.text().lower()
@@ -375,11 +378,30 @@ class BlockPanel(QWidget):
             "менять их — в «Мониторе брандмауэра Защитника Windows» (wf.msc).")
 
     def refresh(self) -> None:
+        if not self.progress.isHidden():
+            self._refresh_again = True
+            return
         self.status.setText("Читаю правила брандмауэра...")
-        threading.Thread(target=lambda: self.bridge.rules.emit(firewall.list_rules()),
-                         daemon=True).start()
+        self.progress.start()
+        include_system = self.chk_system.isChecked()
 
-    def _show(self, rules) -> None:
+        def read():
+            try:
+                rules = firewall.list_rules()
+                system = firewall.list_system_rules() if include_system else []
+            except Exception as error:
+                self.bridge.rules.emit([], [], str(error) or type(error).__name__)
+            else:
+                self.bridge.rules.emit(rules, system, "")
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _show(self, rules, system, error) -> None:
+        self.progress.finish()
+        if self._refresh_again:
+            self._refresh_again = False
+            self.refresh()
+            return
         self.rules = rules
         self.table.setRowCount(0)
         for r in rules:
@@ -390,9 +412,10 @@ class BlockPanel(QWidget):
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
                 self.table.setItem(row, col, item)
-        self.status.setText(f"Блокировок программы: {len(rules)}")
+        self.status.setText(f"Не удалось прочитать правила. {error}" if error else
+                            f"Блокировок программы: {len(rules)}")
+        self.system_rules = system
         if self.chk_system.isChecked():
-            self.system_rules = firewall.list_system_rules()
             self._fill_system()
 
     def _block_ip(self) -> None:

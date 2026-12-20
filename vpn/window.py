@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from analyzer.fileops import human_size
 from recovery import activity
 from ui import settings as cfg
+from ui.widgets import TaskProgress
 from vpn import backends, profiles
 import re
 
@@ -208,6 +209,8 @@ class DirectAppsDialog(QDialog):
         layout.addWidget(self.table, 1)
         self.status = _label("Ищу программы...", "hint")
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Поиск приложений")
+        layout.addWidget(self.progress)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -216,6 +219,7 @@ class DirectAppsDialog(QDialog):
         if DirectAppsDialog._cache is not None:
             self._on_found(DirectAppsDialog._cache)
         else:
+            self.progress.start()
             threading.Thread(target=self._discover, daemon=True).start()
 
     def _discover(self) -> None:
@@ -229,6 +233,7 @@ class DirectAppsDialog(QDialog):
 
     def _on_found(self, found) -> None:
         from vpn import apps
+        self.progress.finish()
         DirectAppsDialog._cache = found
         known = {os.path.normcase(a.path) for a in found}
         for path in self.chosen - known:  # добавленные вручную раньше
@@ -349,6 +354,8 @@ class VpnWindow(QDialog):
         self._routing_next = time.monotonic() + 30  # первая проверка ссылок — через 30 с
         self.root = QVBoxLayout(self)
         self.root.setContentsMargins(0, 0, 0, 0)
+        self.progress = TaskProgress("Подключение и проверка сети")
+        self.root.addWidget(self.progress)
         self._build()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
@@ -1088,11 +1095,22 @@ class VpnWindow(QDialog):
         backend = self.backend
         return bool(backend) and backend.state in (backends.CONNECTED, backends.CONNECTING)
 
+    def _sync_progress(self):
+        state = self.backend.state if self.backend else backends.DISCONNECTED
+        checking = any(not button.isEnabledTo(self) for button in
+                       (self.ping_btn, self.probe_btn, self.leak_btn, self.netdiag_btn))
+        busy = checking or state in (backends.CONNECTING, backends.DISCONNECTING)
+        if busy and self.progress.isHidden():
+            self.progress.start()
+        elif not busy and not self.progress.isHidden():
+            self.progress.finish()
+
     def _tick(self) -> None:
         if not hasattr(self, "connect_btn"):
             return
         backend = self.backend
         state = backend.state if backend else backends.DISCONNECTED
+        self._sync_progress()
         text, color = STATE_TEXT[state]
         busy = state in (backends.CONNECTED, backends.CONNECTING)
         self.state_label.setText(f"● {text}")
@@ -1376,17 +1394,23 @@ class VpnWindow(QDialog):
         if not targets:
             return
         self.ping_btn.setEnabled(False)
+        self._sync_progress()
         self.ping_btn.setText("Проверяю...")
 
         def job():
-            results = leaks.ping_all([p.server for p in targets])
-            self.bridge.pings.emit([(f"{p.name}|{p.server}", ms)
-                                    for p, ms in zip(targets, results, strict=True)])
+            try:
+                results = leaks.ping_all([p.server for p in targets])
+                rows = [(f"{p.name}|{p.server}", ms) for p, ms in zip(targets, results, strict=True)]
+            except Exception:
+                self.bridge.log.emit("Не удалось проверить серверы.")
+                rows = []
+            self.bridge.pings.emit(rows)
 
         threading.Thread(target=job, daemon=True, name="vpn-ping").start()
 
     def _on_pings(self, results) -> None:
         self.ping_btn.setEnabled(True)
+        self._sync_progress()
         self.ping_btn.setText("Проверить серверы")
         self._pings = dict(results)
         alive = [ms for _, ms in results if ms is not None]
@@ -1418,6 +1442,7 @@ class VpnWindow(QDialog):
                                                     "только программы с прокси.")
             return
         self.leak_btn.setEnabled(False)
+        self._sync_progress()
         self.leak_btn.setText("Проверяю...")
         ip_mode = str(cfg.get("vpn/ip_mode") or "ipv4")
 
@@ -1435,6 +1460,7 @@ class VpnWindow(QDialog):
         from toolbox.windows import info_dialog
         from vpn import leaks
         self.leak_btn.setEnabled(True)
+        self._sync_progress()
         self.leak_btn.setText("Проверить утечки DNS и IPv6")
         bad = [f.title for f in found if f.level == leaks.BAD]
         text = "Проверка утечек: " + ("; ".join(bad) if bad else "утечек не найдено")
@@ -1450,12 +1476,17 @@ class VpnWindow(QDialog):
             hosts.insert(0, (own, own))
         route = checks.route_for(self.backend)
         self.probe_btn.setEnabled(False)
+        self._sync_progress()
         self.probe_btn.setText("Проверяю...")
 
         def job():
             from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(6) as pool:
-                results = list(pool.map(lambda h: (h[0], checks.probe(h[1], route)), hosts))
+            try:
+                with ThreadPoolExecutor(6) as pool:
+                    results = list(pool.map(lambda h: (h[0], checks.probe(h[1], route)), hosts))
+            except Exception:
+                self.bridge.log.emit("Не удалось проверить отклик.")
+                results = []
             self.bridge.probes.emit(results)
 
         threading.Thread(target=job, daemon=True).start()
@@ -1465,6 +1496,7 @@ class VpnWindow(QDialog):
         if not hasattr(self, "probe_table"):
             return
         self.probe_btn.setEnabled(True)
+        self._sync_progress()
         self.probe_btn.setText("Проверить отклик")
         self.probe_table.setRowCount(0)
         for name, r in results:
@@ -1563,6 +1595,7 @@ class VpnWindow(QDialog):
         """Проверка в фоне: соединения ждут до 3 с, список фильтров WFP — несколько секунд."""
         from diag import features
         self.netdiag_btn.setEnabled(False)
+        self._sync_progress()
         self.netdiag_btn.setText("Проверяю...")
         features.begin("vpn.netdiag")
         connected = bool(self.backend and self.backend.state == backends.CONNECTED)
@@ -1582,6 +1615,7 @@ class VpnWindow(QDialog):
         from toolbox.windows import info_dialog
         from vpn import netdiag
         self.netdiag_btn.setEnabled(True)
+        self._sync_progress()
         self.netdiag_btn.setText(NETDIAG_TITLE)
         bad = [f.title for f in found if f.level == netdiag.BAD]
         features.end_if_active("vpn.netdiag", True, problems=len(bad))

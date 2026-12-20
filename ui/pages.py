@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QProgressBar, QPushButton, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
-    QToolTip, QVBoxLayout, QWidget,
+    QTabBar, QToolTip, QVBoxLayout, QWidget,
 )
 
 import appinfo
@@ -340,13 +340,11 @@ class SettingsPage(_UiPage):
     UI_NAME = "settings_page"
     changed = Signal(str, object)  # ключ, новое значение
     advanced_requested = Signal()  # кнопка «Режим администратора»
-    info_collected = Signal(str, str)  # путь к архиву, ошибка («» — успех)
 
     def __init__(self):
         super().__init__()
         ui = self.ui
         self.chk_autostart = child(ui, QCheckBox, "chkAutostart")
-        # «Запуск» и «Плановая проверка» — только после пароля, как «Проверка» и «Запреты»
         self.group_startup = child(ui, QGroupBox, "groupStartup")
         self.group_schedule = child(ui, QGroupBox, "groupSchedule")
         self.group_startup.setVisible(False)
@@ -383,7 +381,7 @@ class SettingsPage(_UiPage):
         self.cmb_schedule_kind.addItems(list(schedule.KINDS.values()))
         self.cmb_schedule_period.addItems(list(schedule.PERIODS.values()))
         self.group_scan = child(ui, QGroupBox, "groupScan")
-        self.group_scan.setVisible(False)  # открывается паролем режима отладки
+        self.group_scan.setVisible(False)
         self.group_locks = child(ui, QGroupBox, "groupLocks")
         self.group_locks.setVisible(False)
         from scanner import cpucores
@@ -398,10 +396,8 @@ class SettingsPage(_UiPage):
         self.lbl_scan_mode = child(ui, QLabel, "lblScanModeHint")
         self.chk_ecores = child(ui, QCheckBox, "chkEcoresOnly")
         self.lbl_ecores = child(ui, QLabel, "lblEcoresHint")
-        ecore_text = ("Если испытываете проблемы с производительностью, включите данный "
-                      "параметр, чтобы все процессы проверки работали только на "
-                      "энергоэффективных ядрах и не отнимали производительные у игр, "
-                      "браузера и других программ. Проверка станет медленнее.")
+        ecore_text = ("Проверка оставит производительные ядра другим программам, "
+                      "но может занять больше времени.")
         if cpucores.efficiency_cpus():
             self.lbl_ecores.setText(ecore_text + " " + cpucores.describe().capitalize() + ".")
         else:
@@ -423,19 +419,27 @@ class SettingsPage(_UiPage):
         self.general_panel = child(ui, QWidget, "generalPanel")
         self.admin_panel = child(ui, QWidget, "adminPanel")
         self._admin = False
-        for panel in (self.general_panel, self.admin_panel):
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(False)
+        ui.layout().insertWidget(1, self.tabs)
+        self.card_login = child(ui, QFrame, "cardLogin")
+        self.diagnostics_panel = child(ui, QWidget, "diagnosticsPanel")
+        self.sections = (self.general_panel, self.admin_panel, child(ui, QWidget, "scanPanel"),
+                         child(ui, QWidget, "locksPanel"), self.diagnostics_panel)
+        for panel, title in zip(self.sections, ("Общие", "Запуск и доступ", "Проверка",
+                                                "Ограничения", "Диагностика"), strict=True):
+            self.tabs.addTab(title)
             panel.layout().setContentsMargins(0, 0, 0, 0)
+        self.tabs.currentChanged.connect(self._show_section)
         for group in (self.group_startup, self.group_schedule, self.group_scan, self.group_locks):
             group.setProperty("section", True)
             group.layout().setSpacing(7)
             group.layout().setContentsMargins(16, 12, 16, 12)
+        self.group_startup.layout().addStretch()
+        self.cmb_scan_mode.setMinimumHeight(36)
         self.theme_picker = ThemePicker(self.cmb_theme, self._label("badgeTheme"))
         child(ui, QFrame, "cardWindow").layout().insertWidget(1, self.theme_picker)
-        self.btn_general = self._button("btnGeneral")
-        self.btn_general.clicked.connect(lambda: self._show_admin(False))
         self._picture("iconLock", "lock")
-        for frame in ("cardLogin", "cardSupport"):
-            child(ui, QFrame, frame).setMinimumHeight(205)
         self.btn_advanced = self._button("btnAdvanced", "shield", True)
         self.btn_advanced.clicked.connect(self.open_admin)
         self._more_scan = child(ui, QWidget, "moreScan")
@@ -444,28 +448,18 @@ class SettingsPage(_UiPage):
         self._more_settings = self._button("moreSettings")
         self._more_settings.setProperty("link", True)
         self._more_settings.clicked.connect(self._toggle_scan_options)
-        self._more_locks = self._button("moreLocks")
-        self._more_locks.setProperty("link", True)
-        self._more_locks.clicked.connect(self._toggle_locks)
-        self._expanded = False
+        for label in (self.lbl_scan_mode, self.lbl_ecores):
+            label.setProperty("role", "hint")
         names = {"lock/protection": "Выключение защиты", "lock/network": "Выключение мониторинга сети"}
         for key, box in self.locks.items():
             original = box.text()
             box.setToolTip(original)
             box.setText(names.get(key, original.removeprefix("Запретить инструмент «").removesuffix("»")))
             box.toggled.connect(self._lock_count)
-        self._update_locks()
         self.chk_ecores.setText("Использовать только энергоэффективные ядра")
         self.lbl_schedule_next.setProperty("role", "hint")
         self.cmb_schedule_period.currentTextChanged.connect(self._update_period)
         self.chk_schedule.toggled.connect(self._update_period)
-        self.lbl_support = self._label("lblSupport")
-        self.lbl_support.setProperty("role", "desc")
-        self.lbl_support.setText("Локальный технический отчёт об ошибках без сырых журналов, "
-                                 "имён и путей файлов, адресов и VPN-профилей.")
-        self.btn_collect = self._button("btnCollectInfo", "box")
-        self.btn_collect.clicked.connect(self.collect_info)
-        self.info_collected.connect(self._on_info_collected)
         self._build_support_group()
         self._all = (self.chk_autostart, self.chk_launcher, self.chk_block_exit,
                      self.chk_on_top, self.cmb_theme, self.spn_threshold,
@@ -509,71 +503,10 @@ class SettingsPage(_UiPage):
         self.btn_reset.clicked.connect(lambda checked=False: self._reset())
         self.set_debug(False)
 
-    def collect_info(self) -> None:
-        """Кнопка «Собрать сведения о программе»: куда сохранить — спросить, собрать в фоне
-        (локально, с явным выбором состава, без запуска ядер VPN)."""
-        from pathlib import Path
-
-        from PySide6.QtCore import QStandardPaths
-        from PySide6.QtWidgets import QFileDialog
-
-        from diag import bundle, features
-        from ui import diagnostic_report
-        options = diagnostic_report.choose(self)
-        if options is None:
-            return
-        folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
-        path, _ = QFileDialog.getSaveFileName(self, "Сохранить сведения о программе",
-                                              str(Path(folder) / bundle.default_name()),
-                                              "Архив ZIP (*.zip)")
-        if not path:
-            return
-        self.btn_collect.setEnabled(False)
-        self.btn_collect.setText("Собираю сведения...")
-        features.begin("settings.collect_info")
-
-        def job():
-            try:
-                diagnostic_report.collect(Path(path), options)
-                features.step("settings.collect_info", "локальный архив сохранён")
-                self.info_collected.emit(path, "")
-            except Exception as e:  # noqa: BLE001 — показать пользователю
-                self.info_collected.emit(path, str(e))
-
-        import threading
-        threading.Thread(target=job, daemon=True, name="collect-info").start()
-
-    def _on_info_collected(self, path: str, error: str) -> None:
-        from diag import features
-        from analyzer import fileops
-        self.btn_collect.setEnabled(True)
-        self.btn_collect.setText("Собрать сведения о программе")
-        features.end_if_active("settings.collect_info", not error, error=error)
-        if error:
-            QMessageBox.warning(self, "Сведения о программе", f"Не удалось собрать архив: {error}")
-            return
-        box = QMessageBox(QMessageBox.Icon.Information, "Сведения о программе",
-                          f"Архив сохранён:\n{path}\n\nПроверьте содержимое перед ручной передачей "
-                          "разработчику. Автоматической отправки нет.", parent=self)
-        show = box.addButton("Показать в проводнике", QMessageBox.ButtonRole.ActionRole)
-        box.addButton(QMessageBox.StandardButton.Ok)
-        box.exec()
-        if box.clickedButton() is show:
-            fileops.show_in_explorer(path)
-
     def _toggle_scan_options(self):
         expand = self._more_scan.isHidden()
         self._more_scan.setVisible(expand)
         self._more_settings.setText("Скрыть параметры" if expand else "Дополнительные параметры…")
-
-    def _toggle_locks(self):
-        self._expanded = not self._expanded
-        self._update_locks()
-
-    def _update_locks(self):
-        for i, box in enumerate(self.locks.values()):
-            box.setVisible(i < 8 or self._expanded)
-        self._more_locks.setText("Свернуть" if self._expanded else "Все ограничения…")
 
     def _lock_count(self):
         total = sum(box.isChecked() for box in self.locks.values())
@@ -586,89 +519,111 @@ class SettingsPage(_UiPage):
     def add_admin_group(self, group: QWidget) -> None:
         """Кнопки пароля используют обработчики DebugPage и в обычной редакции."""
         group.layout().setContentsMargins(0, 0, 0, 0)
-        self.group_startup.layout().addWidget(group)
-        self.group_startup.layout().addStretch()
-        edit = child(group, QPushButton, "btnSetPassword")
-        self.admin_banner = cards.Banner(edit)
-        self.admin_banner.set_state("Режим администратора", "Доступны защищённые настройки и инструменты "
-                                    "StretchBIT.", "info", "shield")
-        self.admin_panel.layout().insertWidget(0, self.admin_banner)
+        panel, layout, _ = cards.card("Пароль программы")
+        layout.addWidget(group)
+        self.admin_panel.layout().insertWidget(0, panel)
+        for btn in group.findChildren(QPushButton):
+            btn.setMinimumHeight(34)
 
     def _build_support_group(self) -> None:
         from diag import support
         self.group_support, layout, _ = cards.card(
             "Дополнительная диагностика", "Отправка недоступна" if not support.SENDING_AVAILABLE else None)
-        row = QHBoxLayout()
-        self.chk_support_extra = QCheckBox("Разрешить отправку дополнительных журналов")
-        self.chk_support_extra.toggled.connect(self._support_toggle)
-        row.addWidget(self.chk_support_extra)
-        row.addStretch()
-        details = QPushButton("Что будет отправляться?")
-        details.setProperty("link", True)
-        details.clicked.connect(lambda: QMessageBox.information(
-            self, "Дополнительная диагностика", support.EXTRA_DETAILS + "\n\n" + support.VPN_DETAILS))
-        row.addWidget(details)
-        layout.addLayout(row)
-        self.btn_support_send = QPushButton("Отправить дополнительные логи")
-        self.btn_support_send.clicked.connect(lambda: self._send_support(False))
-        self.btn_support_send.setVisible(support.SENDING_AVAILABLE)
-        layout.addWidget(self.btn_support_send)
-        self.btn_support_vpn = QPushButton("Отправка логов VPN-клиента")
-        self.btn_support_vpn.clicked.connect(lambda: self._send_support(True))
-        layout.addWidget(self.btn_support_vpn)
-        self.admin_panel.layout().addWidget(self.group_support)
+        hint = cards.label("Отправка отключена. Сводки остаются на компьютере."
+                           if not support.SENDING_AVAILABLE else
+                           f"Разрешённые сводки отправляются автоматически на {support.REPORTS_URL}", "hint", True)
+        layout.addWidget(hint)
+        self.chk_support_extra = QCheckBox("Автоматически отправлять дополнительные технические сводки")
+        self.chk_support_vpn = QCheckBox("Включить отдельную диагностику VPN")
+        for box, kind, details in (
+            (self.chk_support_extra, "extra", support.EXTRA_DETAILS),
+            (self.chk_support_vpn, "vpn", support.VPN_DETAILS),
+        ):
+            row = QHBoxLayout()
+            row.addWidget(box)
+            row.addStretch()
+            more = QPushButton("Состав данных")
+            more.setProperty("link", True)
+            more.setAccessibleName("Состав данных — " + box.text())
+            more.clicked.connect(lambda _, text=details: QMessageBox.information(
+                self, "Дополнительная диагностика", text))
+            row.addWidget(more)
+            layout.addLayout(row)
+            box.clicked.connect(lambda checked, k=kind: self._support_toggle(checked, k))
+        self.diagnostics_panel.layout().addWidget(self.group_support)
 
-    def _support_toggle(self, checked: bool) -> None:
+    def _load_support(self):
         from diag import support
-        allowed = False
-        if checked and support.SENDING_AVAILABLE:
-            allowed = QMessageBox.question(
-                self, "Согласие на дополнительную диагностику", support.EXTRA_DETAILS,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
-        self.chk_support_extra.blockSignals(True)
-        self.chk_support_extra.setChecked(allowed)
-        self.chk_support_extra.blockSignals(False)
-        cfg.set_("support/extra", allowed)
-        if not allowed:
-            cfg.set_("support/vpn", False)
-        self.btn_support_send.setEnabled(allowed and support.SENDING_AVAILABLE)
-        self.btn_support_vpn.setVisible(allowed)
+        enabled = self._admin and support.SENDING_AVAILABLE
+        scopes = support.optional_scopes() if enabled else {}
+        extra = "extra" in scopes
+        self.chk_support_extra.setEnabled(enabled)
+        self.chk_support_extra.setChecked(extra)
+        self.chk_support_vpn.setEnabled(extra)
+        self.chk_support_vpn.setChecked("vpn" in scopes)
 
-    def _send_support(self, vpn: bool) -> None:
+    def _support_toggle(self, checked: bool, kind: str = "extra") -> None:
         from diag import support
-        if not support.SENDING_AVAILABLE or not cfg.get("support/extra"):
-            return  # отключённый UI не является единственной проверкой
-        if vpn:
-            if QMessageBox.question(
-                self, "Отдельное согласие на диагностику VPN", support.VPN_DETAILS,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        from ui import access
+        try:
+            if not self._admin or not support.SENDING_AVAILABLE or not access.temporary("settings"):
                 return
-            cfg.set_("support/vpn", True)
-        QMessageBox.information(self, "Отправка диагностики",
-                                support.request_send("vpn" if vpn else "extra"))
+            if checked:
+                details = support.VPN_DETAILS if kind == "vpn" else support.EXTRA_DETAILS
+                if QMessageBox.question(
+                        self, "Согласие на автоматическую диагностику",
+                        f"Адрес приёма: {support.REPORTS_URL}\n\n{details}",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    return
+                if not self._admin or not support.SENDING_AVAILABLE or not access.temporary("settings"):
+                    return
+                if kind == "vpn" and not cfg.get("support/extra"):
+                    return
+            if kind == "extra":
+                if not checked or not cfg.get("support/extra"):
+                    cfg.set_("support/vpn", False)
+                cfg.set_("support/extra", checked)
+            elif kind == "vpn":
+                cfg.set_("support/vpn", checked)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Дополнительная диагностика", f"Не удалось сохранить выбор. {error}")
+        finally:
+            self._load_support()
 
     def open_admin(self):
         from ui import access
         if self._admin and access.temporary("settings"):
-            self._show_admin(True)
+            self.tabs.setCurrentIndex(1)
         else:
             self.advanced_requested.emit()
 
-    def _show_admin(self, on: bool):
-        on = self._admin and on
-        self.general_panel.setVisible(not on)
-        self.admin_panel.setVisible(on)
-        self.btn_general.setVisible(on)
+    def _show_section(self, index: int):
+        if not self._admin and index != 0:
+            self.tabs.setCurrentIndex(0)
+            return
+        for i, panel in enumerate(self.sections):
+            panel.setVisible(i == index)
 
     def set_debug(self, on: bool) -> None:
         self._admin = on
+        if not on:
+            self.tabs.setCurrentIndex(0)
+            if not self._more_scan.isHidden():
+                self._toggle_scan_options()
+        for i in range(1, self.tabs.count()):
+            self.tabs.setTabVisible(i, on)
+            self.sections[i].setEnabled(on)
         for group in (self.group_startup, self.group_schedule, self.group_scan,
                       self.group_locks, self.group_support):
             group.setVisible(on)
-        self.btn_advanced.setText("Открыть настройки администратора" if on else "Войти в режим администратора")
-        self._show_admin(on)
+        self.tabs.setVisible(on)
+        self._label("badgeAccess").setVisible(on)
+        self.card_login.setVisible(not on)
+        self._load_support()
+        if on:
+            self.tabs.setCurrentIndex(1)
+        self._show_section(self.tabs.currentIndex())
 
     def load_values(self) -> None:
         for widget in self._all:
@@ -710,14 +665,7 @@ class SettingsPage(_UiPage):
         self._lock_count()
         for widget in self._all:
             widget.blockSignals(False)
-        from diag import support
-        self.chk_support_extra.blockSignals(True)
-        self.chk_support_extra.setChecked(cfg.get("support/extra") and support.SENDING_AVAILABLE)
-        self.chk_support_extra.blockSignals(False)
-        self.chk_support_extra.setEnabled(support.SENDING_AVAILABLE)
-        self.btn_support_send.setEnabled(support.SENDING_AVAILABLE and self.chk_support_extra.isChecked())
-        self.btn_support_vpn.setEnabled(support.SENDING_AVAILABLE)
-        self.btn_support_vpn.setVisible(self.chk_support_extra.isChecked())
+        self._load_support()
 
     def _schedule_widgets(self, on: bool) -> None:
         for w in (self.cmb_schedule_kind, self.cmb_schedule_period, self.time_schedule):

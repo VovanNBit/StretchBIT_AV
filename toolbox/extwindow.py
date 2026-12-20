@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from recovery import activity
 from toolbox import extensions as ext_mod
-from ui.widgets import SortItem, make_tree
+from ui.widgets import SortItem, TaskProgress, make_tree
 
 COLORS = {"danger": "#c0392b", "warning": "#d68910", "removed": "#8a8a8a"}
 RISK_TEXT = {"danger": "Опасно", "warning": "Проверить", "ok": "Обычное",
@@ -63,6 +63,8 @@ class ExtensionsWindow(QDialog):
         row.addWidget(self.chk_removed)
         row.addWidget(self.status, 1)
         layout.addLayout(row)
+        self.progress = TaskProgress("Проверка расширений браузеров")
+        layout.addWidget(self.progress)
 
         self.tabs = QTabWidget()
         # причины, папка и ID — в описании (двойной щелчок или правая кнопка → «Описание»)
@@ -96,6 +98,7 @@ class ExtensionsWindow(QDialog):
             self.refresh()
 
     def refresh(self) -> None:
+        self.progress.start()
         self.btn_refresh.setEnabled(False)
         self.status.setText("Читаю профили браузеров...")
 
@@ -108,6 +111,7 @@ class ExtensionsWindow(QDialog):
         threading.Thread(target=job, daemon=True).start()
 
     def _on_done(self, items, sites) -> None:
+        self.progress.finish()
         self.btn_refresh.setEnabled(True)
         if isinstance(items, str):
             self.status.setText(f"Не удалось прочитать: {items}")

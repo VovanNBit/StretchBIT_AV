@@ -12,7 +12,7 @@ from recovery import activity
 from scanner import drivers
 from scanner.driver_advisories import ReviewBatch
 from ui.access import ToolAdminButton
-from ui.widgets import SortItem, make_tree
+from ui.widgets import SortItem, TaskProgress, make_tree
 
 COLORS = {"danger": "#c0392b", "warning": "#d68910"}
 PATH_ROLE = Qt.ItemDataRole.UserRole
@@ -67,6 +67,8 @@ class DriversWindow(QDialog):
         row.addWidget(self.admin_button)
         self.bridge.broker_available.connect(self.admin_button.refresh)
         layout.addLayout(row)
+        self.progress = TaskProgress("Проверка драйверов")
+        layout.addWidget(self.progress)
 
         self.tree = make_tree(["Драйвер", "Версия", "Служба", "Состояние", "Запуск", "Вердикт"],
                               [165, 115, 135, 115, 120, 470], multi=False)
@@ -102,6 +104,7 @@ class DriversWindow(QDialog):
             return
         self._busy = True
         self.btn_scan.setEnabled(False)
+        self.progress.start()
         self.status.setText("Читаю список драйверов...")
 
         def job():
@@ -116,13 +119,13 @@ class DriversWindow(QDialog):
                 found = toolviews.driver_list() if broker else drivers.list_drivers()
                 excluded = drivers.excluded_hashes()
                 reviews = ReviewBatch()
-                for i, d in enumerate(found):
+                for i, d in enumerate(found, 1):
                     if not broker or not d.sha256:
                         drivers.check(d, db, excluded)
                     else:
                         d.excluded = d.sha256 in excluded
                     reviews.review(d)
-                    if i % 20 == 0:
+                    if i == 1 or i % 10 == 0 or i == len(found):
                         self.bridge.progress.emit(i, len(found))
                 self.bridge.done.emit(found, None)
             except Exception as e:
@@ -131,10 +134,12 @@ class DriversWindow(QDialog):
         threading.Thread(target=job, daemon=True).start()
 
     def _on_progress(self, done: int, total: int) -> None:
+        self.progress.advance(done, total)
         self.status.setText(f"Проверяю: {done} из {total}")
 
     def _on_done(self, found, error) -> None:
         self._busy = False
+        self.progress.finish()
         self.btn_scan.setEnabled(True)
         if error:
             self.status.setText(error)

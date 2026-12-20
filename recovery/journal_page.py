@@ -15,6 +15,7 @@ import toolbox.stealerguard  # noqa: F401  (откат разрешений за
 import vpn.dnsguard  # noqa: F401  (откат DNS на время VPN)
 import vpn.killswitch  # noqa: F401  (откат kill switch)
 import vpn.xray  # noqa: F401  (откат системного прокси)
+from ui.widgets import TaskProgress
 from recovery import journal
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -77,6 +78,8 @@ class JournalPage(QWidget):
             "щелчок покажет, что случилось и что сделать.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        self.progress = TaskProgress("Отмена выбранных действий")
+        layout.addWidget(self.progress)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Время", "Действие", "Статус"])
@@ -258,6 +261,7 @@ class JournalPage(QWidget):
     def _undo_broker(self, ids, records, *, legacy_ids=()):
         import threading
         from service import toolclient
+        self.progress.start()
         self._broker_busy = True
         def work():
             result = {"undone": [], "messages": [], "errors": []}
@@ -271,12 +275,13 @@ class JournalPage(QWidget):
                         local=any(records[key].get("where") != "service" for key in legacy_ids))
                     for field in ("undone", "messages", "errors"):
                         result[field].extend(legacy[field])
-            except (OSError, ValueError) as error:
+            except Exception as error:
                 result["errors"].append(str(error))
             self.broker_undone.emit(result, records)
         threading.Thread(target=work, daemon=True).start()
 
     def _broker_undo_done(self, result, records):
+        self.progress.finish()
         self._broker_busy = False
         for key in result["undone"]:
             self.undone.emit(records[key])

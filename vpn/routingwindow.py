@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from analyzer.fileops import human_size
 from recovery import activity
-from ui.widgets import make_table
+from ui.widgets import TaskProgress, make_table
 from vpn import routing, warp
 
 
@@ -57,19 +57,29 @@ def _when(ts: float) -> str:
 class _Job(QObject):
     finished = Signal(object, object)
 
-    def __init__(self, owner: QObject, done):
+    def __init__(self, owner: QWidget, done):
         super().__init__(owner)
+        if not hasattr(owner, "_job_progress"):
+            owner._job_progress = TaskProgress("Обновление данных VPN")
+            owner.layout().addWidget(owner._job_progress)
+            owner._jobs_running = 0
+        owner._jobs_running += 1
+        owner._job_progress.start()
         self._done = done
         self.finished.connect(self._deliver)  # слот объекта в потоке окна — вызов в нём
 
     def _deliver(self, result, error) -> None:
+        owner = self.parent()
+        owner._jobs_running -= 1
+        if not owner._jobs_running:
+            owner._job_progress.finish()
         try:
             self._done(result, error)
         finally:
             self.deleteLater()
 
 
-def run_job(owner: QObject, fn, done) -> None:
+def run_job(owner: QWidget, fn, done) -> None:
     """fn() — в потоке, done(результат, ошибка) — в потоке окна."""
     job = _Job(owner, done)
 

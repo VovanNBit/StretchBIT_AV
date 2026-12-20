@@ -182,7 +182,7 @@ class NetworkMixin:
         a_exe = menu.addAction("Запретить программе выход в сеть")
         a_exe.setEnabled(bool(alert.exe))
         a_kill = menu.addAction("Завершить процесс")
-        a_story = menu.addAction("Что делал процесс (кто запустил, что создал, куда подключался)")
+        a_story = menu.addAction("Сведения о активности процесса")
         a_story.setEnabled(bool(alert.pid))
         a_scan = menu.addAction("Открыть файл программы в сканере")
         a_scan.setEnabled(bool(alert.exe))

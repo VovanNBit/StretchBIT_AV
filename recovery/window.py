@@ -20,7 +20,7 @@ from recovery.assoc_panel import AssocPanel
 from recovery.panels import FindingsPanel, PolicyPanel
 
 from scanner import exclusions
-from ui.widgets import make_tree
+from ui.widgets import TaskProgress, make_tree
 from service import toolclient, toolviews
 
 
@@ -77,6 +77,8 @@ class RecoveryWindow(QMainWindow):
         root = QWidget()
         layout = QVBoxLayout(root)
         layout.addWidget(self._build_admin_banner())
+        self.progress = TaskProgress("Проверка и восстановление системы")
+        layout.addWidget(self.progress)
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_points_tab(), "Точки восстановления")
         self.tabs.addTab(self._build_integrity_tab(), "Целостность Windows")
@@ -116,6 +118,10 @@ class RecoveryWindow(QMainWindow):
 
     def _set_busy(self, busy: bool, message: str = "") -> None:
         self._busy = busy
+        if busy:
+            self.progress.start()
+        else:
+            self.progress.finish()
         for button in self._busy_buttons:
             button.setEnabled(not busy)
         if message:
@@ -290,6 +296,8 @@ class RecoveryWindow(QMainWindow):
         self.output.setReadOnly(True)
         self.output.setFont(self.font())
         self.output.setMaximumBlockCount(5000)
+        self.command_progress = TaskProgress("Проверка целостности Windows")
+        layout.addWidget(self.command_progress)
         layout.addWidget(self.output, 1)
         return tab
 
@@ -311,6 +319,7 @@ class RecoveryWindow(QMainWindow):
                 return
         self.output.clear()
         self._command_pending = True
+        self.command_progress.start()
         self._partial, self._last_progress = "", False
         self.output.appendPlainText(f"> {' '.join(args)}")
         for button in self._cmd_buttons:
@@ -327,7 +336,7 @@ class RecoveryWindow(QMainWindow):
                                       on_start=self._remember_proc)
             else:
                 code = rsys.run_command(args, self.bridge.output.emit, self._remember_proc)
-        except OSError as e:
+        except Exception as e:
             self.bridge.output.emit(f"\nНе удалось запустить команду: {e}\n")
             code = -1
         self.bridge.command_done.emit(code)
@@ -351,7 +360,13 @@ class RecoveryWindow(QMainWindow):
         line = part.strip()
         if not line:
             return
-        progress = bool(PROGRESS_RE.search(line))
+        percent = PROGRESS_RE.search(line)
+        progress = bool(percent)
+        if percent:
+            value = float(percent[0].rstrip("%").replace(",", "."))
+            if 0 <= value <= 100:
+                self.command_progress.advance(round(value * 10), 1000)
+                self.command_progress.setToolTip(percent[0])
         if progress and self._last_progress:  # строки хода работы заменяют друг друга
             cursor = self.output.textCursor()
             cursor.movePosition(QTextCursor.MoveOperation.End)
@@ -366,6 +381,7 @@ class RecoveryWindow(QMainWindow):
 
     def on_command_done(self, code: int) -> None:
         self._add_line(self._partial)
+        self.command_progress.finish()
         self._partial = ""
         self._proc = None
         self._command_pending = False

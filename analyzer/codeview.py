@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from analyzer import disasm
 from analyzer.stringsview import StringsTab
+from ui.widgets import TaskProgress
 from processmanager.colors import text_color
 
 CATEGORY_COLORS = {"decoded": (170, 204, 255), "suspicious": (255, 190, 110),
@@ -230,6 +231,8 @@ class CodeTab(QWidget):
         self.note.setWordWrap(True)
         self.note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.note)
+        self.progress = TaskProgress("Дизассемблирование")
+        layout.addWidget(self.progress)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.edit = CodeEdit()
@@ -256,6 +259,7 @@ class CodeTab(QWidget):
     def set_file(self, path: Path | None, is_pe: bool) -> None:
         """Файл для дизассемблера и hex-просмотра (вызывается после set_view)."""
         self._request += 1
+        self.progress.finish()
         self.btn_disasm.setEnabled(True)
         self._path = path
         self._page = 0
@@ -275,6 +279,8 @@ class CodeTab(QWidget):
 
     def _mode_changed(self) -> None:
         mode = self.mode.currentIndex()
+        if mode != MODE_DISASM:
+            self.progress.finish()
         for w in self.disasm_controls:
             w.setVisible(mode == MODE_DISASM)
         for w in self.hex_controls:
@@ -309,6 +315,7 @@ class CodeTab(QWidget):
             return
         self._request += 1
         request, path, pe_map, size = self._request, self._path, self._pe_map, self.size.currentData()
+        self.progress.start()
         self.note.setText("Дизассемблирую...")
         self.btn_disasm.setEnabled(False)
 
@@ -325,6 +332,7 @@ class CodeTab(QWidget):
     def _on_done(self, request: int, text: str, language: str, note: str) -> None:
         if request != self._request:
             return  # устаревший результат
+        self.progress.finish()
         self.btn_disasm.setEnabled(True)
         if self.mode.currentIndex() != MODE_DISASM:
             return

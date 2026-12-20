@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDockWidget, QHeaderView, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-    QTextEdit, QTreeWidget, QVBoxLayout,
+    QHBoxLayout, QPlainTextEdit, QTabWidget, QTextEdit, QTreeWidget, QVBoxLayout,
 )
 
 from processmanager.colors import BY_ID, CATEGORIES, classify, text_color
@@ -25,8 +25,8 @@ from processmanager.system import (
 )
 from processmanager.enrich import Enricher
 
-from ui import settings as cfg
-from ui.widgets import SortItem
+from ui import cards, settings as cfg
+from ui.widgets import SortItem, TaskProgress
 
 COLUMNS = ["Процесс", "PID", "CPU, %", "Память, МБ", "Пользователь", "Запуск",
            "Подпись", "Память (YARA)", "Путь"]
@@ -49,8 +49,10 @@ DYNAMIC_COLUMNS = {2, 3}  # CPU и память меняются постоян�
 class Bridge(QObject):
     """Передаёт события из фоновых потоков в главный поток."""
     snapshot = Signal(object)
+    snapshot_failed = Signal()
     mem_result = Signal(str, object)
     mem_progress = Signal(str)
+    mem_count = Signal(int, int)
     mem_done = Signal(bool)
     task_done = Signal(str, str)
 
@@ -66,7 +68,7 @@ assert ProcItem.SORT_ROLE == SORT_ROLE
 WINDOW_SIZE = (1860, 720)
 PROPERTIES_SIZE = (1540, 560)
 # эти действия — только в меню «Процесс» и по правой кнопке, на панели их нет
-MENU_ONLY = {"props", "story", "scan", "memdeep", "inject"}
+MENU_ONLY = {"props", "scan", "memdeep", "inject"}
 
 
 def fit_size(widget, size: tuple[int, int]):
@@ -84,13 +86,120 @@ class TextDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         fit_size(self, PROPERTIES_SIZE)
-        self._scan_workers = 4
         layout = QVBoxLayout(self)
         edit = QTextEdit()
         edit.setReadOnly(True)
         edit.setFontFamily("Consolas")
         edit.setPlainText(text)
         layout.addWidget(edit)
+
+
+class _PropertyResult(QObject):
+    ready = Signal(int, str)
+
+
+def _activity(pid: int, created: float) -> str:
+    from service import toolclient, toolviews
+    if toolclient.available("process.story"):
+        ref = toolviews.process_reference(pid, created)
+        return toolclient.run("process.story", ref=ref)
+    import psutil
+    from processmanager import story
+
+    # Во время сбора сведений процесс мог завершиться, а PID перейти другому процессу.
+    def same_process():
+        return created and abs(psutil.Process(pid).create_time() - created) <= 0.001
+
+    if not same_process():
+        raise ValueError("Не удалось подтвердить время запуска процесса.")
+    text = story.render(pid)
+    if not same_process():
+        raise ValueError("Владелец PID изменился во время проверки.")
+    return "История привязана к PID. Возможны события прежнего процесса с тем же PID.\n\n" + text
+
+
+class PropertiesDialog(QDialog):
+    """Два независимых запроса для одного экземпляра процесса."""
+
+    def __init__(self, parent, process):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(f"Свойства — {process.name} (PID {process.pid})")
+        fit_size(self, (1050, 620))
+        self.pid, self.created = process.pid, process.created
+        self.result = _PropertyResult()
+        self.result.ready.connect(self._display)
+        self.pending = set()
+        self.tabs = QTabWidget()
+        self.views = []
+        for title in ("Общие сведения", "Сведения о активности процесса"):
+            view = QPlainTextEdit()
+            view.setReadOnly(True)
+            view.setPlaceholderText("Собираю сведения…")
+            self.views.append(view)
+            self.tabs.addTab(view, title)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.addWidget(self.tabs)
+        self.progress = TaskProgress("Сбор сведений о процессе")
+        layout.addWidget(self.progress)
+        row = QHBoxLayout()
+        self.copy = QPushButton("Копировать")
+        self.copy.clicked.connect(self._copy)
+        self.refresh = QPushButton("Обновить")
+        self.refresh.clicked.connect(self._load)
+        close = QPushButton("Закрыть")
+        close.clicked.connect(self.close)
+        row.addWidget(self.copy)
+        row.addWidget(self.refresh)
+        row.addStretch()
+        row.addWidget(close)
+        layout.addLayout(row)
+        cards.style(self)
+        self.tabs.currentChanged.connect(self._select)
+        self._select(0)
+
+    def _copy(self):
+        QApplication.clipboard().setText(self.tabs.currentWidget().toPlainText())
+
+    def _select(self, index):
+        if index not in self.pending and self.views[index].document().isEmpty():
+            self._load()
+        else:
+            self._sync()
+
+    def _sync(self):
+        busy = self.tabs.currentIndex() in self.pending
+        self.refresh.setEnabled(not busy)
+        self.copy.setEnabled(not busy)
+        if busy:
+            self.progress.start()
+        else:
+            self.progress.finish()
+
+    def _load(self):
+        index = self.tabs.currentIndex()
+        if index in self.pending:
+            return
+        self.pending.add(index)
+        self.views[index].clear()
+        self._sync()
+        collect = _activity if index else process_details
+        pid, created, result = self.pid, self.created, self.result
+
+        def job():
+            try:
+                text = collect(pid, created)
+            except Exception as error:
+                text = f"Не удалось получить сведения. {error}"
+            result.ready.emit(index, text)
+
+        threading.Thread(target=job, daemon=True, name="process-properties").start()
+
+    def _display(self, index, text):
+        self.pending.discard(index)
+        self.views[index].setPlainText(text or "Сведения отсутствуют.")
+        self._sync()
 
 
 class ProcessWindow(QMainWindow):
@@ -103,8 +212,18 @@ class ProcessWindow(QMainWindow):
         fit_size(self, WINDOW_SIZE)
         self.bridge = Bridge()
         self.bridge.snapshot.connect(self.on_snapshot)
+        self.bridge.snapshot_failed.connect(self._snapshot_failed)
+        self.loading = TaskProgress("Получение списка процессов")
+        self.loading.setFixedWidth(180)
+        self.statusBar().addPermanentWidget(self.loading)
+        self.loading.start()
         self.bridge.mem_result.connect(self.on_mem_result)
-        self.bridge.mem_progress.connect(lambda t: self.statusBar().showMessage(t))
+        self.mem_progress = TaskProgress("Сканирование памяти")
+        self.mem_progress.setFixedWidth(180)
+        self.statusBar().addPermanentWidget(self.mem_progress)
+        self.mem_progress.hide()
+        self.bridge.mem_progress.connect(self._memory_status)
+        self.bridge.mem_count.connect(self.mem_progress.advance)
         self.bridge.mem_done.connect(self.on_mem_done)
         self.bridge.task_done.connect(self.on_task_done)
 
@@ -144,8 +263,6 @@ class ProcessWindow(QMainWindow):
             ("resume", "Возобновить", lambda: self.do_action("resume")),
             ("folder", "Папка файла", self.open_folder),
             ("props", "Свойства", self.show_properties),
-            ("story", "Что делал процесс (кто запустил, что создал, куда подключался)",
-             self.show_story),
             None,
             ("check", "Проверить файл", self.check_selected_file),
             ("scan", "Сканировать память", self.scan_selected_memory),
@@ -381,6 +498,7 @@ class ProcessWindow(QMainWindow):
             except Exception:
                 from diag.log import swallowed
                 swallowed("диспетчер процессов: снимок")
+                self.bridge.snapshot_failed.emit()
             self._stop_snapshots.wait(float(cfg.get("process/interval")))
 
     def _enrich_from_broker(self, procs):
@@ -432,7 +550,14 @@ class ProcessWindow(QMainWindow):
         self.enricher.shutdown()
 
     # ---------- обновление списка ----------
+    def _snapshot_failed(self):
+        if not self.loading.isHidden():
+            self.loading.finish()
+            self.statusBar().showMessage("Не удалось получить список процессов. Повторяю запрос…", 4000)
+
     def on_snapshot(self, procs: list[ProcInfo]):
+        if not self.loading.isHidden():
+            self.loading.finish()
         if self.isMinimized() or not self.isVisible():
             self._pending_snapshot = procs  # окно скрыто: применим, когда его покажут
             return
@@ -648,30 +773,10 @@ class ProcessWindow(QMainWindow):
             self.statusBar().showMessage("Путь к файлу недоступен", 5000)
 
     def show_properties(self):
-        p = self._selected()
-        if not p:
-            return
-        self.statusBar().showMessage("Собираю сведения...")
-        title = f"Свойства: {p.name} ({p.pid})"
-        threading.Thread(
-            target=lambda: self.bridge.task_done.emit(title, process_details(p.pid, p.created)),
-            daemon=True).start()
-
-    def show_story(self):
-        p = self._selected()
-        if p:
-            from service import toolclient, toolviews
-            if toolclient.available("process.story"):
-                def collect():
-                    try:
-                        text = toolclient.run("process.story", ref=toolviews.process_reference(p.pid, p.created))
-                    except (OSError, ValueError) as error:
-                        text = str(error)
-                    self.bridge.task_done.emit(f"Что делал процесс: {p.name} ({p.pid})", text)
-                threading.Thread(target=collect, daemon=True).start()
-                return
-            from processmanager import story
-            story.show(self, p.pid)
+        process = self._selected()
+        if process:
+            dialog = PropertiesDialog(self, process)
+            dialog.show()
 
     def check_selected_file(self):
         p = self._selected()
@@ -723,15 +828,22 @@ class ProcessWindow(QMainWindow):
         if answer == QMessageBox.StandardButton.Yes:
             self._start_mem_scan(procs)
 
+    def _memory_status(self, text):
+        if not self._scan_cancel.is_set():
+            self.statusBar().showMessage(text)
+            self.mem_progress.process_update(text)
+
     def cancel_scan(self):
         self._scan_cancel.set()
         self.statusBar().showMessage("Останавливаю после текущих процессов...")
 
     def _start_mem_scan(self, procs: list[ProcInfo], force: bool = False):
-        if self._scan_thread is not None and self._scan_thread.is_alive():
+        if self._scan_thread is not None:
             QMessageBox.information(self, "Сканирование памяти", "Сканирование уже идёт")
             return
         self._scan_cancel.clear()
+        self.loading.finish()
+        self.mem_progress.start()
         self._scan_matches = []
         self._scan_signed = []
         self._scan_cached = 0  # системных процессов без изменений: не сканировались
@@ -740,8 +852,18 @@ class ProcessWindow(QMainWindow):
         kind = "memory_all" if self.community_cb.isChecked() else "memory"
         full = self.full_memory_cb.isChecked()
         self._scan_thread = threading.Thread(
-            target=self._mem_scan_loop, args=(list(procs), kind, full, force), daemon=True)
+            target=self._run_mem_scan, args=(list(procs), kind, full, force), daemon=True)
         self._scan_thread.start()
+
+    def _run_mem_scan(self, *args):
+        complete = False
+        try:
+            self._mem_scan_loop(*args)
+            complete = True
+        except Exception as error:
+            self.bridge.task_done.emit("Сканирование памяти", f"Ошибка проверки. {error}")
+        finally:
+            self.bridge.mem_done.emit(not complete or self._scan_cancel.is_set())
 
     def _mem_scan_loop(self, procs: list[ProcInfo], kind: str, full: bool = False,
                        force: bool = False):
@@ -750,19 +872,9 @@ class ProcessWindow(QMainWindow):
             self._broker_mem_scan(procs, kind, full)
             return
         self.bridge.mem_progress.emit("Загружаю правила...")
-        try:
-            rules = get_rules(kind)
-        except Exception as e:
-            self.bridge.task_done.emit("Сканирование памяти", f"Не удалось загрузить правила: {e}")
-            self.bridge.mem_done.emit(True)
-            return
+        rules = get_rules(kind)
         if rules is None:
-            self.bridge.task_done.emit(
-                "Сканирование памяти",
-                "Нет ни одного рабочего правила. Обновите базы: правила Elastic и сообщества "
-                "загружаются в signatures/rules/community/")
-            self.bridge.mem_done.emit(True)
-            return
+            raise ValueError("Нет ни одного рабочего правила. Обновите базы Elastic и сообщества.")
 
         rules_key = f"{kind}|{full}|{rules_version(rules) or id(rules)}"
 
@@ -800,30 +912,25 @@ class ProcessWindow(QMainWindow):
                 if res is None:
                     continue
                 done += 1
+                self.bridge.mem_count.emit(done, len(procs))
                 self.bridge.mem_progress.emit(f"Память: {done}/{len(procs)}  {p.name} (PID {p.pid})")
                 self.bridge.mem_result.emit(p.key, res)
-        self.bridge.mem_done.emit(self._scan_cancel.is_set())
 
     def _broker_mem_scan(self, procs, kind, full):
         """Backend возвращает только результаты своих правил, не данные памяти."""
         from service import toolviews
         self._scan_workers, self._scan_cores = 1, "системный брокер"
-        try:
-            data = toolviews.process_batch(procs=procs, full=full, community=kind == "memory_all",
-                                           cancel=self._scan_cancel, say=self.bridge.mem_progress.emit)
-            by_identity = {(p.pid, p.created): p for p in procs}
-            for row in data["items"]:
-                proc = by_identity.get((row["pid"], row["created"]))
-                if proc is not None:
-                    result = by_signature(MemResult(**row["result"]), proc.exe)
-                    self.bridge.mem_result.emit(proc.key, result)
-            if data["incomplete"] and not self._scan_cancel.is_set():
-                self.bridge.task_done.emit("Сканирование памяти", "Проверка завершена частично: "
-                                           f"{len(data['items'])}/{data['total']} процессов.")
-        except (OSError, ValueError) as error:
-            self.bridge.task_done.emit("Сканирование памяти", str(error))
-        finally:
-            self.bridge.mem_done.emit(self._scan_cancel.is_set())
+        data = toolviews.process_batch(procs=procs, full=full, community=kind == "memory_all",
+                                       cancel=self._scan_cancel, say=self.bridge.mem_progress.emit)
+        by_identity = {(p.pid, p.created): p for p in procs}
+        for row in data["items"]:
+            proc = by_identity.get((row["pid"], row["created"]))
+            if proc is not None:
+                result = by_signature(MemResult(**row["result"]), proc.exe)
+                self.bridge.mem_result.emit(proc.key, result)
+        if data["incomplete"] and not self._scan_cancel.is_set():
+            self.bridge.task_done.emit("Сканирование памяти", "Проверка завершена частично: "
+                                       f"{len(data['items'])}/{data['total']} процессов.")
 
     def on_mem_result(self, key: str, res: MemResult):
         self.mem_results[key] = res
@@ -841,6 +948,8 @@ class ProcessWindow(QMainWindow):
                 self._scan_signed.append(f"{p.name} (PID {p.pid}): {', '.join(res.matches)}")
 
     def on_mem_done(self, cancelled: bool):
+        self._scan_thread = None
+        self.mem_progress.finish()
         elapsed = time.monotonic() - self._scan_started
         prefix = "Остановлено. " if cancelled else "Готово. "
         self.statusBar().showMessage(

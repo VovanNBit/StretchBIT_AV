@@ -55,7 +55,7 @@ class DnsRecord:
     domain: str
     addresses: str
     verdict: str        # пусто — ничего не найдено
-    level: str          # critical | warning | ""
+    level: str          # critical | warning | info | ""
 
 
 @dataclass(frozen=True)
@@ -333,6 +333,32 @@ class NetworkMonitor:
             self._seen.add(key)
             return True
 
+    def _host_verdict(self, host: str, pid: int, name: str, exe: str, *,
+                      tls: bool = False) -> tuple[str, str, str]:
+        """Правило, пояснение и уровень для имени узла в DNS или TLS."""
+        if not host:
+            return "", "", ""
+        found = lookup_level(self._domains, host)
+        if found:
+            rule = "SNI" if tls else "DOMAIN"
+            verdict, level = _domain_verdict("сайт" if tls else "домен", found)
+        else:
+            verdict = looks_generated(host)
+            if not verdict:
+                return "", "", ""
+            rule, level = "DGA", "warning"
+            # Форма одного имени ничего не доказывает о системном процессе.
+            # Сохраняем наблюдение без тревоги и без баллов процессу.
+            if pid == 4 and name.casefold() == "system" and not self._verdict(exe):
+                return rule, f"Эвристика DGA для домена — {verdict}.", "info"
+        if not pid and not tls:
+            # Общий кэш DNS не доказывает новый запрос или заражение процесса.
+            return rule, verdict, "warning"
+        quiet = self.quiet_reason(pid, name, exe)
+        if quiet:
+            return rule, f"{verdict}; оповещения нет: {quiet}", "info"
+        return rule, verdict, level
+
     # ---------- DNS ----------
     def _on_dns(self, q: DnsQuery) -> None:
         if q.identity_status == "captured":
@@ -364,25 +390,9 @@ class NetworkMonitor:
                     self._dns_pairs[ip, domain] = now
                     self._dns_pairs.move_to_end((ip, domain))
                 self._expire_dns(now)
-        verdict, level = "", ""
-        found = lookup_level(self._domains, q.name)
-        if found:
-            verdict, level = _domain_verdict("домен", found)
-        else:
-            dga = looks_generated(q.name)
-            if dga:
-                verdict, level = dga, "warning"
-        if verdict:
-            if not q.pid:
-                level = "warning"
-            quiet = self.quiet_reason(q.pid, name, exe) if q.pid else ""
-            if quiet:
-                verdict, level = f"{verdict}; оповещения нет: {quiet}", "info"
-            elif self._once(q.pid, created, "dns", q.name):
-                # Кэш не доказывает ни новый запрос, ни заражение конкретной программы.
-                alert_level = "warning" if not q.pid else level
-                self._alert(alert_level, "DOMAIN" if found else "DGA", q.pid, q.name,
-                            f"{provenance}: {verdict}", name, exe, created=created)
+        rule, verdict, level = self._host_verdict(q.name, q.pid, name, exe)
+        if level in ("warning", "critical") and self._once(q.pid, created, "dns", rule, q.name):
+            self._alert(level, rule, q.pid, q.name, f"{provenance}: {verdict}", name, exe, created=created)
         if not q.final:  # начало запроса: одно обращение — одно событие для маячков
             beacon = self.beacons.feed(name, exe, q.name, q.time, "dns", pid=q.pid) if q.pid and created else None
             if beacon:
@@ -402,20 +412,12 @@ class NetworkMonitor:
     # ---------- TLS ----------
     def _on_tls(self, ev: TlsEvent) -> None:
         h = ev.hello
-        verdict, level = "", ""
         family = self._ja3.get(h.ja3)
-        found = lookup_level(self._domains, h.sni) if h.sni else None
         if family:
-            verdict, level = f"отпечаток JA3 вредоносного клиента: {family}", "critical"
-        elif found:
-            verdict, level = _domain_verdict("сайт", found)
-        elif h.sni and looks_generated(h.sni):
-            verdict, level = looks_generated(h.sni), "warning"
-        rule = "JA3" if family else ("SNI" if found else "DGA")
-        quiet = self.quiet_reason(ev.pid, ev.name, ev.exe) if verdict and rule != "JA3" else ""
-        if quiet:
-            verdict, level = f"{verdict}; оповещения нет: {quiet}", "info"
-        elif verdict and self._once(ev.pid, "tls", h.ja3 + h.sni):
+            rule, verdict, level = "JA3", f"отпечаток JA3 вредоносного клиента: {family}", "critical"
+        else:
+            rule, verdict, level = self._host_verdict(h.sni, ev.pid, ev.name, ev.exe, tls=True)
+        if level in ("warning", "critical") and self._once(ev.pid, "tls", rule, h.ja3, h.sni):
             self._alert(level, rule, ev.pid, h.sni or ev.remote,
                         f"TLS: {verdict}; JA3 {h.ja3}", ev.name, ev.exe)
         beacon = self.beacons.feed(ev.name, ev.exe, h.sni or ev.remote.rsplit(":", 1)[0],

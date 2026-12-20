@@ -125,8 +125,8 @@
     <item>
     <layout class="QHBoxLayout" name="layout75"><property name="spacing"><number>10</number></property>
      <item><widget class="QPushButton" name="btnSetPassword"><property name="text"><string>Добавить свой пароль</string></property></widget></item>
-     <item><spacer name="spacer74"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
      <item><widget class="QPushButton" name="btnRemovePassword"><property name="text"><string>Снять пароль через UAC</string></property></widget></item>
+     <item><spacer name="spacer74"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
     </layout>
     </item>
    </layout>

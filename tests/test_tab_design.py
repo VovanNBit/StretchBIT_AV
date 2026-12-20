@@ -95,16 +95,41 @@ def test_settings_switch_back_reopen_and_expiry(preferences, monkeypatch):
     assert page.admin_panel.isHidden()
     monkeypatch.setattr(access, "temporary", lambda key: key == "settings")
     page.set_debug(True)
-    page._more_locks.click()
+    assert [page.tabs.tabText(i) for i in range(page.tabs.count())] == [
+        "Общие", "Запуск и доступ", "Проверка", "Ограничения", "Диагностика"]
+    assert page.tabs.currentIndex() == 1
+    page.tabs.setCurrentIndex(2)
+    assert page._more_scan.isHidden()
+    for control in (page.cmb_scan_mode, page.chk_ecores, page.lbl_scan_mode, page.lbl_ecores):
+        assert page._more_scan.isAncestorOf(control)
     page._more_settings.click()
-    assert all(not box.isHidden() for box in page.locks.values()) and not page._more_scan.isHidden()
-    page.btn_general.click()
+    assert not page._more_scan.isHidden()
+    page.tabs.setCurrentIndex(3)
+    assert all(not box.isHidden() for box in page.locks.values())
+    page.tabs.setCurrentIndex(0)
     assert page.admin_panel.isHidden() and not page.general_panel.isHidden()
-    page.btn_advanced.click()
+    page.open_admin()
     assert not page.admin_panel.isHidden()
     requested.assert_called_once()
     page.set_debug(False)
     assert page.admin_panel.isHidden() and page.group_locks.isHidden()
+    assert page.tabs.currentIndex() == 0 and page._more_scan.isHidden()
+    assert not any(page.tabs.isTabVisible(i) or page.sections[i].isEnabled() for i in range(1, 5))
+    assert page.findChild(QPushButton, "btnCollectInfo") is None
+
+
+def test_password_actions_share_one_row(preferences):
+    debug = pages.DebugPage(None, Mock(has_own_password=Mock(return_value=True)))
+    preferences.add_admin_group(debug.group_access)
+    preferences.set_debug(True)
+    password, reset = debug.btn_set_password, debug.btn_remove_password
+    assert password.parentWidget() is reset.parentWidget() is debug.group_access
+    assert preferences.admin_panel.isAncestorOf(password)
+    preferences.resize(960, 540)
+    preferences.show()
+    QApplication.processEvents()
+    assert password.y() == reset.y() and 0 <= reset.x() - password.geometry().right() <= 16
+    preferences.close()
 
 
 def test_reset_rechecks_access_after_confirmation(preferences, monkeypatch):
@@ -115,7 +140,7 @@ def test_reset_rechecks_access_after_confirmation(preferences, monkeypatch):
     preferences.btn_reset.click()
     QMessageBox.question.assert_not_called()
     preferences.set_debug(True)
-    preferences.btn_general.click()
+    preferences.tabs.setCurrentIndex(0)
     monkeypatch.setattr(access, "temporary", Mock(side_effect=[True, False]))
     preferences.btn_reset.click()
     QMessageBox.question.assert_called_once()
@@ -238,6 +263,24 @@ def test_network_search_levels_and_reset(app, monkeypatch):
     assert window._net_metrics["DNS"][2].text() == "1"
     window.clear_net_alerts()
     assert not window.kill_btn.isEnabled() and not window.net_table.rowCount()
+
+
+@pytest.mark.parametrize("protocol", ["dns", "tls"])
+def test_network_only_suspicious_skips_informational_rows(app, protocol):
+    from networkmonitor.netmon import DnsRecord, TlsRecord
+    from networkmonitor.panels import DnsPanel, TlsPanel
+
+    panel = DnsPanel() if protocol == "dns" else TlsPanel()
+    for level in ("info", "warning", "critical", ""):
+        record = (DnsRecord("10:00", 4, "System", "", "sample.example", "", "DGA", level)
+                  if protocol == "dns" else
+                  TlsRecord("10:00", 4, "System", "", "192.0.2.1:443", "sample.example", "", "", "DGA", level))
+        panel.add([record])
+    panel.only_flagged.click()
+    assert [panel.table.isRowHidden(i) for i in range(4)] == [True, False, False, True]
+    panel.only_flagged.click()
+    assert not any(panel.table.isRowHidden(i) for i in range(4))
+    panel.close()
 
 
 def test_testing_filter_does_not_mark_a_hidden_feature(app, monkeypatch):

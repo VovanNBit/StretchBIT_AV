@@ -21,6 +21,7 @@ from analyzer.folderview import SCAN_WORKERS, rules_and_bases
 from scanner import overrides
 from scanner.fpcheck import LAYER_TEXT, Hit, explain_file, iter_files
 from ui.textutil import elide
+from ui.widgets import TaskProgress
 
 COLUMNS = [("Файл", 260), ("Слой", 80), ("Что сработало", 300), ("Источник", 200),
            ("Угроза сейчас", 110)]
@@ -34,6 +35,7 @@ class _Bridge(QObject):
     hits = Signal(int, list)
     progress = Signal(int, int, int)  # запрос, проверено, срабатываний
     done = Signal(int, bool)
+    failed = Signal(int, str)
 
 
 class FalsePositiveWindow(QMainWindow):
@@ -47,6 +49,7 @@ class FalsePositiveWindow(QMainWindow):
         self.bridge.hits.connect(self._on_hits)
         self.bridge.progress.connect(self._on_progress)
         self.bridge.done.connect(self._on_done)
+        self.bridge.failed.connect(self._on_failure)
         self._request = 0
         self._cancel = threading.Event()
         self._found = 0
@@ -121,6 +124,9 @@ class FalsePositiveWindow(QMainWindow):
 
         self.status = QLabel("Выберите файл или папку")
         layout.addWidget(self.status)
+        self.progress = TaskProgress("Поиск ложных срабатываний")
+        self._total = 0
+        layout.addWidget(self.progress)
 
         self.tabs = QTabWidget()
         hits_tab = QWidget()
@@ -230,6 +236,8 @@ class FalsePositiveWindow(QMainWindow):
         self.tree.clear()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self._total = 1 if target.is_file() else 0
+        self.progress.start()
         self.status.setText("Загружаю базы и проверяю...")
         threading.Thread(target=self._job, daemon=True,
                          args=(self._request, target, self.recursive_cb.isChecked(),
@@ -250,6 +258,8 @@ class FalsePositiveWindow(QMainWindow):
         self.path_edit.setText(f"Из журналов: {len(paths)} файлов")
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self._total = len(paths)
+        self.progress.start()
         self.status.setText(f"Проверяю файлы из журналов: {len(paths)}...")
         threading.Thread(target=self._job, daemon=True,
                          args=(self._request, None, False, self._cancel, paths)).start()
@@ -257,11 +267,14 @@ class FalsePositiveWindow(QMainWindow):
     def _job(self, request: int, target: Path | None, recursive: bool, cancel: threading.Event,
              paths: list[Path] | None = None):
         try:
-            signatures, rules, _ = rules_and_bases()
-        except OSError:
-            self.bridge.hits.emit(request, [])
-            self.bridge.done.emit(request, True)
-            return
+            self._scan(request, target, recursive, cancel, paths)
+        except Exception as error:
+            self.bridge.failed.emit(request, str(error))
+        else:
+            self.bridge.done.emit(request, cancel.is_set())
+
+    def _scan(self, request, target, recursive, cancel, paths):
+        signatures, rules, _ = rules_and_bases()
 
         def one(path: Path) -> list[Hit]:
             if cancel.is_set():
@@ -287,7 +300,6 @@ class FalsePositiveWindow(QMainWindow):
                     self.bridge.progress.emit(request, checked, found)
         self.bridge.hits.emit(request, batch)
         self.bridge.progress.emit(request, checked, found)
-        self.bridge.done.emit(request, cancel.is_set())
 
     # ---------- результаты ----------
     def _on_hits(self, request: int, hits: list):
@@ -313,11 +325,18 @@ class FalsePositiveWindow(QMainWindow):
 
     def _on_progress(self, request: int, checked: int, found: int):
         if request == self._request:
+            self.progress.advance(checked, self._total)
             self.status.setText(f"Проверено файлов: {checked}, срабатываний: {found}")
+
+    def _on_failure(self, request, error):
+        if request == self._request:
+            self._on_done(request, True)
+            self.status.setText(f"Не удалось завершить проверку. {error}")
 
     def _on_done(self, request: int, cancelled: bool):
         if request != self._request:
             return
+        self.progress.finish()
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         active = sum(1 for i in range(self.tree.topLevelItemCount())

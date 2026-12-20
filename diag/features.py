@@ -78,7 +78,6 @@ FEATURES: dict[str, Feature] = {f.id: f for f in [
     _F("vpn.routing", "VPN: импорт профилей маршрутизации (файлы, ссылка)", "VpnWindow",
        timed=False),
     _F("vpn.warp", "VPN: получение ключа WARP", "VpnWindow", timed=False),
-    _F("settings.collect_info", "Сбор сведений о программе (.zip)", "Настройки"),
     _F("win.false_positives", "Ложные срабатывания", "FalsePositiveWindow", "session"),
     _F("win.resource_report", "Отчёт и графики (окно)", "ResourceReportWindow", "session"),
 ]}

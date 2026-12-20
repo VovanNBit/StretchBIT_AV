@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from recovery import activity
+from ui.widgets import TaskProgress
 
 COLORS = {"danger": "#c0392b", "warning": "#d68910", "clean": "#2e9e4f", "": ""}
 
@@ -176,11 +177,13 @@ class LinkCheckWindow(QDialog):
                                 + (f" из {total / 2**20:.1f}" if total else ""))
 
     def _on_downloaded(self, path, error: str):
-        self._busy(False)
         if error:
+            self._busy(False)
             self.file_label.setText(f"Не скачано: {error}")
             self._fit()
             return
+        self._busy(True)
+        self.btn_stop.setEnabled(False)
         self.path = path
         self.file_label.setText(f"Скачан: {path.name}. Проверяю...")
         self._fit()
@@ -194,11 +197,12 @@ class LinkCheckWindow(QDialog):
             results = list(scan_pool.check_files([str(path)], signatures, rules, whitelist))
             _, reason, error = results[0]
             level, text = ("error", f"Не проверен: {error}") if error else classify(reason)
-        except OSError as e:
+        except Exception as e:
             level, text = "error", f"Не проверен: {e}"
         self.bridge.scanned.emit(level, text)
 
     def _on_scanned(self, level: str, text: str):
+        self._busy(False)
         colors = {"threat": "danger", "suspicious": "warning", "error": "warning"}
         color = colors.get(level, "clean")
         _banner(self.file_label, color, f"Файл {self.path.name}: {text}\n"
@@ -265,6 +269,8 @@ class PasswordLeakWindow(QDialog):
         layout.addLayout(row)
         self.result = QLabel("")
         self.result.setWordWrap(True)
+        self.progress = TaskProgress("Проверка пароля")
+        layout.addWidget(self.progress)
         layout.addWidget(self.result)
         self._fit()
 
@@ -278,6 +284,7 @@ class PasswordLeakWindow(QDialog):
             return
         self.edit.clear()  # пароль в окне не остаётся
         self.btn.setEnabled(False)
+        self.progress.start()
         self.result.setText("Проверяю...")
         self._fit()
 
@@ -291,6 +298,7 @@ class PasswordLeakWindow(QDialog):
         threading.Thread(target=job, daemon=True).start()
 
     def _on_done(self, count, error: str):
+        self.progress.finish()
         self.btn.setEnabled(True)
         if error:
             _banner(self.result, "warning", f"Нет связи с сервером: {error}")
