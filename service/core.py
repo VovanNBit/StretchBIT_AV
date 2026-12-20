@@ -237,7 +237,7 @@ class ServiceCore:
         if not isinstance(data, dict):
             data = {}
         folders = data.get("folders")
-        from service.guards import DEFAULTS
+        from service.guards import DEFAULTS, WITH_FILE_PROTECTION
         guards = data.get("guards") if isinstance(data.get("guards"), dict) else {}
         return {"enabled": bool(data.get("enabled", False)),
                 "launcher_allowed": data.get("launcher_allowed", True) is True,
@@ -247,7 +247,8 @@ class ServiceCore:
                 "db_partial": float(data.get("db_partial", 0.0) or 0.0),
                 "db_incomplete": bool(data.get("db_incomplete", data.get("db_partial") and
                                                data.get("db_partial") == data.get("db_last_update"))),
-                "guards": {k: bool(guards.get(k, v)) for k, v in DEFAULTS.items()}}
+                "guards": {k: k in WITH_FILE_PROTECTION or bool(guards.get(k, v))
+                           for k, v in DEFAULTS.items()}}
 
     def _save_config(self) -> None:
         tmp = self.config_file.with_suffix(".json.tmp")
@@ -790,8 +791,8 @@ class ServiceCore:
 
     def op_threats_dismiss(self, client, args):
         from recovery import threatlog
-        self._threat_access(client, args["id"])
-        threatlog.dismiss(str(args["id"]))
+        # Проверка владельца и запись под одной блокировкой журнала.
+        threatlog.dismiss(str(args["id"]), sid=None if client.elevated else client.sid or "")
         return True
 
     # --- белый список ---
@@ -832,9 +833,11 @@ class ServiceCore:
             return self.op_guards_state(client, {})
 
     def op_guards_set(self, client, args):
-        from service.guards import GUARDS
+        from service.guards import GUARDS, WITH_FILE_PROTECTION
         with self._lock:
             changes = {k: bool(v) for k, v in args.items() if k in GUARDS}
+            if any(not changes.get(k, True) for k in WITH_FILE_PROTECTION):
+                raise Refused("Контроль запуска и защита от стилеров работают вместе с защитой файлов.")
             if any(self.config["guards"].get(k) and not v for k, v in changes.items()):
                 self.check_weaken(client)
             self.config["guards"].update(changes)

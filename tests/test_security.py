@@ -113,14 +113,14 @@ def test_remove_foreign_clears_planted_files(tmp_path):
 
 def test_secure_settings_survive_ini_tampering(monkeypatch):
     from ui import settings as cfg
-    cfg.set_("protect/launch", False)
+    cfg.set_("protect/memwatch", False)
     cfg.set_("vpn/xray_path", r"C:\Program Files\Xray\xray.exe")
-    assert cfg.get("protect/launch") is False
+    assert cfg.get("protect/memwatch") is False
     ini = cfg.store()
-    ini.setValue("protect/launch", True)                  # правка settings.ini — не действует
+    ini.setValue("protect/memwatch", True)                  # правка settings.ini — не действует
     ini.setValue("vpn/xray_path", r"C:\Users\x\evil.exe")
     ini.sync()
-    assert cfg.get("protect/launch") is False
+    assert cfg.get("protect/memwatch") is False
     assert cfg.get("vpn/xray_path") == r"C:\Program Files\Xray\xray.exe"
     path = userdata.SECURE_SETTINGS_FILE
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -130,7 +130,7 @@ def test_secure_settings_survive_ini_tampering(monkeypatch):
     assert cfg.get("vpn/xray_path") == r"C:\Program Files\Xray\xray.exe"
     assert str(path) in trustseal.pending()
     trustseal.reject(path)
-    cfg.set_("protect/launch", True)
+    cfg.set_("protect/memwatch", True)
     cfg.set_("vpn/xray_path", "")
     assert cfg.secure("lock/vpn") and cfg.secure("scan/mode") and not cfg.secure("general/theme")
 

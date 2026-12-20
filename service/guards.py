@@ -25,6 +25,7 @@ import time
 import uuid
 
 GUARDS = ("launch", "stealer", "amsi", "pslog", "memwatch")
+WITH_FILE_PROTECTION = ("launch", "stealer")
 DEFAULTS = {"launch": True, "stealer": True, "amsi": False, "pslog": True, "memwatch": True}
 ALARM_TIMEOUT = 600.0   # с: тревога стилера без ответа окна — процесс отпускается
 ACTIONS = ("kill", "allow", "once")

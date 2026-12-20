@@ -153,4 +153,5 @@ def enable_system_protection() -> str:
 
 
 def open_restore_wizard() -> None:
-    subprocess.Popen(["rstrui.exe"])
+    # GUI работает с обычным токеном даже при активном доступе к ядру.
+    os.startfile(syscmd.system_exe("rstrui.exe"), "runas", cwd=syscmd.SYSTEM32)

@@ -677,3 +677,34 @@ def test_shadow_copy_wipe_commands():
             ["powershell", "-c", "Get-CimInstance Win32_ShadowCopy"]]
     assert all(launchguard.shadow_wipe(c) for c in bad)
     assert not any(launchguard.shadow_wipe(c) for c in good)
+
+
+def test_store_profile_requires_matching_key_source_and_permissions(tmp_path, monkeypatch):
+    import base64
+    key = b"test public key"
+    ext_id = hashlib.sha256(key).hexdigest()[:32].translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    monkeypatch.setitem(extensions._STORE_PROFILES, ext_id,
+                        extensions._STORE_PROFILES["hehggadaopoacecdllhhajmbjkdcmajg"])
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    profile = tmp_path / "Google" / "Chrome" / "User Data" / "Default"
+    folder = profile / "Extensions" / ext_id / "1.0"
+    folder.mkdir(parents=True)
+    manifest = dict(name="ChatGPT", permissions=["debugger", "downloads", "history", "nativeMessaging"],
+                    key=base64.b64encode(key).decode(), update_url=extensions._GOOGLE_UPDATE)
+
+    def risk(location=1, **changes):
+        (folder / "manifest.json").write_text(json.dumps({**manifest, **changes}))
+        entry = dict(location=location, manifest=manifest, path=f"{ext_id}/1.0")
+        (profile / "Preferences").write_text(json.dumps({"extensions": {"settings": {ext_id: entry}}}))
+        extension, = extensions.chromium_extensions()
+        return extension.risk[0]
+
+    assert risk() == "ok"
+    assert risk(key="wrong") == "danger"
+    assert risk(update_url="https://example.invalid/") == "danger"
+    assert risk(permissions=[*manifest["permissions"], "cookies"]) == "danger"
+    assert risk(location=7) == "danger"
+    assert risk(location=4) == "danger"
+    assert extensions.Extension("Chrome", "Default", "other", name="ChatGPT", from_store=True,
+                                permissions=manifest["permissions"]).risk[0] == "danger"

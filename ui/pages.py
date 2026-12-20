@@ -363,9 +363,6 @@ class SettingsPage(_UiPage):
         self.spn_threshold = child(ui, QSpinBox, "spnThreshold")
         self.spn_workers = child(ui, QSpinBox, "spnWorkers")
         self.spn_interval = child(ui, QSpinBox, "spnInterval")
-        self.chk_decoys = child(ui, QCheckBox, "chkDecoys")
-        self.chk_launch = child(ui, QCheckBox, "chkLaunchGuard")
-        self.chk_stealer = child(ui, QCheckBox, "chkStealerGuard")
         self.chk_amsi = child(ui, QCheckBox, "chkAmsi")
         self.chk_pslog = child(ui, QCheckBox, "chkPsLog")
         self.chk_pslog_all = child(ui, QCheckBox, "chkPsLogAll")
@@ -449,10 +446,6 @@ class SettingsPage(_UiPage):
         self.btn_advanced.clicked.connect(self.open_admin)
         self._more_scan = child(ui, QWidget, "moreScan")
         self._more_scan.layout().setContentsMargins(0, 0, 0, 0)
-        self._more_scan.hide()
-        self._more_settings = self._button("moreSettings")
-        self._more_settings.setProperty("link", True)
-        self._more_settings.clicked.connect(self._toggle_scan_options)
         for label in (self.lbl_scan_mode, self.lbl_ecores):
             label.setProperty("role", "hint")
         names = {"lock/protection": "Выключение защиты", "lock/network": "Выключение мониторинга сети"}
@@ -469,8 +462,8 @@ class SettingsPage(_UiPage):
         self._all = (self.chk_autostart, self.chk_launcher, self.chk_block_exit,
                      self.chk_on_top, self.cmb_theme, self.spn_threshold,
                      self.spn_workers, self.spn_interval,
-                     self.chk_decoys, self.cmb_scan_mode, self.chk_ecores,
-                     self.chk_launch, self.chk_stealer, self.chk_amsi,
+                     self.cmb_scan_mode, self.chk_ecores,
+                     self.chk_amsi,
                      self.chk_pslog, self.chk_pslog_all, self.chk_memwatch,
                      self.chk_schedule, self.cmb_schedule_kind, self.cmb_schedule_period,
                      self.time_schedule, *self.locks.values())
@@ -481,9 +474,6 @@ class SettingsPage(_UiPage):
         self.chk_autostart.toggled.connect(self._on_autostart)
         self.chk_block_exit.toggled.connect(lambda v: self._save("general/block_exit", v))
         self.chk_on_top.toggled.connect(lambda v: self._save("general/on_top", v))
-        self.chk_decoys.toggled.connect(lambda v: self._save("protect/decoys", v))
-        self.chk_launch.toggled.connect(lambda v: self._save("protect/launch", v))
-        self.chk_stealer.toggled.connect(lambda v: self._save("protect/stealer", v))
         self.chk_amsi.toggled.connect(lambda v: self._save("protect/amsi", v))
         self.chk_pslog.toggled.connect(lambda v: self._save("protect/pslog", v))
         self.chk_pslog_all.toggled.connect(lambda v: self._save("protect/pslog_all", v))
@@ -506,11 +496,6 @@ class SettingsPage(_UiPage):
         self.btn_reset = self._button("btnReset")
         self.btn_reset.clicked.connect(lambda checked=False: self._reset())
         self.set_debug(False)
-
-    def _toggle_scan_options(self):
-        expand = self._more_scan.isHidden()
-        self._more_scan.setVisible(expand)
-        self._more_settings.setText("Скрыть параметры" if expand else "Дополнительные параметры…")
 
     def _lock_count(self):
         total = sum(box.isChecked() for box in self.locks.values())
@@ -613,8 +598,6 @@ class SettingsPage(_UiPage):
         self._admin = on
         if not on:
             self.tabs.setCurrentIndex(0)
-            if not self._more_scan.isHidden():
-                self._toggle_scan_options()
         for i in range(1, self.tabs.count()):
             self.tabs.setTabVisible(i, on)
             self.sections[i].setEnabled(on)
@@ -648,9 +631,6 @@ class SettingsPage(_UiPage):
         self.chk_autostart.setChecked(cfg.autostart_gui_enabled())
         self.chk_block_exit.setChecked(cfg.get("general/block_exit"))
         self.chk_on_top.setChecked(cfg.get("general/on_top"))
-        self.chk_decoys.setChecked(cfg.get("protect/decoys"))
-        self.chk_launch.setChecked(cfg.get("protect/launch"))
-        self.chk_stealer.setChecked(cfg.get("protect/stealer"))
         self.chk_amsi.setChecked(cfg.get("protect/amsi"))
         self.chk_pslog.setChecked(cfg.get("protect/pslog"))
         self.chk_pslog_all.setChecked(cfg.get("protect/pslog_all"))

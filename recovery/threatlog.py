@@ -76,6 +76,7 @@ def add(path: str, level: str, text: str, source: str = "", story: str = "",
         for r in records:
             if (r["status"] == FOUND and r.get("key") == key and r["text"] == text
                     and r.get("sid", "") == sid):
+                r.pop("dismissed_by", None)  # новое срабатывание снова видно всем
                 r["time"], r["count"] = _now(), r.get("count", 1) + 1
                 r["scope"] = "user" if sid else "machine"
                 r["level"], r["kind"] = level, kind
@@ -132,6 +133,9 @@ def merged(include_done: bool = False, sid: str | None = None) -> list[dict]:
                  if m.get("sid") == sid and k not in hidden_qids}
     linked = set()
     for r in records:
+        hidden = r.pop("dismissed_by", [])
+        if sid and sid in hidden and r["status"] == FOUND:
+            r["status"] = DISMISSED
         meta = metas.get(r.get("qid") or "")
         if meta is not None:
             linked.add(meta["id"])
@@ -173,12 +177,34 @@ def mark_path(path: str, status: str, qid: str = "") -> None:
         _write(records)
 
 
-def dismiss(record_id: str) -> None:
+def dismiss(record_id: str, sid: str | None = None) -> None:
+    """Общую находку обычный клиент скрывает только для своего SID."""
     if _remote is not None:
         return _remote.dismiss(record_id)
-    if record_id.startswith("q:"):
-        return  # файл в карантине: решение — восстановить или удалить
-    set_status(record_id, DISMISSED)
+    with _lock:
+        records = _read()
+        for record in records:
+            if record["id"] != record_id:
+                continue
+            qid = record.get("qid")
+            if sid is None and qid and record["status"] == QUARANTINED:
+                # Совместимость с локальной очисткой старых записей без объекта карантина.
+                from quarantine import list_quarantine
+                if any(m["id"] == qid for m in list_quarantine(include_history=True)):
+                    raise ValueError("Файл в карантине нужно восстановить или удалить.")
+            elif record["status"] != FOUND or qid:
+                raise ValueError("Можно убрать только записи со статусом «Найдено».")
+            if sid is None or (sid and record.get("sid") == sid):
+                record["status"], record["changed"] = DISMISSED, _now()
+            elif sid and not record.get("sid") and record.get("scope") == "machine":
+                hidden = record.setdefault("dismissed_by", [])
+                if sid not in hidden:
+                    hidden.append(sid)
+            else:
+                raise PermissionError("Нельзя скрыть чужую запись журнала.")
+            _write(records)
+            return
+        raise ValueError("Запись больше не доступна.")
 
 
 def exists(path: str) -> bool:

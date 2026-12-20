@@ -49,6 +49,11 @@ def test_threatlog_dedup_and_status(tmp_journal, tmp_path, monkeypatch):
     records = threatlog.merged()
     assert len(records) == 1 and records[0]["count"] == 2
     threatlog.mark_path(str(f), threatlog.QUARANTINED, "qid1")
+    with monkeypatch.context() as patch:
+        patch.setattr(quarantine, "list_quarantine", lambda **kw: [{"id": "qid1"}])
+        with pytest.raises(ValueError):
+            threatlog.dismiss(first)
+    assert threatlog.get(first)["status"] == threatlog.QUARANTINED
     threatlog.dismiss(first)
     assert threatlog.merged() == []                                 # убрано из списка
     assert threatlog.merged(include_done=True)[0]["status"] == threatlog.DISMISSED

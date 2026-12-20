@@ -587,3 +587,22 @@ def test_op_bases_update_runs_forced_in_background(core, monkeypatch):
     assert core.op_bases_update(user(), {}) is True
     assert done.wait(5)
     assert seen["force"] is True
+
+
+def test_machine_dismiss_is_private_and_expires_on_repeat(core, stores):
+    from recovery import threatlog
+    rid = threatlog.add("example.exe", "suspicious", "check")
+    with pytest.raises(PermissionError):
+        core.handle(user(""), "threats.dismiss", {"id": rid})
+    core.handle(user("A"), "threats.dismiss", {"id": rid})
+    assert core.handle(user("A"), "threats.list", {}) == []
+    history = core.handle(user("A"), "threats.get", {"id": rid})
+    assert history["status"] == threatlog.DISMISSED
+    for other in (user("B"), user(elevated=True)):
+        record, = core.handle(other, "threats.list", {})
+        assert record["status"] == threatlog.FOUND and "dismissed_by" not in record
+    assert threatlog.add("example.exe", "suspicious", "check") == rid
+    assert core.handle(user("A"), "threats.list", {})[0]["count"] == 2
+    threatlog.set_status(rid, threatlog.QUARANTINED, "q1")
+    with pytest.raises(ValueError):
+        core.handle(user("A"), "threats.dismiss", {"id": rid})

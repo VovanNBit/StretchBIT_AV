@@ -264,6 +264,9 @@ class RecoveryWindow(QMainWindow):
         try:
             rsys.open_restore_wizard()
         except OSError as e:
+            if getattr(e, "winerror", None) == 1223:
+                self.statusBar().showMessage("Запуск мастера отменён.", 5000)
+                return
             QMessageBox.critical(self, "Восстановление системы", f"Не удалось открыть: {e}")
 
     # ---------- вкладка «Целостность Windows» ----------

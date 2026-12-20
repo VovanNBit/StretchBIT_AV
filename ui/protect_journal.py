@@ -46,6 +46,7 @@ class ProtectJournalPage(QWidget):
         self.debug_mode = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(7)
         self._records = {}
         row = QHBoxLayout()
         self.search = cards.search("Поиск по файлу или описанию")
@@ -55,6 +56,10 @@ class ProtectJournalPage(QWidget):
             self.state_filter.addItem(threatlog.STATUS_TEXT[state], state)
         self.history_cb = QCheckBox("Показывать завершённые")
         self.history_cb.setToolTip("Удалённые, восстановленные, добавленные в белый список и убранные")
+        row.setSpacing(12)
+        self.state_filter.setMinimumContentsLength(15)
+        self.state_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.state_filter.currentTextChanged.connect(self.state_filter.setToolTip)
         row.addWidget(self.search, 1)
         row.addWidget(self.state_filter)
         row.addWidget(self.history_cb)
@@ -64,10 +69,11 @@ class ProtectJournalPage(QWidget):
         layout.addWidget(self.scan_summary)
         self.search.textChanged.connect(self.scan_summary.hide)
         self.tree = make_tree(["Время", "Файл", "Что найдено", "Источник", "Состояние", "Оценка"],
-                              [144, 155, 240, 125, 125, 105])
+                              [132, 140, 240, 110, 108, 94])
         self.tree.setAlternatingRowColors(True)
         self.tree.setMinimumHeight(190)
-        self.tree.setStyleSheet("QTreeWidget::item { padding: 9px 6px; }")
+        self.tree.setStyleSheet("QTreeWidget::item { padding: 2px 4px; }"
+                                "QHeaderView::section { padding: 5px 4px; }")
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -84,6 +90,8 @@ class ProtectJournalPage(QWidget):
         self.count_label = cards.label("", "badge")
         self.verdict = cards.label("", "badge")
         self.selection_card, box, header = cards.card("Выбранный файл", self.verdict)
+        box.setContentsMargins(12, 6, 12, 8)
+        box.setSpacing(4)
         self.selection_title = header.itemAt(0).widget()
         file_row = QHBoxLayout()
         file_row.addWidget(cards.glyph("file", 24))
@@ -97,7 +105,6 @@ class ProtectJournalPage(QWidget):
         self.open_file.clicked.connect(self._analyze_selected)
         file_row.addWidget(self.open_file)
         box.addLayout(file_row)
-        box.addWidget(cards.line())
         self.hint = cards.label("", "hint", True)
         box.addWidget(self.hint)
         actions = QHBoxLayout()
@@ -130,6 +137,7 @@ class ProtectJournalPage(QWidget):
         self.scan_summary.show()
 
     def _history_changed(self, on):
+        self.scan_summary.hide()
         if on:
             for state, text in threatlog.STATUS_TEXT.items():
                 if state not in threatlog.OPEN:
@@ -220,6 +228,7 @@ class ProtectJournalPage(QWidget):
         self.file_actions["whitelist"].setVisible(found)
         self.file_actions["restore"].setVisible(quarantined)
         self.file_actions["delete"].setVisible(found or quarantined)
+        self.file_actions["dismiss"].setVisible(found)
         self.hint.setVisible(found or quarantined)
         self.hint.setText("Разрешённые и восстановленные файлы попадут в белый список. Отменить можно в «Действиях».")
 
@@ -256,7 +265,8 @@ class ProtectJournalPage(QWidget):
                        self.delete_selected).setEnabled(bool(found or quarantined))
         menu.addAction("Восстановить из карантина" + n(quarantined),
                        self.restore_selected).setEnabled(bool(quarantined))
-        menu.addAction("Убрать из списка", self.dismiss_selected)
+        menu.addAction("Убрать из списка", self.dismiss_selected).setEnabled(
+            any(r["status"] == threatlog.FOUND for r in records))
         menu.addSeparator()
         on_disk = threatlog.exists(path)
         menu.addAction("Открыть в сканере", lambda: self.analyze.emit(path)).setEnabled(on_disk)
@@ -431,15 +441,18 @@ class ProtectJournalPage(QWidget):
         self._done("Удаление", ok, failed)
 
     def dismiss_selected(self) -> None:
-        records = self._selected()
-        skipped = 0
-        for r in records:
-            if r["status"] == threatlog.QUARANTINED:
-                skipped += 1  # файл в карантине: восстановить или удалить
+        failed = []
+        for record_id in self._selected_ids():
+            if self._records[record_id]["status"] != threatlog.FOUND:
                 continue
-            threatlog.dismiss(r["id"])
+            try:
+                threatlog.dismiss(record_id)
+            except (OSError, ValueError) as error:
+                failed.append(str(error))
         self.refresh()
-        if skipped:
-            QMessageBox.information(self, "Журнал защиты",
-                                    f"Файлы в карантине ({skipped}) из списка не убираются: "
-                                    "восстановите или удалите их.")
+        if failed:
+            QMessageBox.warning(self, "Журнал защиты",
+                                f"Не удалось убрать записей: {len(failed)}. {failed[0]}")
+        elif self.history_cb.isChecked():
+            self.scan_summary.setText("Убранные записи видны, пока включено «Показывать завершённые».")
+            self.scan_summary.show()

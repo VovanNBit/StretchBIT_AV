@@ -81,10 +81,16 @@ class AssocPanel(QWidget):
         bottom_layout.addWidget(self.diff_summary)
         self.diff_tree = make_tree(["Расширение", "Что изменилось", "В снимке", "Сейчас"],
                                     [110, 330, 330, 330])
+        self.diff_tree.hide()
         link_checks(self.diff_tree)
         bottom_layout.addWidget(self.diff_tree, 1)
         splitter.addWidget(bottom)
-        splitter.setSizes([300, 300])
+        splitter.setChildrenCollapsible(False)
+        splitter.setStretchFactor(0, 1)
+        self._splitter = splitter
+        self._snapshots_panel = bottom
+        self._expanded_max_height = bottom.maximumHeight()
+        bottom.setMaximumHeight(bottom.sizeHint().height())
         self.tabs = QTabWidget()
         self.tabs.addTab(splitter, "Проверка и снимки")
         self.tabs.addTab(self._build_list_tab(), "Все расширения")
@@ -231,6 +237,11 @@ class AssocPanel(QWidget):
     def set_diffs(self, diffs: list) -> None:
         self._diffs = diffs
         self.diff_tree.clear()
+        self.diff_tree.setVisible(bool(diffs))
+        panel = self._snapshots_panel
+        panel.setMaximumHeight(self._expanded_max_height if diffs else panel.sizeHint().height())
+        if diffs:
+            self._splitter.setSizes([300, 300])
         for index, d in enumerate(diffs):
             item = QTreeWidgetItem([d.ext, d.field, d.before, d.now])
             item.setData(0, INDEX_ROLE, index)

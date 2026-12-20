@@ -8,7 +8,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, Qt, QTime
+from PySide6.QtCore import QObject, QPoint, Qt, QTime
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPushButton
 
@@ -124,10 +124,10 @@ def test_settings_switch_back_reopen_and_expiry(preferences, monkeypatch):
         "Общие", "Запуск и доступ", "Проверка", "Ограничения", "Диагностика"]
     assert page.tabs.currentIndex() == 1
     page.tabs.setCurrentIndex(2)
-    assert page._more_scan.isHidden()
+    assert all(page.findChild(QObject, name) is None for name in
+               ("chkDecoys", "chkLaunchGuard", "chkStealerGuard", "moreSettings"))
     for control in (page.cmb_scan_mode, page.chk_ecores, page.lbl_scan_mode, page.lbl_ecores):
         assert page._more_scan.isAncestorOf(control)
-    page._more_settings.click()
     assert not page._more_scan.isHidden()
     page.tabs.setCurrentIndex(3)
     assert all(not box.isHidden() for box in page.locks.values())
@@ -138,7 +138,7 @@ def test_settings_switch_back_reopen_and_expiry(preferences, monkeypatch):
     requested.assert_called_once()
     page.set_debug(False)
     assert page.admin_panel.isHidden() and page.group_locks.isHidden()
-    assert page.tabs.currentIndex() == 0 and page._more_scan.isHidden()
+    assert page.tabs.currentIndex() == 0 and not page._more_scan.isVisible()
     assert not any(page.tabs.isTabVisible(i) or page.sections[i].isEnabled() for i in range(1, 5))
     assert page.findChild(QPushButton, "btnCollectInfo") is None
 
@@ -415,3 +415,58 @@ def test_testing_filter_does_not_mark_a_hidden_feature(app, monkeypatch):
     page.search.setText("несуществующий раздел")
     assert page._selected() is None and not page.selection_buttons[0].isEnabled()
     page.deleteLater()
+
+
+def test_dismiss_from_button_and_menu(app, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMenu
+    monkeypatch.setattr(threatlog, "THREATS_FILE", tmp_path / "threats.json")
+    monkeypatch.setattr("quarantine.list_quarantine", lambda **kw: [])
+    for n in range(2):
+        threatlog.add(str(tmp_path / str(n)), "suspicious", "Проверка")
+    page = ProtectJournalPage()
+    page.tree.topLevelItem(0).setSelected(True)
+    page.file_actions["dismiss"].click()
+    assert page.tree.topLevelItemCount() == 1
+    page.tree.topLevelItem(0).setSelected(True)
+
+    class TestMenu(QMenu):
+        def exec(self, pos):
+            next(a for a in self.actions() if a.text() == "Убрать из списка").trigger()
+
+    monkeypatch.setattr("ui.protect_journal.QMenu", TestMenu)
+    page._menu(QPoint())
+    assert page.tree.topLevelItemCount() == 0
+    page.history_cb.click()
+    assert page.tree.topLevelItemCount() == 2
+
+
+def test_snapshot_table_only_for_differences(app):
+    from recovery.assoc_panel import AssocPanel
+    panel = AssocPanel()
+    assert panel.diff_tree.isHidden()
+    panel.set_diffs([SimpleNamespace(ext=".txt", field="Команда", before="A", now="B",
+                                     note="", restorable=True)])
+    assert not panel.diff_tree.isHidden() and panel.diff_tree.topLevelItemCount() == 1
+    panel.set_diffs([])
+    assert panel.diff_tree.isHidden()
+
+
+def test_restore_wizard_uses_windows_elevation_and_handles_cancel(app, monkeypatch):
+    import syscmd
+    from recovery.window import RecoveryWindow
+    launch = Mock()
+    monkeypatch.setattr(os, "startfile", launch, raising=False)
+    window = SimpleNamespace(statusBar=Mock())
+    RecoveryWindow.open_wizard(window)
+    launch.assert_called_once_with(syscmd.system_exe("rstrui.exe"), "runas", cwd=syscmd.SYSTEM32)
+    error = OSError()
+    error.winerror = 1223
+    launch.side_effect = error
+    RecoveryWindow.open_wizard(window)
+    window.statusBar().showMessage.assert_called_once()
+
+
+def test_file_guards_ignore_legacy_off_switches(monkeypatch):
+    keys = ("protect/launch", "protect/stealer", "protect/decoys")
+    monkeypatch.setattr(settings, "_secure_data", lambda: dict.fromkeys(keys, False))
+    assert all(settings.get(key) for key in keys)

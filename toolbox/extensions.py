@@ -19,6 +19,8 @@
 Изменения (браузер должен быть закрыт) пишутся в журнал с откатом: копии файлов настроек,
 папки расширения и значений реестра лежат в journal/ext_backup.
 """
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -76,6 +78,38 @@ DANGEROUS = {
 }
 
 
+# Профили разрешений для оценки в интерфейсе. Не заменяют проверку файлов.
+_GOOGLE_UPDATE = "https://clients2.google.com/service/update2/crx"
+_STORE_PROFILES = {
+    "hehggadaopoacecdllhhajmbjkdcmajg": (  # ChatGPT
+        _GOOGLE_UPDATE, "<all_urls> alarms bookmarks contextMenus debugger declarativeNetRequestWithHostAccess "
+        "downloads favicon history https://chatgpt.com/* nativeMessaging notifications offscreen scripting "
+        "sessions sidePanel storage tabGroups tabs topSites webNavigation"),
+    "eimadpbcbfnmbkopoojfekhnkhdbieeh": (  # Dark Reader
+        _GOOGLE_UPDATE, "*://*/* <all_urls> alarms fontSettings scripting storage"),
+    "ddkjiahejlhfcafbddmgiahcphecmpfh": (  # uBlock Origin Lite
+        _GOOGLE_UPDATE, "<all_urls> activeTab alarms declarativeNetRequest offscreen scripting storage "
+        "unlimitedStorage userScripts"),
+    "aibpjidhokmejdeiiigimkcmfbhallfd": (  # Proxy Switcher and Manager
+        "https://extension-updates.opera.com/api/omaha/update/", "notifications proxy storage"),
+}
+
+
+def _matches_profile(ext_id, manifest, permissions):
+    profile = _STORE_PROFILES.get(ext_id)
+    if not profile or manifest.get("update_url") != profile[0] or not permissions:
+        return False
+    key = manifest.get("key")
+    if not isinstance(key, str) or not key or len(key) > 8192:
+        return False
+    try:
+        digest = hashlib.sha256(base64.b64decode(key, validate=True)).hexdigest()
+    except ValueError:
+        return False
+    derived = digest[:32].translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    return derived == ext_id and set(permissions) <= set(profile[1].split())
+
+
 @dataclass
 class Extension:
     browser: str
@@ -95,6 +129,8 @@ class Extension:
     exe: str = ""             # программа браузера (проверка, закрыт ли)
     removed: bool = False     # папки нет: удалено, в настройках осталась пометка браузера
 
+    expected_permissions: bool = False
+
     @property
     def risk(self) -> tuple[str, list[str]]:
         """(danger | warning | ok | removed, причины)."""
@@ -110,6 +146,8 @@ class Extension:
             reasons.append("доступ ко всем сайтам")
         dangerous = [DANGEROUS[p] for p in self.permissions if p in DANGEROUS]
         reasons += dangerous
+        if self.expected_permissions and self.from_store and not self.forced:
+            return "ok", ["права соответствуют известному профилю расширения", *reasons]
         if self.forced and not self.from_store and (self.all_sites or dangerous):
             return "danger", reasons
         if (not self.from_store and self.all_sites) or len(dangerous) >= 3:
@@ -193,7 +231,6 @@ def _apply_manifest(ext: Extension, manifest: dict, folder: Path) -> None:
     ext.name = ext.name or _message(folder, str(manifest.get("name", "")),
                                     manifest.get("default_locale", ""))
     perms = list(manifest.get("permissions", [])) + list(manifest.get("host_permissions", []))
-    perms += list(manifest.get("optional_permissions", []) and [])
     for script in manifest.get("content_scripts", []) or []:
         perms += script.get("matches", []) if isinstance(script, dict) else []
     ext.permissions = sorted({p for p in perms if isinstance(p, str)})
@@ -241,6 +278,20 @@ def chromium_extensions() -> list[Extension]:
                     ext.enabled = False
                 manifest = value.get("manifest") or _read_json(folder / "manifest.json")
                 _apply_manifest(ext, manifest, folder)
+                if (location == 1 and ext_id in _STORE_PROFILES and not ext.removed
+                        and folder.parent == profile / "Extensions" / ext_id):
+                    # Сверяем также манифест на диске, если браузер сохранил копию в настройках.
+                    disk = _read_json(folder / "manifest.json") if value.get("manifest") else manifest
+                    if disk is not manifest:
+                        cached = ext.permissions
+                        _apply_manifest(ext, disk, folder)
+                        ext.permissions = sorted(set(cached).union(ext.permissions))
+                        ext.all_sites = bool(ALL_SITES.intersection(ext.permissions))
+                    ext.expected_permissions = (
+                        not folder.is_symlink() and not folder.is_junction()
+                        and manifest.get("update_url", disk.get("update_url")) == disk.get("update_url")
+                        and manifest.get("key", disk.get("key")) == disk.get("key")
+                        and _matches_profile(ext_id, disk, ext.permissions))
                 ext.name = ext.name or ext_id
                 result.append(ext)
     return result

@@ -244,6 +244,9 @@ def store() -> _SharedSettings:
 
 
 def get(key: str):
+    # Старые профили могли отключить эти компоненты до удаления переключателей.
+    if key in ("protect/launch", "protect/stealer", "protect/decoys"):
+        return True
     default = DEFAULTS[key]
     if secure(key):
         data = _secure_data()

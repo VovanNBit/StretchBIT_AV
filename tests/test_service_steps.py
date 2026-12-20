@@ -98,12 +98,12 @@ def test_guards_follow_protection_and_settings(svc):
     assert set(state["running"]) == {"launch", "stealer", "pslog", "memwatch"}  # AMSI — галочкой
     svc.handle(user(), "guards.set", {"amsi": True})
     assert "amsi" in svc.guards.running
-    svc.handle(user(), "guards.set", {"launch": False})       # без запрета — можно
-    assert "launch" not in svc.guards.running and FakeGuard.made["launch"].stopped
-    assert svc.config["guards"]["launch"] is False
+    svc.handle(user(), "guards.set", {"memwatch": False})       # без запрета — можно
+    assert "memwatch" not in svc.guards.running and FakeGuard.made["memwatch"].stopped
+    assert svc.config["guards"]["memwatch"] is False
     from service.core import ServiceCore
     again = ServiceCore(svc.folder, monitor_factory=FakeMonitor)  # настройка сохранена
-    assert again.config["guards"]["launch"] is False
+    assert again.config["guards"]["memwatch"] is False
     svc.handle(user(), "protection.set", {"on": False})
     assert not svc.guards.running                             # защиты — вместе с защитой файлов
 
@@ -113,11 +113,23 @@ def test_lock_refuses_turning_guards_off(svc):
     svc.handle(user(elevated=True), "config.set", {"lock_protection": True})
     svc.handle(user(), "protection.set", {"on": True})
     with pytest.raises(Refused):
-        svc.handle(user(), "guards.set", {"stealer": False})
+        svc.handle(user(), "guards.set", {"pslog": False})
     with pytest.raises(Refused):
         svc.handle(user(), "net.sensors", {"on": False})
-    svc.handle(user(elevated=True), "guards.set", {"stealer": False})
-    assert "stealer" not in svc.guards.running
+    svc.handle(user(elevated=True), "guards.set", {"pslog": False})
+    assert "pslog" not in svc.guards.running
+
+
+def test_old_guard_defaults_and_old_clients(svc):
+    from service.core import Refused
+    svc.config["guards"].update(launch=False, stealer=False)
+    svc._save_config()
+    svc.config = svc._load_config()
+    svc.handle(user(), "protection.set", {"on": True})
+    for name in ("launch", "stealer"):
+        with pytest.raises(Refused):
+            svc.handle(user(elevated=True), "guards.set", {name: False})
+        assert name in svc.guards.running
 
 
 def test_launch_threat_logged_by_service(svc):
