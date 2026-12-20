@@ -14,6 +14,27 @@ from ui.protection_page import STYLE, _card, _label
 EXTRA = """
     QGroupBox[section="true"] { background:palette(base); border:1px solid __BORDER__; border-radius:12px; }
     QGroupBox[section="true"] QLabel { background:transparent; border:none; }
+    QGroupBox[section="true"] QLabel[role="badge"] { background:palette(alternate-base); }
+    QGroupBox[section="true"] QComboBox, QGroupBox[section="true"] QAbstractSpinBox {
+        background:palette(button); border:1px solid __FIELD__; border-radius:7px; }
+    QGroupBox[section="true"] QComboBox::drop-down { width:26px; border:none; }
+    QGroupBox[section="true"] QAbstractSpinBox {
+        padding:5px 7px; min-width:26px; qproperty-alignment:AlignCenter; }
+    QGroupBox[section="true"] QAbstractSpinBox QLineEdit { background:transparent; padding:0; border:none; }
+    QGroupBox[section="true"] QAbstractSpinBox::up-button, QGroupBox[section="true"] QAbstractSpinBox::down-button {
+        subcontrol-origin:border; width:26px; border:none; }
+    QGroupBox[section="true"] QAbstractSpinBox::up-button { subcontrol-position:top right; }
+    QGroupBox[section="true"] QAbstractSpinBox::down-button { subcontrol-position:bottom right; }
+    QGroupBox[section="true"] QComboBox::down-arrow, QGroupBox[section="true"] QAbstractSpinBox::down-arrow {
+        image:url("__ASSETS__/chevron-down.svg"); width:13px; height:11px; }
+    QGroupBox[section="true"] QAbstractSpinBox::up-arrow {
+        image:url("__ASSETS__/chevron-up.svg"); width:13px; height:11px; }
+    QGroupBox[section="true"] QComboBox:hover, QGroupBox[section="true"] QAbstractSpinBox:hover {
+        border-color:palette(link); }
+    QGroupBox[section="true"] QComboBox:focus, QGroupBox[section="true"] QAbstractSpinBox:focus {
+        border-color:palette(highlight); }
+    QGroupBox[section="true"] QComboBox:disabled, QGroupBox[section="true"] QAbstractSpinBox:disabled {
+        background:palette(alternate-base); color:palette(placeholder-text); border-color:__BORDER__; }
     QGroupBox#groupAccess { background:transparent; border:none; }
     QPushButton[themeTile="true"] { padding:0; border-radius:7px; background:palette(window); }
     QPushButton[themeTile="true"]:checked { border:2px solid palette(highlight); }
@@ -36,7 +57,7 @@ EXTRA = """
         background:palette(window); border-radius:3px; }
     QCheckBox::indicator:unchecked:disabled { border-color:__BORDER__; }
     QCheckBox::indicator:checked { width:13px; height:13px; border:1px solid #1972d9;
-        border-radius:3px; background:#1972d9; image:url("__CHECK__"); }
+        border-radius:3px; background:#1972d9; image:url("__ASSETS__/check.svg"); }
     QCheckBox::indicator:checked:disabled { background:#687888; border-color:#687888; }
     QTabWidget::pane { border:0; border-top:1px solid __BORDER__; top:-1px; }
     QTabBar::tab { background:transparent; color:__MUTED__; padding:8px 12px 10px; border:0;
@@ -66,7 +87,8 @@ def stylesheet(palette):
                         for a, b in zip(text.getRgb()[:3], base.getRgb()[:3]))).name()
 
     sheet = (STYLE + EXTRA).replace("__MUTED__", mix(.75)).replace("__BORDER__", mix(.2))
-    sheet = sheet.replace("__CHECK__", (Path(__file__).parent / "assets" / "check.svg").as_posix())
+    sheet = sheet.replace("__FIELD__", mix(.36))
+    sheet = sheet.replace("__ASSETS__", (Path(__file__).parent / "assets").as_posix())
     dark = base.lightness() < 128
     for role, color in (("good", "#71cf96" if dark else "#18703b"),
                         ("warn", "#e6b45e" if dark else "#945700"),

@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT.parent / "myav-ai-docs"
@@ -29,11 +28,14 @@ def warn_if_running():
 
 def pytest_suite(failed=False):
     warn_if_running()
-    folder = Path(tempfile.gettempdir()) / f"stretchbit-tests-{uuid.uuid4().hex}"
-    cmd = [sys.executable, "-m", "pytest", "tests", "-q", "-rs", "--tb=short", f"--basetemp={folder}"]
-    if failed:
-        cmd.extend(["--last-failed", "--last-failed-no-failures=none"])
-    return subprocess.run(cmd, cwd=ROOT, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}).returncode
+    # pytest при старте очищает --basetemp. Остальные временные файлы держим рядом.
+    with tempfile.TemporaryDirectory(prefix="stretchbit-tests-") as folder:
+        base = Path(folder) / "pytest"
+        cmd = [sys.executable, "-m", "pytest", "tests", "-q", "-rs", "--tb=short", f"--basetemp={base}"]
+        if failed:
+            cmd.extend(["--last-failed", "--last-failed-no-failures=none"])
+        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "TMPDIR": folder, "TEMP": folder, "TMP": folder}
+        return subprocess.run(cmd, cwd=ROOT, env=env).returncode
 
 
 def lint(*, fix=False, paths=None):

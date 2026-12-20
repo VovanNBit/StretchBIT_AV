@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 import json
 import os
 from contextlib import contextmanager
@@ -12,6 +13,7 @@ import zipfile
 
 INDEX = ".native-artifacts.json"
 LIMIT = 128 * 1024**2
+BLOCK_SIZE = 64 * 1024
 MODELS = {"model.json", "history-model.json", "semantic.json"}
 
 
@@ -72,15 +74,40 @@ def register_root(root: Path):
             _commit(root, _index(root))
 
 
-def _bounded(stream, maximum: int) -> bytes:
-    data = stream.read(maximum + 1)
-    if len(data) > maximum:
+def _blocks(stream, maximum: int):
+    """Читаем до EOF, проверяя границу одним дополнительным байтом."""
+    if maximum < 0:
         raise ValueError("Artifact size limit")
-    return data
+    remaining = maximum
+    while block := stream.read(min(BLOCK_SIZE, remaining + 1)):
+        remaining -= len(block)
+        if remaining < 0:
+            raise ValueError("Artifact size limit")
+        yield block
 
 
-def _object(root: Path, digest: str, entry: dict, maximum: int) -> bytes:
-    if not re.fullmatch(r"[a-f0-9]{64}", digest) or not 0 <= entry["size"] <= maximum:
+def _bounded(stream, maximum: int) -> bytes:
+    data = BytesIO()
+    for block in _blocks(stream, maximum):
+        data.write(block)
+    return data.getvalue()
+
+
+def _hash_stream(stream, maximum: int, dest=None) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    for block in _blocks(stream, maximum):
+        digest.update(block)
+        size += len(block)
+        if dest is not None:
+            dest.write(block)
+    return digest.hexdigest(), size
+
+
+def _verify_object(root: Path, digest: str, entry: dict, maximum: int, dest=None):
+    """Проверка содержимого обязательна даже при запросе только SHA-256."""
+    if (not re.fullmatch(r"[a-f0-9]{64}", digest) or type(entry["size"]) is not int
+            or not 0 <= entry["size"] <= maximum):
         raise ValueError("Invalid/oversized artifact object")
     if "zip" in entry:
         archive = _inside(root, entry["zip"])
@@ -89,31 +116,55 @@ def _object(root: Path, digest: str, entry: dict, maximum: int) -> bytes:
             if len(matches) != 1 or matches[0].file_size != entry["size"]:
                 raise ValueError("Missing/duplicate/oversized ZIP member")
             with z.open(matches[0]) as stream:
-                data = _bounded(stream, maximum)  # ZipExtFile also checks CRC.
+                actual, size = _hash_stream(stream, entry["size"], dest)  # ZipExtFile проверяет CRC.
     else:
         with _inside(root, entry["path"]).open("rb") as stream:
-            data = _bounded(stream, maximum)
-    if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != digest:
+            actual, size = _hash_stream(stream, entry["size"], dest)
+    if size != entry["size"] or actual != digest:
         raise ValueError("Artifact SHA-256/size mismatch")
-    return data
+
+
+def _object(root: Path, digest: str, entry: dict, maximum: int) -> bytes:
+    data = BytesIO()
+    _verify_object(root, digest, entry, maximum, data)
+    return data.getvalue()
+
+
+def _lookup(path: Path, maximum: int) -> tuple[Path, str, dict] | None:
+    root = _root(path)
+    if root is None:
+        return None
+    name = path.absolute().relative_to(root).as_posix()
+    _inside(root, name)
+    index = _index(root)
+    digest = index["paths"].get(name)
+    if digest is None:
+        return None
+    if path.is_file():
+        with path.open("rb") as stream:
+            physical, _ = _hash_stream(stream, maximum)
+        if physical != digest:
+            raise ValueError("Uncompressed artifact changed")
+    return root, digest, index["objects"][digest]
 
 
 def read_bytes(path: Path, *, maximum: int = LIMIT) -> bytes:
-    root = _root(path)
-    if root is not None:
-        name = path.absolute().relative_to(root).as_posix()
-        _inside(root, name)
-        index = _index(root)
-        digest = index["paths"].get(name)
-        if digest is not None:
-            if path.is_file():
-                with path.open("rb") as stream:
-                    physical = _bounded(stream, maximum)
-                if hashlib.sha256(physical).hexdigest() != digest:
-                    raise ValueError("Uncompressed artifact changed")
-            return _object(root, digest, index["objects"][digest], maximum)
+    maximum = min(maximum, LIMIT)
+    obj = _lookup(path, maximum)
+    if obj is not None:
+        return _object(*obj, maximum)
     with path.open("rb") as stream:
         return _bounded(stream, maximum)
+
+
+def _file_digest(path: Path, dest=None) -> tuple[str, int]:
+    obj = _lookup(path, LIMIT)
+    if obj is not None:
+        root, digest, entry = obj
+        _verify_object(root, digest, entry, LIMIT, dest)
+        return digest, entry["size"]
+    with path.open("rb") as stream:
+        return _hash_stream(stream, LIMIT, dest)
 
 
 def exists(path: Path) -> bool:
@@ -133,7 +184,7 @@ def size(path: Path) -> int:
 
 
 def sha256_file(path: Path) -> str:
-    return hashlib.sha256(read_bytes(path)).hexdigest()
+    return _file_digest(path)[0]
 
 
 def write_bytes(path: Path, data: bytes):
@@ -194,11 +245,10 @@ def _compact(root: Path, owner: Path, minimum: int) -> dict:
             continue
         name = path.relative_to(owner).as_posix()
         _inside(owner, name)
-        raw = read_bytes(path)
-        digest = hashlib.sha256(raw).hexdigest()
+        digest, length = _file_digest(path)
         index["paths"][name] = digest
-        index["objects"].setdefault(digest, {"size": len(raw), "path": name})
-        physical.append((path, digest, len(raw)))
+        index["objects"].setdefault(digest, {"size": length, "path": name})
+        physical.append((path, digest, length))
     pending = {h: e for h, e in index["objects"].items()
                if "zip" not in e and e["size"] >= minimum and
                any(p[1] == h for p in physical)}
@@ -211,14 +261,15 @@ def _compact(root: Path, owner: Path, minimum: int) -> dict:
         try:
             with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
                 for digest, entry in sorted(pending.items()):
-                    z.writestr(digest, _object(owner, digest, entry, LIMIT))
+                    with z.open(digest, "w") as dest:
+                        _verify_object(owner, digest, entry, LIMIT, dest)
             with zipfile.ZipFile(temp) as z:
                 if z.testzip() is not None:
                     raise ValueError("ZIP CRC mismatch")
                 for digest, entry in pending.items():
                     with z.open(digest) as stream:
-                        raw = _bounded(stream, LIMIT)
-                    if len(raw) != entry["size"] or hashlib.sha256(raw).hexdigest() != digest:
+                        actual, length = _hash_stream(stream, LIMIT)
+                    if length != entry["size"] or actual != digest:
                         raise ValueError("ZIP SHA-256 mismatch")
             if archive.exists():
                 raise FileExistsError(archive)
@@ -234,10 +285,10 @@ def _compact(root: Path, owner: Path, minimum: int) -> dict:
     for path, digest, length in physical:
         if "zip" not in index["objects"][digest]:
             continue
-        if hashlib.sha256(read_bytes(path)).hexdigest() != digest:
+        if sha256_file(path) != digest:
             raise ValueError("Resolver verification failed")
         with path.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            if _hash_stream(stream, LIMIT)[0] != digest:
                 raise ValueError("Raw artifact changed before deletion")
         path.unlink()
         removed += length
@@ -263,10 +314,13 @@ def _apply_retention(root: Path, plan: dict) -> dict:
     candidates = []
     for group in plan["model_duplicate_groups"]:
         digest, keeper = group["sha256"], group["keep"]
-        raw = read_bytes(_inside(root, keeper))
-        if hashlib.sha256(raw).hexdigest() != digest or len(raw) != group["bytes_each"]:
+        # Эталон нужен также для точного побайтового сравнения кандидатов.
+        buffer = BytesIO()
+        actual, length = _file_digest(_inside(root, keeper), buffer)
+        if actual != digest or length != group["bytes_each"]:
             raise ValueError("Keeper changed")
-        index["objects"].setdefault(digest, {"size": len(raw), "path": keeper})
+        raw = buffer.getvalue()
+        index["objects"].setdefault(digest, {"size": length, "path": keeper})
         index["paths"][keeper] = digest
         for name in group["candidates"]:
             path = _inside(root, name)
@@ -274,10 +328,13 @@ def _apply_retention(root: Path, plan: dict) -> dict:
                 raise ValueError(f"Candidate changed: {name}")
             index["paths"][name] = digest
             candidates.append((path, digest))
+        del raw, buffer
     archive = plan["archive_candidate"]
     zip_path = _inside(root, archive["path"])
     with zip_path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != archive["sha256"]:
+        # Лимит отдельного объекта не распространяется на суммарный размер архива.
+        actual, length = _hash_stream(stream, archive["bytes"])
+        if actual != archive["sha256"] or length != archive["bytes"]:
             raise ValueError("Legacy ZIP changed")
     with zipfile.ZipFile(zip_path) as z:
         if z.testzip() is not None:
@@ -293,11 +350,13 @@ def _apply_retention(root: Path, plan: dict) -> dict:
     _commit(root, index)
     removed = 0
     for path, digest in candidates:
-        raw = read_bytes(path)  # Verify through the common resolver before unlink.
+        actual, length = _file_digest(path)
+        if actual != digest:
+            raise ValueError("Resolver verification failed")
         with path.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            if _hash_stream(stream, LIMIT)[0] != digest:
                 raise ValueError("Candidate changed before deletion")
-        removed += len(raw)
+        removed += length
         path.unlink()
     zip_path.unlink()
     return {"duplicate_models_removed": len(candidates),

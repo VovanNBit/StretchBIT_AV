@@ -1,26 +1,44 @@
 """Общие настройки тестов."""
-import os
+from contextlib import ExitStack
+import logging
+from pathlib import Path
 import sys
 import tempfile
 
 import pytest
 
-# Конфигурация пользователя (настройки, журнал, белый список, профили VPN — userdata.py) —
-# во временной папке: тесты не трогают настоящую %APPDATA%\StretchBitConfiguration.
-# Задаётся до импорта модулей программы: пути вычисляются при импорте.
-os.environ["STRETCHBIT_CONFIG_DIR"] = tempfile.mkdtemp(prefix="sbit-config-")
-# защищённые копии списков доверия и ключ кэша (trustseal.py) — тоже во временной папке,
-# не в настоящей %ProgramData%\StretchBIT
-os.environ["STRETCHBIT_SEAL_DIR"] = tempfile.mkdtemp(prefix="sbit-seal-")
+# Пути вычисляются при импорте. Изолируем профиль и ключи ещё до сбора тестов,
+# в том числе при запуске напрямую из IDE без dev_tools/check.py.
+_session = ExitStack()
+_patch = _session.enter_context(pytest.MonkeyPatch.context())
 
-# технический журнал logs/app.log: «import gui» в тесте включает его (diag_log.setup), и
-# дальше туда писали бы все тесты — в настоящий журнал проекта. Во временную папку.
-from pathlib import Path  # noqa: E402
+
+def _temp(prefix):
+    return _session.enter_context(tempfile.TemporaryDirectory(prefix=prefix))
+
+
+_patch.setenv("STRETCHBIT_CONFIG_DIR", _temp("sbit-config-"))
+_patch.setenv("STRETCHBIT_SEAL_DIR", _temp("sbit-seal-"))
 
 from diag import log as _diag_log  # noqa: E402
 
-_diag_log.LOG_DIR = Path(tempfile.mkdtemp(prefix="sbit-logs-"))
-_diag_log.LOG_FILE = _diag_log.LOG_DIR / "app.log"
+_logs = Path(_temp("sbit-logs-"))
+_patch.setattr(_diag_log, "LOG_DIR", _logs)
+_patch.setattr(_diag_log, "LOG_FILE", _logs / "app.log")
+
+
+def _close_test_logs():
+    # Windows не даст удалить открытые журналы. Закрываем только свои обработчики.
+    for handler in list(_diag_log.log.handlers):
+        if isinstance(handler, logging.FileHandler) and Path(handler.baseFilename).parent == _logs:
+            _diag_log.log.removeHandler(handler)
+            handler.close()
+
+
+def pytest_configure(config):
+    _session.callback(_close_test_logs)
+    config.add_cleanup(_session.close)
+
 
 # Запущенная служба установленной версии (StretchBITService-test) приостанавливает нити
 # процесса pytest, если тесты читают файлы с «секретными» именами (приманки, Login Data):

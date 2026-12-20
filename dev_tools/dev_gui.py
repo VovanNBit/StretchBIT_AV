@@ -1,6 +1,6 @@
 """Запуск StretchBIT из исходников с локальным ядром. Только для разработки под Windows.
 
-python dev_tools/dev_gui.py             — обычное окно и отдельный ServiceCore с UAC
+python dev_tools/dev_gui.py             — обычное окно и отдельный ServiceCore с UAC=
 python dev_tools/dev_gui.py --check     — проверка связи без UAC, окна и защиты
 python dev_tools/dev_gui.py --check-uac — та же проверка с настоящим UAC
 

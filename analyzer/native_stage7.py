@@ -1,4 +1,5 @@
 """Автопроверка декомпилятора без служб и сканов. Отдельное окно только в Test."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -7,13 +8,22 @@ import tempfile
 
 
 def main(argv):
-    from diag.edition import edition, is_test
+    from diag.edition import is_test
     if argv[1] != "--decompiler-check" and not is_test():
         return 2
     if argv[1] == "--decompiler-check" and len(argv) != 5:
         return 2
-    os.environ.setdefault("STRETCHBIT_CONFIG_DIR", tempfile.mkdtemp(prefix="sbit-native-config-"))
-    os.environ.setdefault("STRETCHBIT_SEAL_DIR", tempfile.mkdtemp(prefix="sbit-native-seal-"))
+    with ExitStack() as stack:
+        for name, prefix in (("STRETCHBIT_CONFIG_DIR", "sbit-native-config-"),
+                             ("STRETCHBIT_SEAL_DIR", "sbit-native-seal-")):
+            if name not in os.environ:
+                os.environ[name] = stack.enter_context(tempfile.TemporaryDirectory(prefix=prefix))
+                stack.callback(os.environ.pop, name, None)
+        return _run(argv)
+
+
+def _run(argv):
+    from diag.edition import edition
     from PySide6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget
     from analyzer.decompview import DecompileTab
     from analyzer.native_controller import IMPROVED

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt, QTime
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPushButton
 
@@ -141,6 +141,35 @@ def test_settings_switch_back_reopen_and_expiry(preferences, monkeypatch):
     assert page.tabs.currentIndex() == 0 and page._more_scan.isHidden()
     assert not any(page.tabs.isTabVisible(i) or page.sections[i].isEnabled() for i in range(1, 5))
     assert page.findChild(QPushButton, "btnCollectInfo") is None
+
+
+def test_schedule_columns_and_time_buttons(preferences):
+    page = preferences
+    page.set_debug(True)
+    page.chk_schedule.setChecked(True)
+    page.show()
+    kind, period, clock = page.cmb_schedule_kind, page.cmb_schedule_period, page.time_schedule
+    for width in (880, 1380):
+        page.resize(width, 540)
+        QApplication.processEvents()
+        assert kind.x() == period.x()
+        assert period.geometry().right() < clock.x()
+        assert kind.geometry().right() == clock.geometry().right()
+    kind.setCurrentIndex(0)
+    period.setCurrentIndex(0)
+    kind.setCurrentIndex(1)
+    period.setCurrentIndex(3)
+    settings.set_.assert_any_call("schedule/kind", "quick")
+    settings.set_.assert_any_call("schedule/period", "3m")
+    clock.setTime(QTime(12, 0))
+    clock.setCurrentSection(clock.Section.HourSection)
+    for y, hour in ((clock.height() // 4, 13), (3 * clock.height() // 4, 12)):
+        QTest.mouseClick(clock, Qt.MouseButton.LeftButton, pos=QPoint(clock.width() - 13, y))
+        assert clock.time() == QTime(hour, 0)
+        settings.set_.assert_called_with("schedule/time", f"{hour}:00")
+    page.chk_schedule.click()
+    assert not any(w.isEnabled() for w in (kind, period, clock))
+    page.close()
 
 
 def test_password_actions_share_one_row(preferences):

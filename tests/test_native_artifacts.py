@@ -1,12 +1,63 @@
 import hashlib
+from io import BytesIO
 import json
 import zipfile
 
 import pytest
 
+from bench import native_artifacts as artifacts
 from bench.native_artifacts import (
     INDEX, apply_retention, compact, exists, read_bytes, register_root, sha256_file, size, write_bytes,
 )
+
+
+@pytest.mark.parametrize("length", [0, 1, 65535, 65536, 65537, 131072])
+def test_bounded_blocks_allow_exact_limit_and_detect_one_extra_byte(length):
+    class CheckedStream(BytesIO):
+        def read(self, size=-1):
+            assert 0 < size <= 64 * 1024
+            # В середине потока допустимо получить меньше запрошенного.
+            return super().read(min(size, 17000))
+
+    data = b"x" * length
+    assert artifacts._bounded(CheckedStream(data), artifacts.LIMIT) == data
+    assert artifacts._bounded(CheckedStream(data), length) == data
+    assert artifacts._hash_stream(CheckedStream(data), length) == (hashlib.sha256(data).hexdigest(), length)
+    for consume in (artifacts._bounded, artifacts._hash_stream):
+        stream = CheckedStream(data + b"yz")
+        with pytest.raises(ValueError, match="size limit"):
+            consume(stream, length)
+        assert stream.tell() == length + 1
+
+
+def test_sha_streams_plain_indexed_alias_and_zip_without_collecting_data(tmp_path, monkeypatch):
+    assert artifacts.LIMIT == 128 * 1024**2
+    raw = bytes(range(256)) * 1025
+    digest = hashlib.sha256(raw).hexdigest()
+    plain = tmp_path / "plain.bin"
+    plain.write_bytes(raw)
+    first, alias = tmp_path / "first/model.json", tmp_path / "alias/model.json"
+    register_root(tmp_path)
+    write_bytes(first, raw)
+    write_bytes(alias, raw)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Для проверки SHA-256 не нужно собирать весь файл в памяти")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(artifacts, "read_bytes", unexpected)
+        guard.setattr(artifacts, "BytesIO", unexpected)
+        for path in (plain, first, alias):
+            assert sha256_file(path) == digest
+        compact(tmp_path)
+        assert not first.exists() and not alias.exists()
+        assert sha256_file(alias) == sha256_file(first) == digest
+    monkeypatch.setattr(artifacts, "LIMIT", len(raw) - 1)
+    for path in (plain, first, alias):
+        with pytest.raises(ValueError, match="size limit|oversized"):
+            sha256_file(path)
+        with pytest.raises(ValueError, match="size limit|oversized"):
+            read_bytes(path, maximum=len(raw))
 
 
 def test_dedup_zip_roundtrip_and_plain_summary(tmp_path):
@@ -63,8 +114,9 @@ def test_sha_corruption_is_detected_without_extracting(tmp_path):
     digest, entry = next(iter(index["objects"].items()))
     with zipfile.ZipFile(tmp_path / entry["zip"], "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr(digest, b"y" * len(raw))  # Valid CRC, invalid SHA.
-    with pytest.raises(ValueError, match="SHA-256"):
-        read_bytes(path)
+    for read in (read_bytes, sha256_file):
+        with pytest.raises(ValueError, match="SHA-256"):
+            read(path)
     assert not path.exists()
 
 
@@ -76,8 +128,9 @@ def test_index_cannot_escape_root(tmp_path, target):
         "schema": "native-artifacts-v1", "paths": {"model.json": digest},
         "objects": {digest: {"size": 1, "zip": target}},
     }))
-    with pytest.raises(ValueError, match="Unsafe"):
-        read_bytes(tmp_path / "model.json")
+    for read in (read_bytes, sha256_file):
+        with pytest.raises(ValueError, match="Unsafe"):
+            read(tmp_path / "model.json")
 
 
 def test_plain_bounded_read_and_tampered_alias(tmp_path):
@@ -89,8 +142,9 @@ def test_plain_bounded_read_and_tampered_alias(tmp_path):
     write_bytes(tmp_path / "other/model.json", b"123")
     write_bytes(plain, b"123")
     plain.write_bytes(b"456")
-    with pytest.raises(ValueError, match="changed"):
-        read_bytes(plain)
+    for read in (read_bytes, sha256_file):
+        with pytest.raises(ValueError, match="changed"):
+            read(plain)
 
 
 def test_member_size_guard(tmp_path):
@@ -101,8 +155,9 @@ def test_member_size_guard(tmp_path):
     digest, entry = next(iter(index["objects"].items()))
     with zipfile.ZipFile(tmp_path / entry["zip"], "w") as z:
         z.writestr(digest, b"x" * 200000)
-    with pytest.raises(ValueError, match="member"):
-        read_bytes(path)
+    for read in (read_bytes, sha256_file):
+        with pytest.raises(ValueError, match="member"):
+            read(path)
 
 
 def test_only_bulk_snapshots_are_compressed(tmp_path):
@@ -141,6 +196,18 @@ def test_concurrent_writer_fails_closed_and_existing_file_is_not_overwritten(tmp
     with pytest.raises(FileExistsError):
         write_bytes(plain, b"new")
     assert plain.read_bytes() == b"user data"
+
+
+def test_retention_rejects_incorrect_archive_length_before_deletion(tmp_path):
+    archive = tmp_path / "legacy.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("a", "sample")
+    plan = {"model_duplicate_groups": [], "archive_candidate": {
+        "path": archive.name, "bytes": archive.stat().st_size + 1,
+        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "members": 1}}
+    with pytest.raises(ValueError, match="Legacy ZIP changed"):
+        apply_retention(tmp_path, plan)
+    assert archive.is_file()
 
 
 @pytest.mark.parametrize("unique", [False, True])
