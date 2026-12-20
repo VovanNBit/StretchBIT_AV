@@ -27,7 +27,7 @@
 | Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
 | Вернуться к отложенной приёмке панели разработчика | [Локальный стенд, тесты, API и перенос через SFTP](operations/DIAGNOSTICS_SERVER.md) |
 | Проверить согласия, состав сводки и подготовку ZIP | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
-| Посмотреть очередь идей и варианты источников | [Будущие реализации](../AI_memory.md#будущие-реализации) · [Репутация по SHA-256](architecture/REPUTATION.md) |
+| Посмотреть очередь идей и варианты источников | [Будущие реализации](../AI_memory.md#будущие-реализации) · [Репутация по SHA-256](architecture/REPUTATION.md) · [Расширения браузеров](architecture/REPUTATION.md#репутация-расширений-браузеров) |
 | Обновить документы или разобраться в рабочих копиях | [Ветки, каталоги и публикация](operations/DOCUMENTATION_BRANCH.md) |
 
 ## Декомпилятор
