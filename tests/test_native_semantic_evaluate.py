@@ -1,5 +1,5 @@
 """Проверки оценщика отдельно от C++-анализа и от source contracts корпуса."""
-from tools.native_semantic_evaluate import VIEWS, mismatch_symptom, score_views
+from dev_tools.benchmarks.native_semantic_evaluate import VIEWS, mismatch_symptom, score_views
 
 
 def test_alignment_does_not_compare_split_words_to_source_parameter_positions():

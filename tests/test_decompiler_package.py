@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-import build_release
-from tools import package_decompiler as pack
+from dev_tools import build_release
+from dev_tools.decompiler import package_decompiler as pack
 
 
 def test_isolated_paths_and_no_stock_copy(tmp_path, monkeypatch):

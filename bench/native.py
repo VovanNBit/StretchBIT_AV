@@ -58,7 +58,7 @@ def environment_manifest() -> dict:
             packages[package] = None
     implementation = [
         "analyzer/rizin.py", "analyzer/native_profile.py", "bench/native.py",
-        "bench/native_build.py", "tools/decompiler_bench.py",
+        "bench/native_build.py", "dev_tools/benchmarks/decompiler_bench.py",
         "analyzer/native_model.py", "analyzer/native_normalize.py", "analyzer/native_pcode.py",
         "analyzer/native_correlate.py", "bench/native_observe.py",
     ]

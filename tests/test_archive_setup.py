@@ -13,7 +13,7 @@ import pytest
 
 import archive_runtime
 import archive_setup
-import build_release
+from dev_tools import build_release
 import deployment
 import programfiles
 

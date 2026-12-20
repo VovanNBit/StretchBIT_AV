@@ -1,4 +1,4 @@
-; Установщик StretchBIT (Inno Setup 6). Собирается из build_release.py --installer:
+; Установщик StretchBIT (Inno Setup 6). Собирается из dev_tools/build_release.py --installer:
 ;   ISCC installer.iss /DEdition=release|test /DAppVersion=... /DAppNumericVersion=1.3.0.0 /DSourceDir=dist\StretchBIT
 ; Релизная ставится в C:\Program Files\StretchBIT, тестовая — в C:\Program Files\StretchBIT-test
 ; (свои AppId: не мешают друг другу). Нужны права администратора: папка программы закрыта от
@@ -24,19 +24,19 @@
   #define Edition "release"
 #endif
 #ifndef AppVersion
-  #error "AppVersion is required. Build with python build_release.py --installer."
+  #error "AppVersion is required. Build with python dev_tools/build_release.py --installer."
 #endif
 #ifndef AppNumericVersion
-  #error "AppNumericVersion is required. Build with python build_release.py --installer."
+  #error "AppNumericVersion is required. Build with python dev_tools/build_release.py --installer."
 #endif
 #ifndef LegalFile
-  #error "LegalFile is required. Build with python build_release.py --installer."
+  #error "LegalFile is required. Build with python dev_tools/build_release.py --installer."
 #endif
 #ifndef LegalRevision
-  #error "LegalRevision is required. Build with python build_release.py --installer."
+  #error "LegalRevision is required. Build with python dev_tools/build_release.py --installer."
 #endif
 #ifndef InstallModeFile
-  #error "InstallModeFile is required. Build with python build_release.py --installer."
+  #error "InstallModeFile is required. Build with python dev_tools/build_release.py --installer."
 #endif
 #ifndef SourceDir
   #define SourceDir "dist\StretchBIT"

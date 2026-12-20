@@ -24,7 +24,7 @@ from tests.test_native_model import CONTEXT, XML, artifact, fixture, renumber_xm
 def worker_path():
     path = Path(os.environ.get("STRETCHBIT_ANALYSIS_WORKER", DEFAULT_WORKER))
     if os.name != "nt" or not path.is_file():
-        pytest.skip("Build C++23 worker with tools/build_analysis_worker.py")
+        pytest.skip("Build C++23 worker with dev_tools/decompiler/build_analysis_worker.py")
     return path
 
 

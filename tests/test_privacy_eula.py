@@ -200,7 +200,7 @@ def test_local_report_allowlists_sources_and_fields(tmp_path, monkeypatch):
 
 def test_safe_crash_report_can_be_imported_with_repeated_events(tmp_path, monkeypatch):
     import datadirs
-    from tools import import_reports
+    from dev_tools.diagnostics import import_reports
     folder = tmp_path / "logs"
     folder.mkdir()
     monkeypatch.setattr(datadirs, "LOGS", folder)
@@ -347,7 +347,7 @@ def test_old_local_bundle_excludes_vpn_by_default(tmp_path, monkeypatch):
 
 
 def test_zip_contains_readable_eula_next_to_exe(tmp_path, monkeypatch):
-    import build_release
+    from dev_tools import build_release
     root = tmp_path / "project"
     (root / "docs").mkdir(parents=True)
     (root / "docs" / "EULA.txt").write_text("TEST EULA", encoding="utf-8")

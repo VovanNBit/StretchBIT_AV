@@ -31,11 +31,11 @@ vpn/bin/*
 !vpn/bin/THIRD_PARTY.md
 
 # инструменты «Декомпилятора» (UPX, pycdc, CFR, собранный sbit-dotnet) — в релиз отдельно;
-# исходники sbit-dotnet (tools/dotnet), tools/build_tools.py и THIRD_PARTY.md — в Git
+# исходники sbit-dotnet (dev_tools/decompiler/dotnet), dev_tools/decompiler/build_tools.py и THIRD_PARTY.md — в Git
 tools/bin/*
 !tools/bin/THIRD_PARTY.md
-tools/dotnet/bin/
-tools/dotnet/obj/
+dev_tools/decompiler/dotnet/bin/
+dev_tools/decompiler/dotnet/obj/
 
 # выгрузка проверок PyCharm
 inspections/
@@ -46,7 +46,7 @@ signatures/hashes.txt
 dictionaries/
 /AI_memory.md
 
-# релизная сборка (python build_release.py)
+# релизная сборка (python dev_tools/build_release.py)
 dist/
 release/
 
@@ -78,7 +78,7 @@ compile_commands.json
 .vs/
 *.vcxproj.user
 
-# присланные архивы «Сведения о программе» (tools/import_reports.py)
+# присланные архивы «Сведения о программе» (dev_tools/diagnostics/import_reports.py)
 user_reports/
 # провайдер AMSI собирается native/amsi/build.py
 native/amsi/bin/

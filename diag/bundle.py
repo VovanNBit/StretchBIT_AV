@@ -16,7 +16,7 @@
 
 Текстовые файлы ещё раз проходят diag.anon.scrub: app.log обезличен при записи, но crash.log
 (faulthandler) и старые журналы — нет. Снимки экрана (.png) — как есть.
-Разбор присланного архива у разработчика — tools/import_reports.py.
+Разбор присланного архива у разработчика — dev_tools/diagnostics/import_reports.py.
 """
 import json
 import platform

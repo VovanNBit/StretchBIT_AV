@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-import build_release
+from dev_tools import build_release
 
 SCRIPT = (build_release.ROOT / "installer.iss").read_text(encoding="utf-8")
 

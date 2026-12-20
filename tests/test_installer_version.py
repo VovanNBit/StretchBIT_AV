@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 import appinfo
-import build_release
+from dev_tools import build_release
 
 
 @pytest.mark.parametrize(("version", "expected"), [

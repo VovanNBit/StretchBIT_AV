@@ -1,4 +1,4 @@
-# Сборка в dist/StretchBIT или dist/StretchBIT-test (PyInstaller 6+). Запускать через build_release.py:
+# Сборка в dist/StretchBIT или dist/StretchBIT-test (PyInstaller 6+). Запускать через dev_tools/build_release.py:
 # он ещё кладёт рядом ядра VPN и базы и упаковывает архив.
 #
 # contents_directory="app" — рядом с .exe только папка app, в ней всё остальное: библиотеки,

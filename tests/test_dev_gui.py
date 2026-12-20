@@ -97,7 +97,8 @@ def test_both_editions_exclude_dev_script_even_as_data(monkeypatch):
         monkeypatch.setattr(sys, "argv", ["StretchBIT.spec", *edition])
         files = []
         exec(setup, {"SPECPATH": dev_gui.ROOT, "Analysis": analysis})
-        for script in ("dev_gui.py", "check.py"):
+        for script in ("dev_gui.py", "check.py", "build_release.py", "feeds/feeds_mirror.py",
+                       "decompiler/dotnet/Program.cs", "experiments/nonfp_pilot.py"):
             files[:] = [("renamed.py", str(dev_gui.ROOT / "dev_tools" / script), "DATA")]
             with pytest.raises(SystemExit, match="dev_tools"):
                 exec(setup, {"SPECPATH": dev_gui.ROOT, "Analysis": analysis})

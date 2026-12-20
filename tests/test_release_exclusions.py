@@ -139,7 +139,7 @@ def test_only_project_test_edits_shared_lists(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(edition, "_edition", edition.TEST)
     (tmp_path / "dev_tools").mkdir()
-    for name in ("dev_tools/dev_gui.py", "build_release.py"):
+    for name in ("dev_tools/dev_gui.py", "dev_tools/build_release.py"):
         (tmp_path / name).touch()
 
     def launch(folder):
@@ -154,6 +154,11 @@ def test_only_project_test_edits_shared_lists(tmp_path, monkeypatch):
     assert edition._developer_project() is None  # ZIP даже в одноимённой папке
     (folder / edition.DIST_MARKER).touch()
     assert edition._developer_project() == tmp_path
+    builder = tmp_path / "dev_tools/build_release.py"
+    old_builder = tmp_path / "build_release.py"
+    builder.rename(old_builder)
+    assert edition._developer_project() is None
+    old_builder.rename(builder)
     monkeypatch.setattr(edition, "_edition", edition.RELEASE)
     assert edition._developer_project() is None
     monkeypatch.setattr(edition, "_edition", edition.TEST)

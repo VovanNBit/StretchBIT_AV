@@ -9,7 +9,7 @@ from analyzer import rizin
 from analyzer.native_controller import NativeController, RECOVERY, STANDARD
 from analyzer.native_tasks import Cancellation
 from analyzer.unpack import Node
-from tools.build_native_bridge import ROOT
+from dev_tools.decompiler.build_native_bridge import ROOT
 
 pytestmark = pytest.mark.skipif(not rizin.recovery_available(), reason="нужна сборка ghidra-recovery")
 

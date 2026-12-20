@@ -1,4 +1,4 @@
-"""Сведения о программе одним .zip (diag/bundle.py) и их разбор (tools/import_reports.py)."""
+"""Сведения о программе одним .zip (diag/bundle.py) и их разбор (dev_tools/diagnostics/import_reports.py)."""
 import json
 import os
 import zipfile
@@ -6,7 +6,7 @@ import zipfile
 import pytest
 
 from diag import bundle, edition, features
-from tools import import_reports
+from dev_tools.diagnostics import import_reports
 
 
 @pytest.fixture

@@ -6,7 +6,7 @@ import pytest
 
 from analyzer.native_model import Evidence, ImageContext, ObservationModel, canonical, unknown
 from analyzer.native_worker import NativeWorker
-from tools.native_storage_scale import oracle
+from dev_tools.experiments.native_storage_scale import oracle
 
 
 @pytest.mark.parametrize("count", [1, 32, 97, 128])

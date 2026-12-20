@@ -25,7 +25,7 @@ ignore = [
 [lint.per-file-ignores]
 "gui.py" = ["E402"]   # рабочая папка переключается до импортов модулей проекта
 "tests/*" = ["E402"]  # sys.path.insert перед импортом
-"tools/*" = ["E402"]
+"dev_tools/*" = ["E402"]
 # встроенные скрипты PowerShell и XML задания планировщика — строки как есть
 "diag/specs.py" = ["E501"]
 "ui/settings.py" = ["E501"]

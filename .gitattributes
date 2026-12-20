@@ -1,2 +1,4 @@
 # The checked SHA-256 and git apply both use the original patch bytes.
-tools/ghidra_recovery.patch text eol=lf
+dev_tools/**/*.patch text eol=lf
+dev_tools/decompiler/build_analysis_worker.py text eol=lf
+dev_tools/decompiler/build_release_engine.py text eol=lf

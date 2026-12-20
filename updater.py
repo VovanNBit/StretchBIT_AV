@@ -9,7 +9,7 @@
 Зеркало (14.11.2026): у пользователей ключа abuse.ch нет (в программе его перехватили бы из
 заголовка), а Feodo из РФ без VPN не открывается. Поэтому MalwareBazaar, ThreatFox, URLhaus,
 Feodo, SSLBL и JA3 сначала берутся из ветки «feeds» на GitHub (его раз в сутки собирает
-GitHub Actions с ключом из Secrets: tools/feeds_mirror.py, .github/workflows/feeds-mirror.yml) —
+GitHub Actions с ключом из Secrets: dev_tools/feeds/feeds_mirror.py, .github/workflows/feeds-mirror.yml) —
 ответы источников как есть, разбор тот же. С ключом (signatures/.abusech_key,
 ABUSECH_AUTH_KEY) — сначала напрямую, зеркало — запасной путь; без ключа источники с ключом —
 только зеркало, остальные — напрямую, если зеркало недоступно.
@@ -93,7 +93,7 @@ URLHAUS_EXPORT = "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/online.csv
 SSLBL_JA3 = "https://sslbl.abuse.ch/blacklist/ja3_fingerprints.csv"
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9_-]{1,63}\.)+[a-z][a-z0-9-]{1,62}$")
 
-# зеркало: ветка «feeds» репозитория программы (tools/feeds_mirror.py; в выпусках его нет —
+# зеркало: ветка «feeds» репозитория программы (dev_tools/feeds/feeds_mirror.py; в выпусках его нет —
 # пользователю в «Releases» оно не нужно)
 MIRROR_BRANCH = "feeds"
 MIRROR_MAX_AGE = 3 * 86400      # старше — задание зеркала сломано: не берём, идём напрямую

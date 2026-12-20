@@ -124,15 +124,15 @@ GUI и личные данные остаются у первоначально�
 
 | Редакция | Команда |
 |---|---|
-| Тестовая | `python build_release.py --test --zip --installer` |
-| Релизная | `python build_release.py --release --zip --installer` |
-| Обе | `python build_release.py --zip --installer` |
+| Тестовая | `python dev_tools/build_release.py --test --zip --installer` |
+| Релизная | `python dev_tools/build_release.py --release --zip --installer` |
+| Обе | `python dev_tools/build_release.py --zip --installer` |
 
 Без флагов формата сборщик создаёт только папки в `dist`. Флаг `--isolated` помещает
 результат в подкаталоги версии и отключает импорт локальных отметок и исключений.
 
 Архив исходников Rizin и rz-ghidra создаётся отдельно командой
-`python build_release.py --riz_source`. Для подкаталога версии добавьте `--isolated`.
+`python dev_tools/build_release.py --riz_source`. Для подкаталога версии добавьте `--isolated`.
 Эта команда использует локальные исходники SDK и не собирает приложение.
 
 Перенос, UAC и запуск SYSTEM необходимо отдельно проверить на Windows:

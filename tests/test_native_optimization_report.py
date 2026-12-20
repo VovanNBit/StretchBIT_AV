@@ -3,7 +3,7 @@ import copy
 
 import pytest
 
-from tools.native_optimization_report import compare
+from dev_tools.benchmarks.native_optimization_report import compare
 
 
 def series(incremental):

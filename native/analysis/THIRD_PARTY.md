@@ -39,7 +39,7 @@ that diagnostic build is not a redistributable release policy.
 
 Capstone 6 Alpha11 was visible on 2026-12-12 but is not selected as the stable ABI.
 Each dependency has archive SHA-256, Git commit/blob verification and per-file
-SHA-256 in `upstream.json`; `tools/fetch_native_decoders.py` is an explicit separate
+SHA-256 in `upstream.json`; `dev_tools/decompiler/fetch_native_decoders.py` is an explicit separate
 source retrieval step. Build is offline and verifies pins, and does not install
 DLLs or packages into the existing Rizin or Python environments.
 

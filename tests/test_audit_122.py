@@ -233,7 +233,7 @@ def test_incomplete_virusshare_mirror_is_partial(tmp_path, monkeypatch):
 
 
 def test_manifest_zip_limit_applies_before_json(tmp_path, monkeypatch):
-    from tools import import_reports
+    from dev_tools.diagnostics import import_reports
     monkeypatch.setattr(import_reports, "MAX_MANIFEST", 16)
     archive = tmp_path / "report.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:

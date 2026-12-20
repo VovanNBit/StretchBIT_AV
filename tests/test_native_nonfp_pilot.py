@@ -215,7 +215,7 @@ def test_nonfp_callee_requires_matching_abi(worker, location, eligible):
 
 
 def test_rejected_candidate_and_warning_replacement_always_deliver_baseline():
-    from tools.nonfp_pilot import select_result
+    from dev_tools.experiments.nonfp_pilot import select_result
     original = b"// WARNING: old\nint f(){return 1;}"
     raw = b"// WARNING: old\nint f(){return 0;}"
     refused = {"accepted": False, "reason": "effects-changed-or-unsupported"}
@@ -227,7 +227,7 @@ def test_rejected_candidate_and_warning_replacement_always_deliver_baseline():
 
 
 def test_adapter_uses_actual_prototype():
-    from tools.nonfp_pilot import adapter_source
+    from dev_tools.experiments.nonfp_pilot import adapter_source
     source = adapter_source("sample", b"void sample(undefined *arg1, int64_t arg2)\n{}")
     assert '#include "raw.c"' in source and "sample((undefined *)v0, (int64_t)v1)" in source
     with pytest.raises(ValueError):

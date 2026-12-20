@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from tools.build_native_bridge import ROOT, digest
+from dev_tools.decompiler.build_native_bridge import ROOT, digest
 
 SDK = ROOT / "build/native-bridge-20261214"
 PREFIX = SDK / "prefix"

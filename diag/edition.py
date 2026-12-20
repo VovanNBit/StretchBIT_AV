@@ -4,7 +4,7 @@
 «Тестирование». Релизная: журнал INFO, кнопок нет, но отклонения функций от проверенной
 версии всё равно пишутся в журнал как ошибки.
 
-Собранная программа читает файл edition.txt рядом с модулями (его пишет build_release.py);
+Собранная программа читает файл edition.txt рядом с модулями (его пишет dev_tools/build_release.py);
 запуск из исходников (python gui.py) — всегда тестовая.
 """
 import sys
@@ -48,7 +48,7 @@ def _developer_project() -> Path | None:
             or not (folder / DIST_MARKER).is_file() or installed_with_service(folder)):
         return None
     project = folder.parent.parent
-    if not all((project / name).is_file() for name in ("build_release.py", "dev_tools/dev_gui.py")):
+    if not all((project / name).is_file() for name in ("dev_tools/build_release.py", "dev_tools/dev_gui.py")):
         return None
     return project
 

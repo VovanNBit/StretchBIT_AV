@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from tools import build_native_bridge as bridge
+from dev_tools.decompiler import build_native_bridge as bridge
 
 
 def test_bridge_build_rejects_output_outside_isolated_build_root(tmp_path, monkeypatch):

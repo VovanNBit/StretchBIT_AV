@@ -72,7 +72,7 @@ def test_every_literal_settings_key_is_in_defaults():
 
     from ui import settings as cfg
     root = Path(__file__).resolve().parent.parent
-    skip = {"tests", "tools", "user_reports", "release", "dist", "build", "__pycache__"}
+    skip = {"tests", "tools", "dev_tools", "user_reports", "release", "dist", "build", "__pycache__"}
     pattern = re.compile(r'cfg\.(?:get|set_)\(\s*["\']([a-z0-9_][a-z0-9_/]*)["\']')
     keys = set()
     for py in root.rglob("*.py"):

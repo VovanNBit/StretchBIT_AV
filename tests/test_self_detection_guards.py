@@ -8,7 +8,7 @@ import pytest
 
 import ownproc
 import quarantine
-from tools import recover_own_logs
+from dev_tools.diagnostics import recover_own_logs
 
 
 def test_backend_monitor_excludes_program_reports_and_logs(monkeypatch, tmp_path):

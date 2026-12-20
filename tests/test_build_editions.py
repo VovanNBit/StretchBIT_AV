@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-import build_release as build
+from dev_tools import build_release as build
 import updatecheck
-from tools import package_decompiler
+from dev_tools.decompiler import package_decompiler
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +25,7 @@ def opened(monkeypatch):
 
 
 def test_edition_conflict_before_build(monkeypatch, opened):
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--test", "--release", "--installer"])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--test", "--release", "--installer"])
     monkeypatch.setattr(build, "find_iscc", lambda: pytest.fail("Началась подготовка сборки"))
     with pytest.raises(SystemExit) as exc:
         build.main()
@@ -70,7 +70,7 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
     flags = ["--" + editions[0]] if len(editions) == 1 else []
     if isolated:
         flags.append("--isolated")
-    monkeypatch.setattr(sys, "argv", ["build_release.py", *flags, *formats])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", *flags, *formats])
     monkeypatch.setattr(build, "ROOT", tmp_path)
     monkeypatch.setattr(build, "ISOLATED", isolated)
     dist = tmp_path / "dist" / (build.appinfo.VERSION if isolated else "")
@@ -174,7 +174,7 @@ def test_sums_only_switch_editions_and_recompute_from_disk(tmp_path, monkeypatch
         assert updatecheck.parse_sums(lines) == {
             f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in expected}
 
-    argv = ["build_release.py", "--isolated"] if isolated else ["build_release.py"]
+    argv = ["dev_tools/build_release.py", "--isolated"] if isolated else ["dev_tools/build_release.py"]
     for flags, files in [(["--sha_R"], release), (["--sha_T"], test),
                          (["--sha_R", "--sha_T"], release + test)]:
         monkeypatch.setattr(sys, "argv", [*argv, *flags])
@@ -189,7 +189,7 @@ def test_sums_only_switch_editions_and_recompute_from_disk(tmp_path, monkeypatch
 
 def test_missing_selected_packages_preserve_existing_sums(tmp_path, monkeypatch, opened):
     monkeypatch.setattr(build, "output_dir", lambda: tmp_path)
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--sha_T"])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--sha_T"])
     release = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}.zip"
     release.write_bytes(b"release")
     sums = build.write_sums([release])
@@ -215,7 +215,7 @@ def test_open_release_directory_and_handle_explorer_error(tmp_path, monkeypatch,
 
 
 def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatch, opened):
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--riz_source"])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--riz_source"])
     monkeypatch.setattr(build, "output_dir", lambda: tmp_path)
     checked = []
     monkeypatch.setattr(package_decompiler, "prepare_sources", lambda: checked.append(True))
@@ -241,7 +241,7 @@ def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatc
 @pytest.mark.parametrize("flag", ["--test", "--release", "--zip", "--installer", "--sign", "--no-windivert",
                                   "--sha_R", "--sha_T"])
 def test_riz_source_is_separate(monkeypatch, flag):
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--riz_source", flag])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--riz_source", flag])
     with pytest.raises(SystemExit) as exc:
         build.parse_args()
     assert exc.value.code == 2

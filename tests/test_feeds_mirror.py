@@ -1,19 +1,17 @@
-"""Зеркало баз abuse.ch на GitHub: сборка (tools/feeds_mirror.py) и чтение в updater.py.
+"""Зеркало баз abuse.ch на GitHub: сборка (dev_tools/feeds/feeds_mirror.py) и чтение в updater.py.
 Сеть не нужна: загрузки подменяются."""
 import gzip
 import hashlib
 import json
-import sys
 import time
 from pathlib import Path
 
 import pytest
 
 import updater
+from dev_tools.feeds import feeds_mirror
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))
-import feeds_mirror  # noqa: E402
 
 KEY = "k3y-secret-0123456789"
 SHA = "a" * 64
@@ -268,7 +266,7 @@ def test_feeds_signature_roundtrip(tmp_path, monkeypatch):
 
 def test_workflow_uses_secret_and_branch():
     text = (ROOT / ".github" / "workflows" / "feeds-mirror.yml").read_text(encoding="utf-8")
-    assert "secrets.ABUSECH_AUTH_KEY" in text and "tools/feeds_mirror.py out" in text
+    assert "secrets.ABUSECH_AUTH_KEY" in text and "dev_tools/feeds/feeds_mirror.py out" in text
     assert "feeds:refs/heads/feeds" in text            # ветка, а не выпуск
     assert "gh release upload" not in text and "gh release delete feeds" in text
 

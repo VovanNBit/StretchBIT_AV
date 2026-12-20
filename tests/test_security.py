@@ -49,16 +49,16 @@ def test_windivert_only_from_program_folder():
 def test_build_includes_windivert_by_default(monkeypatch, tmp_path):
     import sys
 
-    import build_release
+    from dev_tools import build_release
     monkeypatch.setattr(build_release, "WINDIVERT_SRC", tmp_path)
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--installer"])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--installer"])
     with pytest.raises(SystemExit):            # файлов нет — сборка останавливается
         build_release.check_windivert()
-    monkeypatch.setattr(sys, "argv", ["build_release.py", "--no-windivert"])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--no-windivert"])
     build_release.check_windivert()
     for name in build_release.WINDIVERT_FILES:
         (tmp_path / name).write_bytes(b"MZ")
-    monkeypatch.setattr(sys, "argv", ["build_release.py"])
+    monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py"])
     build_release.check_windivert()
     app = tmp_path / "app"
     build_release.copy_windivert(app)

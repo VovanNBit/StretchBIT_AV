@@ -1,6 +1,6 @@
 """Ed25519 (RFC 8032): подпись и проверка без внешних пакетов (как x25519 в vpn/warp.py).
 
-Нужно для подписи манифеста баз (updater._mirror_manifest, tools/feeds_mirror.py): публичный
+Нужно для подписи манифеста баз (updater._mirror_manifest, dev_tools/feeds/feeds_mirror.py): публичный
 ключ закреплён в программе, закрытый — в Secrets GitHub Actions. Подмена ветки feeds
 без ключа не пройдёт проверку. Доверенный workflow CI имеет доступ к ключу и остаётся
 частью границы доверия (ветка docs/ai-reference, ai/operations/FEEDS_SIGNING.md).
