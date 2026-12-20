@@ -55,13 +55,6 @@
     </layout>
    </item>
    <item>
-    <widget class="QPushButton" name="btnRelaunchAdmin">
-     <property name="minimumSize"><size><width>0</width><height>40</height></size></property>
-      <property name="toolTip"><string>Открыть выбранный системный инструмент с правами через UAC, не перезапуская главное окно.</string></property>
-      <property name="text"><string>Системные инструменты с правами...</string></property>
-    </widget>
-   </item>
-   <item>
     <spacer name="verticalSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
    </item>
   </layout>

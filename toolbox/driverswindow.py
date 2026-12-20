@@ -11,6 +11,7 @@ from diag import edition
 from recovery import activity
 from scanner import drivers
 from scanner.driver_advisories import ReviewBatch
+from ui.access import ToolAdminButton
 from ui.widgets import SortItem, make_tree
 
 COLORS = {"danger": "#c0392b", "warning": "#d68910"}
@@ -18,6 +19,7 @@ PATH_ROLE = Qt.ItemDataRole.UserRole
 
 
 class _Bridge(QObject):
+    broker_available = Signal(bool)
     done = Signal(object, object)   # список Driver, ошибка
     progress = Signal(int, int)
 
@@ -60,6 +62,10 @@ class DriversWindow(QDialog):
         row.addWidget(self.btn_scan)
         row.addWidget(self.chk_all)
         row.addWidget(self.status, 1)
+        self.admin_button = ToolAdminButton("drivers", "btnDrivers")
+        self.admin_button.setMinimumHeight(self.btn_scan.minimumHeight())
+        row.addWidget(self.admin_button)
+        self.bridge.broker_available.connect(self.admin_button.refresh)
         layout.addLayout(row)
 
         self.tree = make_tree(["Драйвер", "Версия", "Служба", "Состояние", "Запуск", "Вердикт"],
@@ -84,7 +90,11 @@ class DriversWindow(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not self.items and not self._busy:
+        if self._busy:
+            return
+        if self.items:
+            self.admin_button.refresh()
+        else:
             self.scan()
 
     def scan(self) -> None:
@@ -98,6 +108,7 @@ class DriversWindow(QDialog):
             try:
                 from service import toolclient, toolviews
                 broker = toolclient.available("drivers.list")
+                self.bridge.broker_available.emit(broker)
                 db = drivers.load_db()
                 if not broker and not len(db):
                     self.bridge.done.emit([], "Обновите базы для проверки драйверов по LOLDrivers.")

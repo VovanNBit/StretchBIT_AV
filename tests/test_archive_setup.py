@@ -365,9 +365,38 @@ def test_stager_is_packaged_and_old_source_helper_is_disabled():
     assert bootstrap.dispatch(["app", "--archive-setup"]) == 5
 
 
-def test_unprepared_archive_cannot_bypass_staging_with_tool_uac(sandbox, monkeypatch):
+@pytest.mark.parametrize("tool", ["processes", "autoruns", "drivers"])
+def test_unprepared_archive_cannot_bypass_staging_with_tool_uac(sandbox, monkeypatch, tool):
     from service import elevate
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: pytest.fail("Source EXE elevation"))
     with pytest.raises(PermissionError, match="защищённую копию"):
-        elevate.start(["--tool", "processes"])
+        elevate.start(["--tool", tool])
+
+
+@pytest.mark.parametrize("edition", ["zip", "installer"])
+@pytest.mark.parametrize("tool", ["autoruns", "drivers"])
+def test_fallback_elevates_only_the_selected_packaged_tool(sandbox, monkeypatch, edition, tool):
+    from service import elevate
+    if edition == "zip":
+        root = archive_setup.provision(sandbox.source)
+    else:
+        root = sandbox.pf / "installed"
+        package(root)
+        (root / "app" / deployment.MODE_FILE).write_text('{"installed_with_service": true}', encoding="utf-8")
+    exe = str(root / "StretchBIT.exe")
+    monkeypatch.setattr(deployment, "package_root", lambda: root)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", exe)
+    calls = []
+
+    def launch(pointer):
+        info = ctypes.cast(pointer, ctypes.POINTER(elevate.SHELLEXECUTEINFOW)).contents
+        calls.append((info.lpFile, info.lpVerb, info.lpParameters))
+        info.hProcess = 123
+        return True
+
+    shell = SimpleNamespace(ShellExecuteExW=launch)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: shell)
+    assert elevate.start(elevate.tool_arguments(tool)) == 123
+    assert calls == [(exe, "runas", f"--tool {tool}")]

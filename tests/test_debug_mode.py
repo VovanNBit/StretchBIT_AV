@@ -90,6 +90,6 @@ def test_every_tool_has_lock_checkbox():
     from ui import access
     from ui.pages import SettingsPage
     tools = set(re.findall(r'name="(btn\w+)"', Path("ui/designer/tools_page.ui").read_text(
-        encoding="utf-8"))) - {"btnRelaunchAdmin"}
+        encoding="utf-8")))
     assert tools == set(access.TOOL_LOCKS)
     assert set(SettingsPage().locks) >= set(access.TOOL_LOCKS.values())

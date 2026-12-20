@@ -15,10 +15,11 @@ from autoruns.model import KIND_TITLES, LEVEL_TEXT, LEVELS, Entry
 from autoruns.scanner import Context, assess, collect_all
 from processmanager.colors import text_color
 from processmanager.memscan import get_rules
-from processmanager.system import is_admin, open_in_explorer
+from processmanager.system import open_in_explorer
 from scanner import exclusions, pool as scan_pool
 from scanner.hashing import load_all_signatures
 from scanner.whitelist import trusted_hashes
+from ui.access import ToolAdminButton
 from ui.textutil import elide
 from ui.widgets import SortItem, make_tree
 from quarantine import NeedAdmin
@@ -54,6 +55,7 @@ HIDE_RULES = {
 
 
 class Bridge(QObject):
+    broker_available = Signal(bool)
     entries = Signal(object)
     updated = Signal(str)
     progress = Signal(str)
@@ -210,14 +212,15 @@ class AutorunsWindow(QMainWindow):
         self.scan_details_btn.setToolTip("Полный итог и примечания проверки без обрезки строки состояния")
         self.scan_details_btn.clicked.connect(self.show_scan_details)
         self.statusBar().addPermanentWidget(self.scan_details_btn)
-
-        from service import toolclient
-        if is_admin() or toolclient.available("autoruns.list"):
-            self.statusBar().showMessage("Нажмите «Сканировать всё»")
-        else:
-            self.statusBar().showMessage(
-                "Без прав администратора часть задач и записей недоступна для чтения и изменения")
         self._update_buttons()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.admin_button.refresh()
+        if not self._scan_summary and self.btn_scan.isEnabled():
+            self.statusBar().showMessage(
+                "Без прав администратора часть задач и записей недоступна для чтения и изменения"
+                if not self.admin_button.isHidden() else "Нажмите «Сканировать всё»")
 
     # ---------- панель кнопок (видна на любой вкладке) ----------
     def _build_toolbar(self) -> QHBoxLayout:
@@ -245,6 +248,9 @@ class AutorunsWindow(QMainWindow):
                   self.btn_folder, self.btn_analyze, self.hide_cb):
             row.addWidget(w)
         row.addStretch()
+        self.admin_button = ToolAdminButton("autoruns", "btnAutoruns")
+        self.bridge.broker_available.connect(self.admin_button.refresh)
+        row.addWidget(self.admin_button)
         return row
 
     def _toggle_hide(self, enabled: bool) -> None:
@@ -337,7 +343,9 @@ class AutorunsWindow(QMainWindow):
         entries, notes = collect_all(self.bridge.progress.emit)
         notes = [f"Окно пользователя: {note}" for note in notes]
         from service import toolclient, toolviews
-        if toolclient.available("autoruns.list"):
+        broker = toolclient.available("autoruns.list")
+        self.bridge.broker_available.emit(broker)
+        if broker:
             try:
                 machine, extra = toolviews.autoruns_list()
                 entries = toolviews.merge_autoruns(entries, machine)

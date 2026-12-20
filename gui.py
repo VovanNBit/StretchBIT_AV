@@ -67,7 +67,7 @@ if _transfer_now():
 
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QLabel, QMainWindow, QMenu, QMessageBox, QScrollArea, QSystemTrayIcon,
+    QApplication, QFrame, QLabel, QMainWindow, QMessageBox, QScrollArea, QSystemTrayIcon,
     QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -332,24 +332,6 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         elif title == LOG_PAGE:
             self._refresh_log_tab()
     # ---------- доступ к инструментам и настройки ----------
-
-    def restart_as_admin(self):
-        # Совместимое имя обработчика, но больше не runas всего GUI с его личными данными.
-        menu = QMenu(self)
-        choices = {}
-        for title, tool, button, tab in (
-                ("Диспетчер процессов", "processes", "btnProcessManager", 0),
-                ("Точки восстановления", "recovery", "btnRestorePoint", 0),
-                ("Целостность Windows", "recovery", "btnSfcDism", 1),
-                ("Проверка системы", "recovery", "btnSystemChecks", 2),
-                ("Автозапуск", "autoruns", "btnAutoruns", 0),
-                ("Драйверы", "drivers", "btnDrivers", 0)):
-            item = menu.addAction(title)
-            item.setEnabled(access.allowed(button))
-            choices[item] = (tool, tab)
-        selected = menu.exec(self.mapToGlobal(self.rect().center()))
-        if selected in choices:
-            self._open_elevated(*choices[selected])
 
     def _show_status(self, text: str, timeout: int):
         if text:

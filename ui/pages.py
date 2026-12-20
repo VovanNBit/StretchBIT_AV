@@ -14,12 +14,9 @@ from PySide6.QtWidgets import (
 import appinfo
 import ui.handlers  # noqa: F401  (регистрирует обработчики кнопок)
 from ui import settings as cfg
+from ui.debug_mode import RemoteGate
 from ui.loader import child, load_ui
 from ui.registry import FEATURES, HANDLERS
-
-from processmanager.system import is_admin
-
-from ui.debug_mode import RemoteGate
 from ui.theme import THEMES as THEME_LIST, THEME_IDS as THEMES
 
 
@@ -271,7 +268,6 @@ class ToolsPage(_UiPage):
 
     def __init__(self, window):
         super().__init__()
-        self.window_ref = window
         bind_features(self, self.ui, window)
         self.ui.setStyleSheet(self.STYLE)
         self._titles: dict[str, tuple[QLabel, str]] = {}
@@ -281,12 +277,6 @@ class ToolsPage(_UiPage):
                 self._make_tile(button, color)
             if isinstance(group.layout(), QVBoxLayout):
                 group.layout().addStretch()  # плитки прижаты к верху группы
-        self.btn_admin = child(self.ui, QPushButton, "btnRelaunchAdmin")
-        self.btn_admin.setText("Системные инструменты с правами...")
-        self.btn_admin.setToolTip("Повысить права выбранного инструмента, не меняя пользователя главного окна")
-        self.btn_admin.setVisible(not is_admin())  # с правами администратора кнопка не нужна
-        if window is not None:
-            self.btn_admin.clicked.connect(lambda checked=False: window.restart_as_admin())
         self.apply_access()
 
     def _make_tile(self, button: QPushButton, color: str) -> None:

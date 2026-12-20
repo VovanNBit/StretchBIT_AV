@@ -68,6 +68,36 @@ def request(scope: str, parent=None) -> bool:
     return authorize(parent, scope)
 
 
+class ToolAdminButton(QPushButton):
+    """Резервный запуск отдельного окна, если ядро не предоставляет опись."""
+    requested = Signal(str)
+
+    def __init__(self, tool: str, scope: str):
+        super().__init__("Открыть с правами администратора")
+        self._tool = tool
+        self._scope = scope
+        self.setAutoDefault(False)
+        self.setToolTip("Ядро не может предоставить список. После подтверждения Windows откроется "
+                        "отдельное окно от имени администратора. Текущие результаты сохранятся.")
+        self.hide()
+        self.clicked.connect(self._request)
+
+    def refresh(self, broker: bool | None = None) -> None:
+        from service import elevate, toolclient
+        if not elevate.wanted(self._tool):
+            self.hide()
+            return
+        if broker is None:
+            broker = toolclient.available(f"{self._tool}.list")
+        self.setVisible(not broker)
+
+    def _request(self) -> None:
+        # Пока окно было открыто, ядро могло вернуться, а временный доступ — истечь.
+        self.refresh()
+        if self.isVisible() and allowed(self._scope):
+            self.requested.emit(self._tool)
+
+
 class SessionButton(QPushButton):
     """Срок задаёт ядро. Таймер лишь синхронизирует состояние окон."""
     ended = Signal()

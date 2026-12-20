@@ -38,6 +38,70 @@ def test_uac_cancellation_does_not_report_success(monkeypatch):
     assert not elevate.open_tool("processes", allowed=["memory"])
 
 
+@pytest.mark.parametrize(("tool", "scope"), [("autoruns", "btnAutoruns"), ("drivers", "btnDrivers")])
+def test_admin_fallback_only_for_selected_tool_without_broker(monkeypatch, tool, scope):
+    from PySide6.QtWidgets import QApplication, QMainWindow
+    from service import toolclient
+    from toolbox.driverswindow import DriversWindow
+
+    class Host(QMainWindow, ToolsMixin):
+        def apply_on_top(self, on):
+            pass
+
+    app = QApplication.instance() or QApplication([])
+    host = Host()
+    host.tool_windows = {}
+    host.autoruns_window = None
+    host.journal_page = host.exclusions_page = SimpleNamespace(refresh=lambda: None)
+    host.refresh_dashboard = host.refresh_quarantine = lambda: None
+    monkeypatch.setattr(DriversWindow, "_show_windows_state", lambda self: None)
+    monkeypatch.setattr(DriversWindow, "scan", lambda self: self.bridge.broker_available.emit(
+        toolclient.available("drivers.list")))
+    broker, admin, permitted = True, False, True
+    monkeypatch.setattr(toolclient, "available", lambda action: broker and action == f"{tool}.list")
+    monkeypatch.setattr("trustseal.is_admin", lambda: admin)
+    monkeypatch.setattr(access, "allowed", lambda button: permitted and button == scope)
+    calls = []
+    monkeypatch.setattr(elevate, "open_tool",
+                        lambda *args, **kwargs: calls.append((args, kwargs)) or len(calls) == 2)
+
+    def show_tool():
+        if tool == "autoruns":
+            host.open_autoruns()
+            return host.autoruns_window
+        host.open_tool(tool)
+        return host.tool_windows[tool]
+
+    window = show_tool()
+    button = window.admin_button
+    assert window.isVisible() and not button.isVisible() and not calls
+    window.close()
+    broker = False
+    assert show_tool() is window
+    assert button.isVisible() and not calls
+
+    permitted = False  # доступ истёк после открытия
+    button.click()
+    assert not calls
+    permitted = True
+    broker = True  # ядро вернулось до нажатия
+    button.click()
+    assert not calls and not button.isVisible()
+    broker = False
+    window.bridge.broker_available.emit(False)
+    assert button.isVisible()
+    for count in (1, 2):  # отказ UAC и успех оставляют исходные результаты у пользователя
+        button.click()
+        assert calls == [((tool, 0), {"allowed": [], "action": None})] * count
+        assert window.isVisible()
+    admin = True
+    window.bridge.broker_available.emit(False)
+    assert not button.isVisible()
+    window.close()
+    host.close()
+    assert app is QApplication.instance()
+
+
 def test_process_manager_opens_locally_without_uac(monkeypatch):
     calls = []
     signal = SimpleNamespace(connect=lambda callback: None)

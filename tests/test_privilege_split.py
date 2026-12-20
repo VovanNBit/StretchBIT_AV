@@ -167,10 +167,9 @@ def test_opening_tools_does_not_automatically_request_uac():
         section = source[source.index(start):source.index(end)]
         assert "self._open_elevated(" not in section
     gui = (ROOT / "gui.py").read_text(encoding="utf-8")
-    restart = ast.get_source_segment(gui, next(
-        node for node in ast.walk(ast.parse(gui))
-        if isinstance(node, ast.FunctionDef) and node.name == "restart_as_admin"))
-    assert "relaunch_as_admin(" not in restart and "quit_app(" not in restart
+    assert not any(isinstance(node, ast.FunctionDef) and node.name == "restart_as_admin"
+                   for node in ast.walk(ast.parse(gui)))
+    assert "relaunch_as_admin(" not in source and "quit_app(" not in source
 
 
 def test_service_refreshes_other_user_profiles_from_machine_not_request(monkeypatch, tmp_path):

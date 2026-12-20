@@ -77,6 +77,7 @@ class ToolsMixin:
                 return True
         except OSError as e:
             self.statusBar().showMessage(str(e), 8000)
+            return False
         self.statusBar().showMessage("Инструмент открыт без повышения прав: часть сведений "
                                      "и действий может быть недоступна", 10000)
         return False
@@ -196,6 +197,7 @@ class ToolsMixin:
             elif name == "drivers":
                 from toolbox.driverswindow import DriversWindow
                 window = DriversWindow()
+                window.admin_button.requested.connect(self._open_elevated)
                 window.journal_changed.connect(self.journal_page.refresh)
                 window.exclusions_changed.connect(self.exclusions_page.refresh)
             elif name == "extensions":
@@ -227,6 +229,7 @@ class ToolsMixin:
             return
         if self.autoruns_window is None:
             self.autoruns_window = AutorunsWindow()
+            self.autoruns_window.admin_button.requested.connect(self._open_elevated)
             self.autoruns_window.analyze_requested.connect(lambda path: self.open_analyzer(path))
             self.autoruns_window.quarantine_changed.connect(self.refresh_quarantine)
             self.autoruns_window.quarantine_changed.connect(self.refresh_dashboard)
