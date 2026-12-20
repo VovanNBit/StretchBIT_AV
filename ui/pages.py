@@ -1,19 +1,18 @@
 import time
 
-from PySide6.QtCore import QSize, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFrame,
-    QGroupBox, QLabel,
-    QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
-    QSpinBox, QStyle,
-    QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
+    QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QProgressBar, QPushButton, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
+    QToolTip, QVBoxLayout, QWidget,
 )
 
 import appinfo
 import ui.handlers  # noqa: F401  (регистрирует обработчики кнопок)
-from ui import settings as cfg
+from ui import cards, settings as cfg
+from ui.icons import icon
 from ui.debug_mode import RemoteGate
 from ui.loader import child, load_ui
 from ui.registry import FEATURES, HANDLERS
@@ -62,8 +61,42 @@ class _UiPage(QWidget):
         super().__init__()
         self.ui = load_ui(self.UI_NAME, self)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.ui)
+        self.ui.layout().setContentsMargins(20, 12, 20, 16)
+        for group in self.ui.findChildren(QFrame):
+            if group.objectName().startswith("card"):
+                group.setProperty("card", True)
+                group.layout().setContentsMargins(16, 12, 16, 12)
+            if group.objectName().endswith("Line"):
+                group.setProperty("line", True)
+                group.setFixedHeight(1)
+        for lab in self.ui.findChildren(QLabel):
+            name = lab.objectName()
+            for prefix, role in (("lblTitle", "pageTitle"), ("title", "cardTitle"),
+                                 ("badge", "badge"), ("hint", "hint"), ("value", "value")):
+                if name.startswith(prefix):
+                    lab.setProperty("role", role)
+                    break
+        cards.style(self.ui)
+
+    def _label(self, name):
+        return child(self.ui, QLabel, name)
+
+    def _button(self, name, picture="", primary=False):
+        btn = child(self.ui, QPushButton, name)
+        btn.setMinimumHeight(34)
+        if picture:
+            btn.setIcon(icon(picture, "#ffffff" if primary else "#8199b3"))
+            btn.setIconSize(QSize(16, 16))
+        if primary:
+            btn.setProperty("primary", True)
+        return btn
+
+    def _picture(self, name, picture, size=20, color="#4196ef"):
+        lab = self._label(name)
+        lab.setFixedSize(size, size)
+        lab.setPixmap(icon(picture, color, size).pixmap(size, size))
 
 
 class DashboardPage(_UiPage):
@@ -76,67 +109,58 @@ class DashboardPage(_UiPage):
     open_scan = Signal()
     open_journal = Signal()
 
-    GOOD, BAD, WARN = "#2e9e4f", "#c0392b", "#d68910"
-    STYLE = """
-        QFrame[card="true"] { background: palette(base); border: 1px solid palette(mid);
-                              border-radius: 8px; }
-        QFrame[card="true"] QLabel { background: transparent; border: none; }
-        QFrame[card="true"] QLabel[caption="true"] { color: palette(placeholder-text); }
-        QPushButton[action="true"] { text-align: left; padding: 6px 12px; }
-    """
-
     def __init__(self):
         super().__init__()
-        ui = self.ui
-        names = {"protection": "lblProtection", "network": "lblNetwork",
-                 "quarantine": "lblQuarantine", "whitelist": "lblWhitelist",
-                 "last_scan": "lblLastScan", "databases": "lblDatabases"}
-        self.labels = {key: child(ui, QLabel, name) for key, name in names.items()}
-        self.btn_protection = child(ui, QPushButton, "btnStartProtection")
-        self.hero = child(ui, QFrame, "frameHero")
-        self.hero_icon = child(ui, QLabel, "lblHeroIcon")
-        self.hero_title = child(ui, QLabel, "lblHeroTitle")
-        self.hero_text = child(ui, QLabel, "lblHeroText")
-        self.events = child(ui, QListWidget, "listEvents")
-        self.events.setWordWrap(True)
-        ui.setStyleSheet(self.STYLE)
-        for label in self.labels.values():
-            label.setWordWrap(True)
-            label.setStyleSheet("font-size: 13pt; font-weight: 600;")
-        for name in ("captionProtection", "captionNetwork", "captionQuarantine",
-                     "captionWhitelist", "captionLastScan", "captionDatabases"):
-            child(ui, QLabel, name).setProperty("caption", True)
+        names = {"protection": "Protection", "network": "Network", "quarantine": "Quarantine",
+                 "whitelist": "Whitelist", "last_scan": "LastScan", "databases": "Databases"}
+        self.labels = {key: self._label("lbl" + name) for key, name in names.items()}
+        for name in names.values():
+            if name != "Databases":
+                self._label("lbl" + name).setProperty("role", "value")
+                self._label("caption" + name).setProperty("role", "body")
+        self.labels["databases"].setProperty("role", "hint")
+        self._picture("iconDb", "db", 24)
+        for name, picture in (("Protection", "shield"), ("Network", "globe"),
+                              ("LastScan", "clock"), ("Box", "box")):
+            self._picture("icon" + name, picture, 17, "#8199b3")
+        self.btn_protection = self._button("btnStartProtection")
+        self.btn_protection.setMinimumWidth(170)
+        self.ui.layout().removeWidget(self.btn_protection)
+        self.hero = cards.Banner(self.btn_protection)
+        self.ui.layout().insertWidget(1, self.hero)
+        self.btn_protection.clicked.connect(lambda: self.toggle_protection.emit())
+        for name, signal, picture in (
+                ("btnQuickScan", self.quick_scan, "scan"), ("btnScanPath", self.open_scan, "folder"),
+                ("btnOpenProcesses", self.open_processes, "pulse"), ("btnOpenJournal", self.open_journal, "list"),
+                ("btnCheckUpdates", self.check_updates, "refresh"), ("btnAllEvents", self.open_journal, "")):
+            self._button(name, picture, name == "btnQuickScan").clicked.connect(
+                lambda checked=False, s=signal: s.emit())
 
-        style = self.style()
-        icons = QStyle.StandardPixmap
-        buttons = [("btnQuickScan", self.quick_scan, icons.SP_DirOpenIcon),
-                   ("btnScanPath", self.open_scan, icons.SP_FileDialogContentsView),
-                   ("btnOpenProcesses", self.open_processes, icons.SP_ComputerIcon),
-                   ("btnOpenJournal", self.open_journal, icons.SP_FileDialogDetailedView),
-                   ("btnCheckUpdates", self.check_updates, icons.SP_BrowserReload)]
-        for name, signal, icon in buttons:
-            button = child(ui, QPushButton, name)
-            button.setIcon(style.standardIcon(icon))
-            button.setIconSize(QSize(20, 20))
-            button.setProperty("action", True)
-            button.clicked.connect(lambda checked=False, s=signal: s.emit())
-        self.btn_protection.clicked.connect(lambda checked=False: self.toggle_protection.emit())
-
-        # обновление баз: текст «Обновляются» с бегущими точками и шкала под ним — видно, что
-        # обновление идёт, а не стоит на месте
+        self.events = child(self.ui, QTableWidget, "tableEvents")
+        self.events.setColumnCount(3)
+        self.events.setHorizontalHeaderLabels(["Время", "Уровень", "Событие"])
+        self.events.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.events.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.events.setColumnWidth(0, 115)
+        self.events.setColumnWidth(1, 154)
+        self.events.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.events.horizontalHeader().setStretchLastSection(True)
+        self.events.verticalHeader().hide()
+        self.events.verticalHeader().setDefaultSectionSize(33)
+        self.events.setShowGrid(False)
+        self.events.setWordWrap(False)
+        self.events.setAlternatingRowColors(True)
+        self.events.setMinimumHeight(180)
         self.db_bar = QProgressBar()
         self.db_bar.setRange(0, 1000)
         self.db_bar.setTextVisible(False)
         self.db_bar.setFixedHeight(8)
         self.db_bar.hide()
-        card = child(ui, QFrame, "cardDatabases")
-        card.layout().addWidget(self.db_bar)
-        # ручное обновление баз: кнопка прямо в карточке «Базы» на главной
-        self.btn_update = QPushButton("Обновить")
-        self.btn_update.setProperty("action", True)
+        child(self.ui, QFrame, "cardDatabases").layout().addWidget(self.db_bar)
+        self.btn_update = self._button("btnUpdate", "refresh")
+        self.btn_update.setMinimumWidth(130)
         self.btn_update.setToolTip("Скачать свежие хэши, правила YARA и адреса C2")
-        self.btn_update.clicked.connect(lambda checked=False: self.update_databases.emit())
-        card.layout().addWidget(self.btn_update)
+        self.btn_update.clicked.connect(lambda: self.update_databases.emit())
         self._db_dots = 0
         self._db_timer = QTimer(self)
         self._db_timer.setInterval(450)
@@ -164,26 +188,13 @@ class DashboardPage(_UiPage):
     def set_button_visible(self, name: str, on: bool) -> None:
         """Кнопка быстрого действия (скрывается, если её инструмент запрещён)."""
         child(self.ui, QPushButton, name).setVisible(on)
-
-    def _hero(self, color: str, icon, title: str, text: str) -> None:
-        c = QColor(color)
-        rgba = f"rgba({c.red()}, {c.green()}, {c.blue()}"
-        self.hero.setStyleSheet(f"QFrame#frameHero {{ background: {rgba}, 0.13); "
-                                f"border: 1px solid {rgba}, 0.55); border-radius: 10px; }}")
-        self.hero_icon.setPixmap(self.style().standardIcon(icon).pixmap(48, 48))
-        self.hero_title.setText(title)
-        self.hero_title.setStyleSheet(f"font-size: 15pt; font-weight: 600; color: {color};"
-                                      " background: transparent;")
-        self.hero_text.setText(text)
+        if name == "btnOpenJournal":
+            child(self.ui, QPushButton, "btnAllEvents").setVisible(on)
 
     def refresh(self, info: dict) -> None:
-        def state(label: QLabel, on: bool) -> None:
-            label.setText("включена" if on else "выключена")
-            label.setStyleSheet(f"font-size: 13pt; font-weight: 600; "
-                                f"color: {self.GOOD if on else self.BAD};")
-
-        state(self.labels["protection"], info["protection"])
-        state(self.labels["network"], info["network"])
+        for key, yes, no in (("protection", "Включена", "Выключена"), ("network", "Включён", "Выключен")):
+            self.labels[key].setText(yes if info[key] else no)
+            cards.tone(self.labels[key], "good" if info[key] else "bad")
         self.labels["quarantine"].setText(str(info["quarantine"]))
         self.labels["whitelist"].setText(str(info["whitelist"]))
         self.labels["last_scan"].setText(info["last_scan"] or "ещё не выполнялась")
@@ -201,119 +212,115 @@ class DashboardPage(_UiPage):
             self.labels["databases"].setText(
                 time.strftime(f"{label} %d.%m.%Y %H:%M", time.localtime(updated)) if updated
                 else "ещё не обновлялись")
-        self.labels["databases"].setStyleSheet(
-            "font-size: 11pt; font-weight: 600;" +
-            (f" color: {self.WARN};" if (stale or partial) and not updating else ""))
-
-        icons = QStyle.StandardPixmap
+        fresh = self._label("lblFresh")
+        fresh.setText("" if updating else "Частично" if partial else "Требуют обновления" if stale else "Актуальны")
+        cards.tone(fresh, "warn" if stale or partial else "good")
         if not info["protection"]:
-            self._hero(self.BAD, icons.SP_MessageBoxCritical, "Защита выключена",
-                       "Новые и изменённые файлы не проверяются. Включите защиту, чтобы "
-                       "следить за загрузками, автозагрузкой и системными папками.")
-        elif stale and not info.get("db_updating"):
-            self._hero(self.WARN, icons.SP_MessageBoxWarning, "Компьютер под защитой",
-                       "Базы сигнатур давно не обновлялись: они обновятся автоматически, "
-                       "как только будет доступна сеть.")
+            self.hero.set_state("Защита выключена", "Новые и изменённые файлы не проверяются. "
+                                "Включите защиту для автоматической проверки.", "bad", "warning")
+        elif stale and not updating:
+            self.hero.set_state("Компьютер под защитой", "Базы требуют обновления. Они обновятся "
+                                "автоматически, когда будет доступна сеть.", "warn", "warning")
         else:
-            details = info.get("protection_text") or "Файлы проверяются при появлении."
-            self._hero(self.GOOD, icons.SP_DialogApplyButton, "Компьютер под защитой", details)
+            self.hero.set_state("Компьютер под защитой", info.get("protection_text")
+                                or "Новые и изменённые файлы проверяются автоматически.", "good", "check")
 
-        self.events.clear()
         events = info.get("events") or []
-        if not events:
-            self.events.addItem("Событий пока нет")
-        for when, text, level in events:
-            item = QListWidgetItem(f"{when}  {text}")
-            if level == "threat":
-                item.setForeground(QBrush(QColor(self.BAD)))
-            self.events.addItem(item)
-
+        self._label("badgeEvents").setText(f"За сеанс: {len(events)}" if len(events) < 8 else "Последние 8")
+        self.events.setRowCount(len(events))
+        self._label("hintEvents").setText("События защиты, проверок и обновлений." if events else "Событий пока нет")
+        levels = {"threat": ("Угроза", "warning", "#df625c"), "error": ("Ошибка", "warning", "#df625c"),
+                  "warning": ("Предупреждение", "warning", "#d89229")}
+        for row, (when, text, level) in enumerate(events):
+            title, picture, color = levels.get(level, ("Информация", "list", "#4196ef"))
+            for col, value in enumerate((when, title, text)):
+                item = QTableWidgetItem(value)
+                if col == 1:
+                    item.setIcon(icon(picture, color))
+                    item.setForeground(QColor(color))
+                self.events.setItem(row, col, item)
 
 
 class ToolsPage(_UiPage):
     UI_NAME = "tools_page"
-
-    # группа: цвет значков; кнопка: значок и короткое описание на плитке
-    GROUPS = {"groupDetect": "#d9534f", "groupAnalysis": "#2f7ed8", "groupRecovery": "#2e9e4f"}
+    GROUPS = (("Detect", "#e59367"), ("Analysis", "#4196ef"), ("Recovery", "#46b77b"))
     TILES = {
-        "btnAutoruns": ("🚀", "Программы, которые запускаются вместе с Windows"),
-        "btnMemoryDeep": ("🧠", "Внедрённый код в памяти процессов"),
-        "btnFileAnalyzer": ("🔍", "Проверка файла или папки всеми слоями"),
-        "btnProcessManager": ("⚙️", "Процессы, их подписи, сеть и память"),
-        "btnRestorePoint": ("💾", "Снимок системы перед изменениями"),
-        "btnSfcDism": ("🩹", "Восстановление системных файлов Windows"),
-        "btnSystemChecks": ("🛡️", "Настройки, которые меняют вредоносы, с исправлением"),
-        "btnUndoJournal": ("↩️", "Что сделала программа, и отмена действий"),
-        "btnUsb": ("🔌", "Вирус-ярлык на флешке: найти и вернуть файлы"),
-        "btnLinkCheck": ("🔗", "Ссылка и файл по ней — до того, как открыть"),
-        "btnPasswordLeak": ("🔑", "Не утёк ли пароль — без отправки самого пароля"),
-        "btnDrivers": ("🧩", "Уязвимые драйверы, через которые выключают защиту"),
-        "btnExtensions": ("🧭", "Расширения браузеров, их права и уведомления сайтов"),
-        "btnVpn": ("🌐", "Подключение к интернету через VPN-сервер"),
+        "btnAutoruns": ("play", "Сканер автозапуска", "Что запускается вместе с Windows"),
+        "btnMemoryDeep": ("chip", "Память процессов", "RWX-регионы, модули и внедрённый код"),
+        "btnUsb": ("usb", "USB-накопители", "Проверка флешек и восстановление файлов"),
+        "btnDrivers": ("drive", "Уязвимые драйверы", "Проверка драйверов по базе LOLDrivers"),
+        "btnExtensions": ("ext", "Расширения браузеров", "Права расширений и уведомления сайтов"),
+        "btnFileAnalyzer": ("scan", "Файл или папка", "Анализ содержимого без запуска файла"),
+        "btnProcessManager": ("pulse", "Диспетчер процессов", "Процессы, подписи, память и сеть"),
+        "btnLinkCheck": ("link", "Проверка ссылки", "Проверка адреса и файла по ссылке"),
+        "btnPasswordLeak": ("key", "Проверка пароля", "Поиск совпадений в известных утечках"),
+        "btnVpn": ("globe", "VPN", "Подключение и выбор профиля"),
+        "btnRestorePoint": ("undo", "Точка восстановления", "Создание снимка состояния Windows"),
+        "btnSfcDism": ("tool", "Целостность Windows", "Проверка и восстановление через SFC и DISM"),
+        "btnSystemChecks": ("monitor", "Проверка системы", "Файл hosts, прокси и политики Windows"),
+        "btnUndoJournal": ("list", "Журнал действий", "Просмотр и отмена изменений"),
     }
-    STYLE = """
-        QGroupBox { background: palette(base); border: 1px solid palette(mid);
-                    border-radius: 10px; margin-top: 16px; padding: 14px 8px 8px 8px;
-                    font-size: 11pt; font-weight: 600; }
-        QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 4px; }
-        QPushButton[tile="true"] { border: 1px solid palette(mid); border-radius: 8px;
-                                   background: palette(window); }
-        QPushButton[tile="true"]:hover { border: 1px solid palette(highlight); }
-        QPushButton[tile="true"]:pressed { background: palette(alternate-base); }
-        QLabel { background: transparent; border: none; }
-        QLabel[role="title"] { font-size: 10.5pt; font-weight: 600; }
-        QLabel[role="desc"] { font-size: 9pt; font-weight: 400;
-                              color: palette(placeholder-text); }
-    """
 
     def __init__(self, window):
         super().__init__()
         bind_features(self, self.ui, window)
-        self.ui.setStyleSheet(self.STYLE)
-        self._titles: dict[str, tuple[QLabel, str]] = {}
-        for group_name, color in self.GROUPS.items():
-            group = child(self.ui, QGroupBox, group_name)
-            for button in group.findChildren(QPushButton):
-                self._make_tile(button, color)
-            if isinstance(group.layout(), QVBoxLayout):
-                group.layout().addStretch()  # плитки прижаты к верху группы
+        self._locks = {}
+        self._groups = {}
+        for group, color in self.GROUPS:
+            frame = child(self.ui, QFrame, "card" + group)
+            frame.setMinimumWidth(254)
+            buttons = frame.findChildren(QPushButton)
+            self._groups[group] = (frame, buttons)
+            for button in buttons:
+                picture, name, about = self.TILES[button.objectName()]
+                button.setAccessibleName(name)
+                button.setAccessibleDescription(about)
+                button.setText("")
+                button.setProperty("tile", True)
+                button.setMinimumHeight(93)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                row = QHBoxLayout(button)
+                row.setContentsMargins(14, 7, 13, 7)
+                row.setSpacing(13)
+                row.addWidget(cards.glyph(picture, 22, color))
+                text = QVBoxLayout()
+                text.setSpacing(5)
+                title = cards.label(name, "value", True)
+                text.addStretch()
+                heading = QHBoxLayout()
+                heading.addWidget(title, 1)
+                lock = cards.glyph("lock", 15, "#8596aa")
+                lock.hide()
+                heading.addWidget(lock)
+                text.addLayout(heading)
+                text.addWidget(cards.label(about, "hint", True))
+                text.addStretch()
+                row.addLayout(text, 1)
+                cards.transparent_children(button)
+                self._locks[button.objectName()] = lock
+        self.search = child(self.ui, QLineEdit, "toolSearch")
+        self.search.setPlaceholderText("Найти инструмент по названию или описанию")
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(icon("search", "#8199b3"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.textChanged.connect(self._filter)
+        self._filter("")
         self.apply_access()
 
-    def _make_tile(self, button: QPushButton, color: str) -> None:
-        """Плитка вместо плоской кнопки: значок в цветном квадрате, название, описание."""
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QHBoxLayout
-        icon, desc = self.TILES.get(button.objectName(), ("•", ""))
-        title = button.text()
-        button.setText("")
-        button.setAccessibleName(title)
-        button.setProperty("tile", True)
-        button.setMinimumHeight(66)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        row = QHBoxLayout(button)
-        row.setContentsMargins(10, 8, 10, 8)
-        row.setSpacing(12)
-        badge = QLabel(icon)
-        badge.setFixedSize(42, 42)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        c = QColor(color)
-        badge.setStyleSheet(f"background: rgba({c.red()}, {c.green()}, {c.blue()}, 0.18); "
-                            f"border: 1px solid rgba({c.red()}, {c.green()}, {c.blue()}, 0.5); "
-                            "border-radius: 9px; font-size: 17pt;")
-        text = QVBoxLayout()
-        text.setSpacing(1)
-        name = QLabel(title)
-        name.setProperty("role", "title")
-        about = QLabel(desc)
-        about.setProperty("role", "desc")
-        about.setWordWrap(True)
-        text.addWidget(name)
-        text.addWidget(about)
-        row.addWidget(badge)
-        row.addLayout(text, 1)
-        for label in (badge, name, about):
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._titles[button.objectName()] = (name, title)
+    def _filter(self, text):
+        query = text.casefold().strip()
+        total = 0
+        for group, (frame, buttons) in self._groups.items():
+            count = 0
+            for btn in buttons:
+                _, name, about = self.TILES[btn.objectName()]
+                match = query in f"{name} {about} {FEATURES[btn.objectName()].title}".casefold()
+                btn.setVisible(match)
+                count += match
+            total += count
+            frame.setVisible(bool(count))
+            self._label("badge" + group).setText(str(count))
+        self._label("badgeCount").setText(f"Найдено: {total}" if query else f"{total} инструментов")
+        self._label("hintEmpty").setVisible(not total)
 
     def apply_access(self) -> None:
         """Для заблокированных инструментов можно запросить временный доступ."""
@@ -324,9 +331,9 @@ class ToolsPage(_UiPage):
                 allowed = access.allowed(button_id)
                 button.setEnabled(True)
                 button.setToolTip(FEATURES[button_id].plan if allowed else access.LOCKED_TIP)
-                if button_id in self._titles:
-                    label, title = self._titles[button_id]
-                    label.setText(title if allowed else f"{title}   🔒")
+                if button_id in self._locks:
+                    self._locks[button_id].setVisible(not allowed)
+                    button.setAccessibleName(self.TILES[button_id][1] + ("" if allowed else ", доступ ограничен"))
 
 
 class SettingsPage(_UiPage):
@@ -353,7 +360,8 @@ class SettingsPage(_UiPage):
         self.chk_on_top = child(ui, QCheckBox, "chkOnTop")
         self.cmb_theme = child(ui, QComboBox, "cmbTheme")
         self.cmb_theme.clear()  # список тем задаётся в ui/theme.py
-        self.cmb_theme.addItems([title for _, title in THEME_LIST])
+        for key, title in THEME_LIST:
+            self.cmb_theme.addItem(title, key)
         self.spn_threshold = child(ui, QSpinBox, "spnThreshold")
         self.spn_workers = child(ui, QSpinBox, "spnWorkers")
         self.spn_interval = child(ui, QSpinBox, "spnInterval")
@@ -411,28 +419,60 @@ class SettingsPage(_UiPage):
             ("lock/system_checks", "chkLockSystemChecks"), ("lock/journal", "chkLockJournal"),
             ("lock/drivers", "chkLockDrivers"), ("lock/extensions", "chkLockExtensions"),
             ("lock/vpn", "chkLockVpn"))}
-        self.btn_advanced = child(ui, QPushButton, "btnAdvanced")
-        self.btn_advanced.clicked.connect(lambda checked=False: self.advanced_requested.emit())
-        # «Сведения для разработчика» — видны всем (diag/bundle.py)
-        self.lbl_support = child(ui, QLabel, "lblSupport")
-        self.btn_collect = child(ui, QPushButton, "btnCollectInfo")
-        self.btn_collect.clicked.connect(lambda checked=False: self.collect_info())
+        from ui.theme_picker import ThemePicker
+        self.general_panel = child(ui, QWidget, "generalPanel")
+        self.admin_panel = child(ui, QWidget, "adminPanel")
+        self._admin = False
+        for panel in (self.general_panel, self.admin_panel):
+            panel.layout().setContentsMargins(0, 0, 0, 0)
+        for group in (self.group_startup, self.group_schedule, self.group_scan, self.group_locks):
+            group.setProperty("section", True)
+            group.layout().setSpacing(7)
+            group.layout().setContentsMargins(16, 12, 16, 12)
+        self.theme_picker = ThemePicker(self.cmb_theme, self._label("badgeTheme"))
+        child(ui, QFrame, "cardWindow").layout().insertWidget(1, self.theme_picker)
+        self.btn_general = self._button("btnGeneral")
+        self.btn_general.clicked.connect(lambda: self._show_admin(False))
+        self._picture("iconLock", "lock")
+        for frame in ("cardLogin", "cardSupport"):
+            child(ui, QFrame, frame).setMinimumHeight(205)
+        self.btn_advanced = self._button("btnAdvanced", "shield", True)
+        self.btn_advanced.clicked.connect(self.open_admin)
+        self._more_scan = child(ui, QWidget, "moreScan")
+        self._more_scan.layout().setContentsMargins(0, 0, 0, 0)
+        self._more_scan.hide()
+        self._more_settings = self._button("moreSettings")
+        self._more_settings.setProperty("link", True)
+        self._more_settings.clicked.connect(self._toggle_scan_options)
+        self._more_locks = self._button("moreLocks")
+        self._more_locks.setProperty("link", True)
+        self._more_locks.clicked.connect(self._toggle_locks)
+        self._expanded = False
+        names = {"lock/protection": "Выключение защиты", "lock/network": "Выключение мониторинга сети"}
+        for key, box in self.locks.items():
+            original = box.text()
+            box.setToolTip(original)
+            box.setText(names.get(key, original.removeprefix("Запретить инструмент «").removesuffix("»")))
+            box.toggled.connect(self._lock_count)
+        self._update_locks()
+        self.chk_ecores.setText("Использовать только энергоэффективные ядра")
+        self.lbl_schedule_next.setProperty("role", "hint")
+        self.cmb_schedule_period.currentTextChanged.connect(self._update_period)
+        self.chk_schedule.toggled.connect(self._update_period)
+        self.lbl_support = self._label("lblSupport")
+        self.lbl_support.setProperty("role", "desc")
+        self.lbl_support.setText("Локальный технический отчёт об ошибках без сырых журналов, "
+                                 "имён и путей файлов, адресов и VPN-профилей.")
+        self.btn_collect = self._button("btnCollectInfo", "box")
+        self.btn_collect.clicked.connect(self.collect_info)
         self.info_collected.connect(self._on_info_collected)
-        from diag import edition
-        if edition.is_test():
-            self.lbl_support.setText(self.lbl_support.text() + " В тестовой версии в архив "
-                                     "входят ещё комментарии со снимками экрана и статусы "
-                                     "проверенных функций.")
-        self.lbl_support.setText(
-            "Локальный технический отчёт об ошибках: без сырых журналов, имён и путей "
-            "файлов, адресов и VPN-профилей. Ничего не отправляется.")
         self._build_support_group()
         self._all = (self.chk_autostart, self.chk_launcher, self.chk_block_exit,
                      self.chk_on_top, self.cmb_theme, self.spn_threshold,
                      self.spn_workers, self.spn_interval,
                      self.chk_decoys, self.cmb_scan_mode, self.chk_ecores,
                      self.chk_launch, self.chk_stealer, self.chk_amsi,
-                     self.chk_pslog, self.chk_pslog_all,
+                     self.chk_pslog, self.chk_pslog_all, self.chk_memwatch,
                      self.chk_schedule, self.cmb_schedule_kind, self.cmb_schedule_period,
                      self.time_schedule, *self.locks.values())
         self.load_values()
@@ -456,7 +496,7 @@ class SettingsPage(_UiPage):
         self.time_schedule.timeChanged.connect(
             lambda t: self._save("schedule/time", t.toString("HH:mm")))
         self.cmb_theme.currentIndexChanged.connect(
-            lambda i: self._save("general/theme", THEMES[i]))
+            lambda i: self._save("general/theme", THEMES[i]) if i >= 0 else None)
         self.spn_threshold.valueChanged.connect(lambda v: self._save("scan/threshold", v))
         self.spn_workers.valueChanged.connect(lambda v: self._save("scan/workers", v))
         self.spn_interval.valueChanged.connect(lambda v: self._save("process/interval", v))
@@ -464,10 +504,10 @@ class SettingsPage(_UiPage):
         self.chk_ecores.toggled.connect(lambda v: self._save("scan/ecores_only", v))
         for key, box in self.locks.items():
             box.toggled.connect(lambda v, k=key: self._save(k, v))
-        # сброс снимает и запреты: только после пароля
-        self.btn_reset = child(ui, QPushButton, "btnReset")
+        # Сброс снимает и запреты. Полномочия перепроверяются после подтверждения.
+        self.btn_reset = self._button("btnReset")
         self.btn_reset.clicked.connect(lambda checked=False: self._reset())
-        self.btn_reset.setVisible(False)
+        self.set_debug(False)
 
     def collect_info(self) -> None:
         """Кнопка «Собрать сведения о программе»: куда сохранить — спросить, собрать в фоне
@@ -507,7 +547,7 @@ class SettingsPage(_UiPage):
         from diag import features
         from analyzer import fileops
         self.btn_collect.setEnabled(True)
-        self.btn_collect.setText("Собрать сведения о программе (.zip)")
+        self.btn_collect.setText("Собрать сведения о программе")
         features.end_if_active("settings.collect_info", not error, error=error)
         if error:
             QMessageBox.warning(self, "Сведения о программе", f"Не удалось собрать архив: {error}")
@@ -521,40 +561,62 @@ class SettingsPage(_UiPage):
         if box.clickedButton() is show:
             fileops.show_in_explorer(path)
 
+    def _toggle_scan_options(self):
+        expand = self._more_scan.isHidden()
+        self._more_scan.setVisible(expand)
+        self._more_settings.setText("Скрыть параметры" if expand else "Дополнительные параметры…")
+
+    def _toggle_locks(self):
+        self._expanded = not self._expanded
+        self._update_locks()
+
+    def _update_locks(self):
+        for i, box in enumerate(self.locks.values()):
+            box.setVisible(i < 8 or self._expanded)
+        self._more_locks.setText("Свернуть" if self._expanded else "Все ограничения…")
+
+    def _lock_count(self):
+        total = sum(box.isChecked() for box in self.locks.values())
+        self._label("badgeLocks").setText(f"Включено: {total}")
+
+    def _update_period(self):
+        self._label("badgeSchedule").setText(
+            self.cmb_schedule_period.currentText() if self.chk_schedule.isChecked() else "Выключена")
+
     def add_admin_group(self, group: QWidget) -> None:
-        layout = self.group_locks.parentWidget().layout()
-        layout.insertWidget(layout.indexOf(self.group_locks) + 1, group)
-        group.setVisible(False)
-        self._admin_extra = [*getattr(self, "_admin_extra", []), group]
+        """Кнопки пароля используют обработчики DebugPage и в обычной редакции."""
+        group.layout().setContentsMargins(0, 0, 0, 0)
+        self.group_startup.layout().addWidget(group)
+        self.group_startup.layout().addStretch()
+        edit = child(group, QPushButton, "btnSetPassword")
+        self.admin_banner = cards.Banner(edit)
+        self.admin_banner.set_state("Режим администратора", "Доступны защищённые настройки и инструменты "
+                                    "StretchBIT.", "info", "shield")
+        self.admin_panel.layout().insertWidget(0, self.admin_banner)
 
     def _build_support_group(self) -> None:
         from diag import support
-        group = QGroupBox("Поддержите разработчика")
-        layout = QVBoxLayout(group)
-        hint = QLabel("Минимальная диагностика описана в EULA. Дополнительные сведения "
-                      "добровольны. Отправка пока не подключена — элементы недоступны.")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.group_support, layout, _ = cards.card(
+            "Дополнительная диагностика", "Отправка недоступна" if not support.SENDING_AVAILABLE else None)
+        row = QHBoxLayout()
+        self.chk_support_extra = QCheckBox("Разрешить отправку дополнительных журналов")
+        self.chk_support_extra.toggled.connect(self._support_toggle)
+        row.addWidget(self.chk_support_extra)
+        row.addStretch()
         details = QPushButton("Что будет отправляться?")
+        details.setProperty("link", True)
         details.clicked.connect(lambda: QMessageBox.information(
             self, "Дополнительная диагностика", support.EXTRA_DETAILS + "\n\n" + support.VPN_DETAILS))
-        layout.addWidget(details)
-        self.chk_support_extra = QCheckBox("Разрешить отправку дополнительных логов программы")
-        self.chk_support_extra.setEnabled(support.SENDING_AVAILABLE)
-        self.chk_support_extra.setChecked(cfg.get("support/extra") and support.SENDING_AVAILABLE)
-        self.chk_support_extra.toggled.connect(self._support_toggle)
-        layout.addWidget(self.chk_support_extra)
+        row.addWidget(details)
+        layout.addLayout(row)
         self.btn_support_send = QPushButton("Отправить дополнительные логи")
-        self.btn_support_send.setEnabled(support.SENDING_AVAILABLE and self.chk_support_extra.isChecked())
         self.btn_support_send.clicked.connect(lambda: self._send_support(False))
+        self.btn_support_send.setVisible(support.SENDING_AVAILABLE)
         layout.addWidget(self.btn_support_send)
         self.btn_support_vpn = QPushButton("Отправка логов VPN-клиента")
-        self.btn_support_vpn.setEnabled(support.SENDING_AVAILABLE)
-        self.btn_support_vpn.setVisible(self.chk_support_extra.isChecked())
         self.btn_support_vpn.clicked.connect(lambda: self._send_support(True))
         layout.addWidget(self.btn_support_vpn)
-        self.add_admin_group(group)
-        self.group_support = group
+        self.admin_panel.layout().addWidget(self.group_support)
 
     def _support_toggle(self, checked: bool) -> None:
         from diag import support
@@ -587,14 +649,26 @@ class SettingsPage(_UiPage):
         QMessageBox.information(self, "Отправка диагностики",
                                 support.request_send("vpn" if vpn else "extra"))
 
+    def open_admin(self):
+        from ui import access
+        if self._admin and access.temporary("settings"):
+            self._show_admin(True)
+        else:
+            self.advanced_requested.emit()
+
+    def _show_admin(self, on: bool):
+        on = self._admin and on
+        self.general_panel.setVisible(not on)
+        self.admin_panel.setVisible(on)
+        self.btn_general.setVisible(on)
+
     def set_debug(self, on: bool) -> None:
-        """Разделы «Запуск», «Плановая проверка», «Проверка», «Запреты» и «Пароль
-        администратора» видны только в режиме администратора."""
+        self._admin = on
         for group in (self.group_startup, self.group_schedule, self.group_scan,
-                      self.group_locks, self.btn_reset, *getattr(self, "_admin_extra", [])):
+                      self.group_locks, self.group_support):
             group.setVisible(on)
-        self.btn_advanced.setText("Выйти из режима администратора" if on
-                                  else "Режим администратора")
+        self.btn_advanced.setText("Открыть настройки администратора" if on else "Войти в режим администратора")
+        self._show_admin(on)
 
     def load_values(self) -> None:
         for widget in self._all:
@@ -631,6 +705,9 @@ class SettingsPage(_UiPage):
         self.chk_ecores.setChecked(cfg.get("scan/ecores_only") and self.chk_ecores.isEnabled())
         for key, box in self.locks.items():
             box.setChecked(cfg.get(key))
+        self.theme_picker.select(self.cmb_theme.currentIndex())
+        self._update_period()
+        self._lock_count()
         for widget in self._all:
             widget.blockSignals(False)
         from diag import support
@@ -693,8 +770,13 @@ class SettingsPage(_UiPage):
             self.chk_autostart.blockSignals(False)
 
     def _reset(self) -> None:
+        from ui import access
+        if not self._admin:
+            self.advanced_requested.emit()
+        if not self._admin or not access.temporary("settings"):
+            return
         answer = QMessageBox.question(self, "Настройки", "Вернуть все настройки по умолчанию?")
-        if answer != QMessageBox.StandardButton.Yes:
+        if answer != QMessageBox.StandardButton.Yes or not self._admin or not access.temporary("settings"):
             return
         cfg.reset()
         try:
@@ -710,51 +792,71 @@ class SettingsPage(_UiPage):
 class AboutPage(_UiPage):
     UI_NAME = "about_page"
 
-    STYLE = """
-        QFrame[card="true"] { background: palette(base); border: 1px solid palette(mid);
-                              border-radius: 10px; }
-        QFrame[card="true"] QLabel { background: transparent; border: none; }
-        QLabel[role="cardTitle"] { font-size: 11pt; font-weight: 600; }
-    """
-
     def __init__(self):
         super().__init__()
         ui = self.ui
-        ui.setStyleSheet(self.STYLE)
-        for name in ("cardAbout", "cardWork", "cardTech", "cardNote"):
-            card = child(ui, QFrame, name)
-            card.layout().setContentsMargins(14, 12, 14, 12)
-            # высота по содержимому: свободное место остаётся внизу страницы
-            card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-            if name in ("cardWork", "cardTech"):  # у соседней карточки текст выше
-                card.layout().addStretch()
-        icon = QApplication.windowIcon()
-        if not icon.isNull():
-            child(ui, QLabel, "lblIcon").setPixmap(icon.pixmap(72, 72))
-        child(ui, QLabel, "lblAppName").setText(appinfo.APP_NAME)
-        child(ui, QLabel, "lblVersion").setText(f"Версия {appinfo.VERSION} · {appinfo.YEAR}")
-        child(ui, QLabel, "lblDescription").setText(appinfo.DESCRIPTION)
-        child(ui, QLabel, "lblFeatures").setText(
-            "<br>".join(f"✔&nbsp;&nbsp;{line}" for line in appinfo.FEATURES))
-        child(ui, QLabel, "lblThesis").setText(f"<b>Тема:</b> {appinfo.THESIS}")
-
+        logo = QApplication.windowIcon()
+        if not logo.isNull():
+            self._label("lblIcon").setPixmap(logo.pixmap(62, 62))
+        name = self._label("lblAppName")
+        name.setText(appinfo.APP_NAME)
+        name.setStyleSheet("font-size:17pt; font-weight:600;")
+        import platform
+        arch = platform.machine().replace("AMD64", "x64")
+        self._label("hintVersion").setText(f"Версия {appinfo.VERSION}   ·   Windows {arch}")
+        self._button("btnRepo", "open").clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(appinfo.REPO_URL)))
+        self.support = self._button("btnSupport")
+        self.support.setIcon(icon("heart", "#f06e98"))
+        self.support.setToolTip("Открыть страницу поддержки автора в браузере" if appinfo.SUPPORT_URL.strip()
+                                else "Ссылка для поддержки автора пока не добавлена.")
+        self.support.clicked.connect(self._open_support)
+        description = self._label("hintDescription")
+        description.setText("StretchBIT помогает находить вредоносные программы и отслеживать изменения в Windows.")
+        description.setToolTip(appinfo.DESCRIPTION)
+        features = child(ui, QFrame, "cardAbout").layout()
+        for picture, text in zip(("shield", "scan", "globe", "chip", "usb", "undo"), appinfo.FEATURES):
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            row.addWidget(cards.glyph(picture, 19))
+            row.addWidget(cards.label(text, "body", True), 1)
+            features.addLayout(row)
+        self._label("hintThesis").setText(appinfo.THESIS + ".")
         author = f"<b>Автор:</b> {appinfo.AUTHOR}"
         if appinfo.ORGANIZATION:
             author += f"<br>{appinfo.ORGANIZATION}"
         author += f"<br><b>Год:</b> {appinfo.YEAR}"
-        child(ui, QLabel, "lblAuthor").setText(author)
-
-        child(ui, QLabel, "lblComponents").setText(appinfo.COMPONENTS)
-        child(ui, QLabel, "lblDisclaimer").setText(appinfo.DISCLAIMER)
-        repo = child(ui, QPushButton, "btnRepo")
-        repo.clicked.connect(
-            lambda checked=False: QDesktopServices.openUrl(QUrl(appinfo.REPO_URL)))
+        self._label("lblAuthor").setText(author)
+        for key in ("Window", "Terminal", "Chip"):
+            self._picture("icon" + key, key.lower(), 17, "#8199b3")
+        components = self._label("hintComponents")
+        components.setText("Библиотеки: yara-python, pefile, capstone, psutil и watchdog.")
+        components.setToolTip(appinfo.COMPONENTS)
+        self._picture("iconNote", "warning", 25, "#dc9b32")
+        self.note = child(ui, QFrame, "note")
+        self.note.setProperty("banner", "warn")
+        self.note.layout().setContentsMargins(18, 14, 18, 14)
+        self._label("titleNote").setProperty("tone", "warn")
+        self._label("lblDisclaimer").setText(appinfo.DISCLAIMER)
         self._admin_groups: list[QWidget] = []
+
+    def _open_support(self):
+        raw = appinfo.SUPPORT_URL.strip()
+        url = QUrl(raw, QUrl.ParsingMode.StrictMode)
+        if not raw:
+            message = "Ссылка для поддержки автора пока не добавлена."
+        elif not url.isValid() or url.scheme() != "https" or not url.host() or url.userInfo():
+            message = "Ссылка для поддержки автора указана неверно."
+        elif not QDesktopServices.openUrl(url):
+            message = "Не удалось открыть страницу поддержки в браузере."
+        else:
+            return
+        QToolTip.showText(self.support.mapToGlobal(self.support.rect().bottomLeft()), message, self.support)
 
     def add_admin_group(self, group: QWidget) -> None:
         """Раздел, видный только в режиме администратора (отчёт о работе программы)."""
         layout = self.ui.layout()  # сразу под карточками, до распорки внизу страницы
-        layout.insertWidget(layout.indexOf(child(self.ui, QFrame, "cardNote")) + 1, group)
+        layout.insertWidget(layout.indexOf(self.note) + 1, group)
         group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         group.setVisible(False)
         self._admin_groups.append(group)
@@ -769,11 +871,26 @@ class DebugPage(_UiPage):
     «Пароль администратора» (group_access) создаётся здесь, а показывается на странице
     «Настройки» — во всех версиях, тоже только в режиме администратора."""
     UI_NAME = "debug_page"
+    settings_requested = Signal()
     password_changed = Signal(bool)  # True: пароль задан
 
     def __init__(self, window, gate: RemoteGate | None = None):
         super().__init__()
         self.gate = gate
+        for key, picture in (("Hashes", "db"), ("Rules", "list"), ("C2", "network")):
+            stat = child(self.ui, QFrame, "stat" + key)
+            stat.setProperty("role", "inset")
+            stat.layout().setContentsMargins(18, 16, 18, 16)
+            self._picture("icon" + key, picture, 26)
+            self._label("lbl" + key).setProperty("role", "number")
+        for key, picture in (("Research", "scan"), ("Report", "pulse"), ("FalsePositives", "search")):
+            child(self.ui, QWidget, "row" + key).layout().setContentsMargins(5, 14, 2, 14)
+            self._picture("icon" + key, picture, 25)
+            self._label("hint" + key).setProperty("role", "desc")
+            btn = self._button("btn" + key)
+            btn.setMinimumWidth(113)
+            btn.setAccessibleName(self._label("title" + key).text())
+        self._button("btnSettings").clicked.connect(lambda: self.settings_requested.emit())
         self.lbl_hashes = child(self.ui, QLabel, "lblHashes")
         self.lbl_rules = child(self.ui, QLabel, "lblRules")
         self.lbl_c2 = child(self.ui, QLabel, "lblC2")
@@ -786,6 +903,8 @@ class DebugPage(_UiPage):
         bind_features(self, self.ui, window)
         self.update_password_state()
         self.group_access = child(self.ui, QGroupBox, "groupAccess")
+        self.lbl_password.setWordWrap(True)
+        self.lbl_password.setProperty("role", "hint")
 
     def update_password_state(self) -> None:
         try:
@@ -866,12 +985,11 @@ class DebugPage(_UiPage):
 
     def refresh(self, hashes: int, rules: int, rule_files: int, c2: int = 0,
                 updated: float = 0, md5: int = 0) -> None:
-        text = f"{hashes:,}".replace(",", " ")
-        if md5:
-            text += f" (из них MD5 VirusShare: {md5:,})".replace(",", " ")
-        self.lbl_hashes.setText(text)
-        self.lbl_rules.setText(f"{rules:,} (в {rule_files} файлах)".replace(",", " "))
-        self.lbl_c2.setText(f"{c2:,}".replace(",", " "))
-        self.lbl_updated.setText(
-            time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(updated)) if updated else
-            "ещё не обновлялись (обновятся при первом запуске с доступом к сети)")
+        for label, number in ((self.lbl_hashes, hashes), (self.lbl_rules, rules), (self.lbl_c2, c2)):
+            label.setText(f"{number:,}".replace(",", " "))
+        self._label("hintHashes").setText("Хэшей файлов")
+        self.lbl_hashes.setToolTip(f"Из них MD5 VirusShare: {md5:,}".replace(",", " "))
+        self.lbl_rules.setToolTip(f"Файлов с правилами YARA: {rule_files}")
+        self.lbl_updated.setText(time.strftime("Обновлено %d.%m.%Y %H:%M", time.localtime(updated))
+                                 if updated else "Базы ещё не обновлялись")
+        cards.tone(self.lbl_updated, "good" if updated else "warn")

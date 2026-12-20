@@ -8,6 +8,7 @@
 <время>_<функция>.log (последние строки журнала) и .png (снимок окна). Их читает разработчик.
 В релизной версии ничего из этого не создаётся (diag.edition.is_test()).
 """
+from collections import Counter
 import json
 import sys
 import time
@@ -15,7 +16,7 @@ import time
 from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
     QPlainTextEdit, QPushButton, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -58,28 +59,31 @@ def _this_pc() -> str:
 
 def status(fid: str) -> tuple[str, str]:
     """(цвет точки, подсказка)."""
-    ref = features.baseline().get(fid)
+    _, color, tip = _state(features.baseline().get(fid), features.runs().get(fid))
+    return color, tip
+
+
+def _state(ref, last):
     if ref and getattr(sys, "frozen", False) and ref.get("pc") != _this_pc():
         # в собранной программе зелёные — только отмеченные на ЭТОМ компьютере: эталон из
         # сборки (отметки разработчика) по-прежнему сверяется в журнале, но точки им не
         # красятся (комментарий 15.11.2026: «уже проставлены отметки»)
         ref = None
-    last = features.runs().get(fid)
     if last and last.get("ok") is False:
-        return "#e05252", "Последний запуск — с ошибкой: " + "; ".join(last.get("errors") or [])
+        return "Ошибка", "#e05252", "Последний запуск — с ошибкой: " + "; ".join(last.get("errors") or [])
     if ref:
-        return "#3fb950", f"Отмечено исправным {ref.get('verified_at')} (версия {ref.get('version')})"
+        return "Исправно", "#3fb950", f"Отмечено исправным {ref.get('verified_at')} (версия {ref.get('version')})"
     if last:
-        return "#d0a020", "Запускалось без ошибок, но ещё не отмечено исправным"
-    return "#8b949e", "Ещё не запускалось в этом сеансе и не отмечено"
+        return "Без отметки", "#d0a020", "Запускалось без ошибок, но ещё не отмечено исправным"
+    return "Нет данных", "#8b949e", "Ещё не запускалось в этом сеансе и не отмечено"
 
 
-def comments_count(fid: str) -> int:
+def _comment_counts():
     try:
-        return sum(1 for line in COMMENTS_FILE.read_text(encoding="utf-8").splitlines()
-                   if json.loads(line).get("feature") == fid)
-    except (OSError, ValueError):
-        return 0
+        lines = COMMENTS_FILE.read_text(encoding="utf-8").splitlines()
+        return Counter(json.loads(line).get("feature") for line in lines)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return Counter()
 
 
 class CommentDialog(QDialog):
@@ -166,9 +170,10 @@ def save_comment(fid: str, kind: str, text: str, with_log: bool = True,
 class CornerPanel(QFrame):
     """Панель тестирования в правом нижнем углу хоста (страницы или окна)."""
 
-    def __init__(self, host: QWidget, area: str = ""):
+    def __init__(self, host: QWidget, area: str = "", *, floating=True):
         super().__init__(host)
         self.host = host
+        self.floating = floating
         self.setObjectName("testCornerPanel")
         self.setStyleSheet(
             "#testCornerPanel { background: palette(window); border: 1px solid palette(mid);"
@@ -179,16 +184,18 @@ class CornerPanel(QFrame):
         self.dot = QLabel("●")
         self.cmb = QComboBox()
         self.cmb.setMinimumWidth(220)
-        self.btn_ok = QPushButton("✓ Исправно")
+        from ui.icons import icon
+        self.btn_ok = QPushButton(icon("check"), "Исправно")
         self.btn_ok.setToolTip("Отметить выбранную функцию исправной на этом компьютере: "
                                "последний успешный запуск станет эталоном")
-        self.btn_comment = QPushButton("✎ Комментарий")
+        self.btn_comment = QPushButton(icon("comment"), "Комментарий")
         for w in (self.dot, self.cmb, self.btn_ok, self.btn_comment):
             lay.addWidget(w)
         self.btn_ok.clicked.connect(self._mark)
         self.btn_comment.clicked.connect(self._comment)
         self.cmb.currentIndexChanged.connect(lambda _: self.refresh())
-        host.installEventFilter(self)
+        if floating:
+            host.installEventFilter(self)
         bridge().finished.connect(self.refresh)
         self.set_area(area)
 
@@ -201,7 +208,8 @@ class CornerPanel(QFrame):
         self.cmb.blockSignals(False)
         self.setVisible(bool(ids))
         self.refresh()
-        self._place()
+        if self.floating:
+            self._place()
 
     def refresh(self, *_) -> None:
         fid = self.cmb.currentData()
@@ -246,65 +254,148 @@ class TestingPage(QWidget):
 
     def __init__(self):
         super().__init__()
+        from ui import cards
         from ui.widgets import make_table
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        head = QLabel("Тестовая версия: отмечайте функции, которые на этом компьютере работают "
-                      "правильно («✓ Исправно»), и пишите комментарии к неисправным. На других "
-                      "компьютерах отклонение от отмеченной версии попадёт в журнал как ошибка.")
-        head.setWordWrap(True)
-        lay.addWidget(head)
-        self.table = make_table([("", 28), ("Функция", 300), ("Где", 170),
-                                 ("Последний запуск", 260), ("Эталон", 220), ("Комментарии", 90)])
-        lay.addWidget(self.table, 1)
+
+        layout = cards.layout(self, "Тестирование", cards.label("Тестовая редакция", "hint"))
+        summary = QHBoxLayout()
+        frame, box, _ = cards.card("Последние запуски")
+        runs = QHBoxLayout()
+        self.counters = []
+        for title, tone in (("Без ошибок", "good"), ("Ошибки", "bad"), ("Без запуска", "")):
+            runs.addWidget(cards.label(title, "body"))
+            count = cards.label("", "number")
+            cards.tone(count, tone)
+            self.counters.append(count)
+            runs.addWidget(count)
+            runs.addStretch()
+        box.addLayout(runs)
+        box.addWidget(cards.label("Последние данные для каждой функции.", "hint", True))
+        summary.addWidget(frame, 1)
+        frame, box, _ = cards.card("Эталоны")
+        self.references = cards.label("", "value")
+        box.addWidget(self.references)
+        box.addWidget(cards.label("Отмечайте исправные функции на этом компьютере. "
+                                  "Отклонения от эталона попадут в журнал.", "hint", True))
+        summary.addWidget(frame, 1)
+        layout.addLayout(summary)
+        self.total = cards.label("", "badge")
+        frame, box, _ = cards.card("Функции", self.total)
+        layout.addWidget(frame, 1)
         row = QHBoxLayout()
-        buttons = (("✓ Исправно", self._mark), ("Снять отметку", self._unmark),
-                   ("✎ Комментарий", self._comment), ("Папка комментариев", self._open_feedback),
-                   ("Открыть журнал", self._open_log))
-        for text, slot in buttons:
-            b = QPushButton(text)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
+        self.search = cards.search("Поиск по функции или разделу")
+        self.state_filter = QComboBox()
+        self.state_filter.addItems(["Все состояния", "Исправно", "Ошибка", "Без отметки", "Нет данных"])
+        row.addWidget(self.search, 1)
+        row.addWidget(self.state_filter)
+        log = cards.button("Открыть журнал", "list")
+        log.clicked.connect(self._open_log)
+        row.addWidget(log)
+        box.addLayout(row)
+        self.table = make_table([("Функция", 275), ("Раздел", 148), ("Состояние", 119),
+                                 ("Последний запуск", 175), ("Эталон", 134), ("Комментарии", 118)])
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setDefaultSectionSize(35)
+        self.table.setMinimumHeight(190)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        box.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        self.selection_buttons = []
+        for text, slot in (("Исправно", self._mark), ("Снять отметку", self._unmark),
+                           ("Комментарий…", self._comment)):
+            primary = slot == self._mark
+            button = cards.button(text, "check" if primary else "", primary=primary)
+            button.clicked.connect(slot)
+            self.selection_buttons.append(button)
+            row.addWidget(button)
+        row.addStretch()
+        feedback = cards.button("Папка комментариев", "folder")
+        feedback.clicked.connect(self._open_feedback)
+        row.addWidget(feedback)
+        box.addLayout(row)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.search.textChanged.connect(self._filter)
+        self.state_filter.currentIndexChanged.connect(self._filter)
         bridge().finished.connect(self.refresh)
         self.refresh()
 
     def _selected(self) -> str | None:
-        row = self.table.currentRow()
-        item = self.table.item(row, 1) if row >= 0 else None
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+        selected = self.table.selectionModel().selectedRows()
+        if selected and not self.table.isRowHidden(selected[0].row()):
+            return selected[0].data(Qt.ItemDataRole.UserRole)
+        return None
+
+    def _selection_changed(self):
+        selected = self._selected() is not None
+        for button in self.selection_buttons:
+            button.setEnabled(selected)
+
+    def _filter(self):
+        query = self.search.text().casefold().strip()
+        state = self.state_filter.currentText() if self.state_filter.currentIndex() else ""
+        count = 0
+        for row in range(self.table.rowCount()):
+            match = not state or self.table.item(row, 2).text() == state
+            if match and query:
+                match = any(query in self.table.item(row, col).text().casefold() for col in (0, 1))
+            self.table.setRowHidden(row, not match)
+            count += match
+        if not self._selected():
+            self.table.clearSelection()
+        self._selection_changed()
+        self.total.setText(f"Найдено: {count}" if query or state else f"Всего: {count}")
 
     def refresh(self, *_) -> None:
         runs, ref = features.runs(), features.baseline()
+        comments = _comment_counts()
         keep = self._selected()
         self.table.setRowCount(0)
+        counts = [0, 0, 0]
+        marked = 0
         for f in features.FEATURES.values():
             r = self.table.rowCount()
             self.table.insertRow(r)
-            color, tip = status(f.id)
-            dot = QTableWidgetItem("●")
-            dot.setForeground(QColor(color))
-            dot.setToolTip(tip)
             name = QTableWidgetItem(f.title)
             name.setData(Qt.ItemDataRole.UserRole, f.id)
-            last = runs.get(f.id)
+            last, base = runs.get(f.id), ref.get(f.id)
+            marked += bool(base)
+            if not last:
+                counts[2] += 1
+            elif last.get("ok") is False:
+                counts[1] += 1
+            else:
+                counts[0] += 1
+            label, color, tip = _state(base, last)
+            state = QTableWidgetItem(label)
+            state.setForeground(QColor(color))
+            state.setToolTip(tip)
             last_text = "—"
             if last:
                 when = time.strftime("%d.%m %H:%M", time.localtime(last.get("time", 0)))
-                last_text = f"{when}: {'исправно' if last.get('ok') else 'ошибка'}, " \
-                            f"{last.get('duration')} с"
-                if last.get("errors"):
-                    last_text += " — " + "; ".join(last["errors"])
-            b = ref.get(f.id)
-            base_text = f"{b.get('verified_at')} (v{b.get('version')})" if b else "—"
+                duration = last.get("duration")
+                last_text = f"{when}  ·  {duration:.2f} с" if isinstance(duration, (int, float)) else when
+            last_item = QTableWidgetItem(last_text)
+            if last:
+                result = "Ошибка" if last.get("ok") is False else "Без ошибок"
+                last_item.setToolTip(last_text + " — " + ("; ".join(last.get("errors") or []) or result))
+            reference = QTableWidgetItem(str(base.get("verified_at", "—")) if base else "—")
+            if base:
+                reference.setToolTip(f"Версия {base.get('version')} — {base.get('pc', '')}")
             where = f.area if not f.area[0].isascii() else f"окно {f.area}"
-            values = [dot, name, QTableWidgetItem(where), QTableWidgetItem(last_text),
-                      QTableWidgetItem(base_text), QTableWidgetItem(str(comments_count(f.id)))]
+            values = [name, QTableWidgetItem(where), state, last_item, reference, QTableWidgetItem(str(comments[f.id]))]
             for col, item in enumerate(values):
                 self.table.setItem(r, col, item)
             if f.id == keep:
                 self.table.selectRow(r)
+        for label, count in zip(self.counters, counts):
+            label.setText(str(count))
+        self.references.setText(f"Отмечено {marked} из {self.table.rowCount()} функций")
+        self._filter()
 
     def _mark(self):
         fid = self._selected()
@@ -319,8 +410,8 @@ class TestingPage(QWidget):
             self.refresh()
 
     def _comment(self):
-        fid = self._selected() or next(iter(features.FEATURES))
-        if CommentDialog(self.window(), fid).exec():
+        fid = self._selected()
+        if fid and CommentDialog(self.window(), fid).exec():
             self.refresh()
 
     def _open_feedback(self):

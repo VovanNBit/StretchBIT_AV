@@ -7,13 +7,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from recovery import activity
 from scanner.whitelist import load_whitelist, remove_from_whitelist
-from ui import access
+from ui import access, cards
 from ui.widgets import make_table
 import appinfo
 import userdata
@@ -22,6 +23,32 @@ from mainwindow.common import LOG_PAGE, _dlog
 
 class JournalMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
+
+    def _build_log_page(self):
+        page = QWidget()
+        refresh = cards.button("Обновить", "refresh")
+        refresh.clicked.connect(self._refresh_log_tab)
+        layout = cards.layout(page, LOG_PAGE, refresh)
+        frame, box, header = cards.card("История защиты", self.protect_journal.count_label)
+        self.log_tabs = QTabWidget()
+        self.log_tabs.addTab(self.protect_journal, "Журнал защиты")
+        self.log_tabs.addTab(self.journal_page, "Действия")
+        self.log_tabs.addTab(self.exclusions_page, "Исключения")
+        # Скрытая таблица нужна refresh_whitelist, сохраняем владельца виджета.
+        self._whitelist_tab = self._build_whitelist_tab()
+        box.addWidget(self.log_tabs)
+        layout.addWidget(frame, 1)
+        layout.addWidget(self.protect_journal.selection_card)
+
+        def switch(index):
+            protection = self.log_tabs.currentWidget() is self.protect_journal
+            self.protect_journal.count_label.setVisible(protection)
+            self.protect_journal.selection_card.hide()
+            header.itemAt(0).widget().setText("История защиты" if protection else self.log_tabs.tabText(index))
+            self._refresh_log_tab()
+
+        self.log_tabs.currentChanged.connect(switch)
+        return page
 
     def _refresh_log_tab(self):
         widget = self.log_tabs.currentWidget()
@@ -45,6 +72,10 @@ class JournalMixin:
         self._refresh_log_tab()
         if tab == "Действия":
             access.opened(self.journal_page, "btnUndoJournal")
+
+    def show_scan_log(self, folder, summary):
+        self.show_log("Журнал защиты")
+        self.protect_journal.show_folder(folder, summary)
 
     def show_exclusion_action(self, record_id: str) -> None:
         """Перейти к запрету, оставляя проверку и отмену за журналом действий."""

@@ -673,7 +673,7 @@ class ProtectionMixin:
                 "кнопка «Включить защиту».")
         self.protect_status.setText(f"Защиту ведёт {other}")
         self.protection_page.protect_status.setToolTip(text)
-        self.net_status.setText(f"Мониторинг сети ведёт {other}")
+        self._network_state("Мониторинг в другой версии", f"Мониторинг сети ведёт {other}", "info")
         self.add_event(text, "warning")
 
     def offer_activate(self) -> None:

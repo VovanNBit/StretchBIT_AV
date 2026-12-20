@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QWidget,
+    QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 
@@ -26,7 +26,10 @@ class Shell(QWidget):
             " color: palette(highlighted-text); }")
         self.stack = QStackedWidget()
         layout.addWidget(self.nav)
-        layout.addWidget(self.stack, 1)
+        self.content = QVBoxLayout()
+        self.content.setSpacing(0)
+        self.content.addWidget(self.stack, 1)
+        layout.addLayout(self.content, 1)
 
         self._titles: list[str] = []
         self.nav.currentRowChanged.connect(self._on_row)

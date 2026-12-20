@@ -1,65 +1,139 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
  <class>DebugPage</class>
- <widget class="QWidget" name="DebugPage">
-  <layout class="QVBoxLayout" name="mainLayout">
+  <widget class="QWidget" name="DebugPage">
+  <layout class="QVBoxLayout" name="layout85"><property name="spacing"><number>12</number></property>
    <item>
-    <widget class="QLabel" name="lblTitle">
-     <property name="styleSheet"><string notr="true">font-size: 20pt; font-weight: 600;</string></property>
-     <property name="text"><string>Отладка</string></property>
-    </widget>
+   <layout class="QHBoxLayout" name="layout78"><property name="spacing"><number>10</number></property>
+    <item><widget class="QLabel" name="lblTitle"><property name="text"><string>Отладка</string></property></widget></item>
+    <item><spacer name="spacer77"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+    <item><widget class="QLabel" name="badgeTest"><property name="text"><string>Тестовая редакция</string></property></widget></item>
+   </layout>
    </item>
-   <item>
-    <widget class="QLabel" name="lblHint">
-     <property name="text"><string>Служебная вкладка: только в тестовой версии, в режиме администратора.</string></property>
-     <property name="wordWrap"><bool>true</bool></property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QGroupBox" name="groupDatabases">
-     <property name="title"><string>Базы сигнатур</string></property>
-     <layout class="QFormLayout" name="formDatabases">
-      <item row="0" column="0"><widget class="QLabel" name="captionHashes"><property name="text"><string>Хэшей в базе:</string></property></widget></item>
-      <item row="0" column="1"><widget class="QLabel" name="lblHashes"><property name="text"><string>—</string></property></widget></item>
-      <item row="1" column="0"><widget class="QLabel" name="captionRules"><property name="text"><string>Правил YARA:</string></property></widget></item>
-      <item row="1" column="1"><widget class="QLabel" name="lblRules"><property name="text"><string>—</string></property></widget></item>
-      <item row="2" column="0"><widget class="QLabel" name="captionC2"><property name="text"><string>Адресов C2-серверов:</string></property></widget></item>
-      <item row="2" column="1"><widget class="QLabel" name="lblC2"><property name="text"><string>—</string></property></widget></item>
-      <item row="3" column="0"><widget class="QLabel" name="captionUpdated"><property name="text"><string>Последнее обновление:</string></property></widget></item>
-      <item row="3" column="1"><widget class="QLabel" name="lblUpdated"><property name="text"><string>—</string></property></widget></item>
-      <item row="4" column="0" colspan="2"><widget class="QLabel" name="lblAutoUpdate"><property name="text"><string>Базы обновляются автоматически раз в сутки.</string></property></widget></item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QGroupBox" name="groupResearch">
-     <property name="title"><string>Исследование</string></property>
-     <layout class="QVBoxLayout" name="layoutResearch">
-      <item><widget class="QPushButton" name="btnResearch"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Исследовательский стенд</string></property></widget></item>
-      <item><widget class="QPushButton" name="btnReport"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Отчёт и графики</string></property></widget></item>
-      <item><widget class="QPushButton" name="btnFalsePositives"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Ложные срабатывания</string></property></widget></item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QGroupBox" name="groupAccess">
-     <property name="title"><string>Пароль администратора</string></property>
-     <layout class="QVBoxLayout" name="layoutAccess">
-      <item><widget class="QLabel" name="lblPasswordState"><property name="text"><string>—</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><widget class="QFrame" name="cardDatabases">
+   <layout class="QVBoxLayout" name="layout67"><property name="spacing"><number>12</number></property>
+    <item>
+    <layout class="QHBoxLayout" name="layout65"><property name="spacing"><number>10</number></property>
+     <item><widget class="QLabel" name="titleDatabases"><property name="text"><string>Базы сигнатур</string></property></widget></item>
+     <item><spacer name="spacer64"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+     <item><widget class="QLabel" name="lblUpdated"><property name="text"><string>—</string></property></widget></item>
+    </layout>
+    </item>
+    <item><widget class="QLabel" name="hintUpdate"><property name="text"><string>Базы обновляются автоматически раз в сутки.</string></property></widget></item>
+    <item>
+    <layout class="QHBoxLayout" name="layout66" stretch="1,1,1"><property name="spacing"><number>12</number></property>
+     <item><widget class="QFrame" name="statHashes">
+     <layout class="QHBoxLayout" name="layout59" stretch="0,1"><property name="spacing"><number>15</number></property>
+      <item><widget class="QLabel" name="iconHashes"><property name="text"><string></string></property></widget></item>
       <item>
-       <layout class="QHBoxLayout" name="rowPassword">
-        <item><widget class="QPushButton" name="btnSetPassword"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Установить пароль</string></property></widget></item>
-        <item><widget class="QPushButton" name="btnRemovePassword"><property name="minimumSize"><size><width>0</width><height>36</height></size></property><property name="text"><string>Убрать пароль</string></property></widget></item>
-       </layout>
+      <layout class="QVBoxLayout" name="layout58"><property name="spacing"><number>4</number></property>
+       <item><widget class="QLabel" name="lblHashes"><property name="text"><string>—</string></property></widget></item>
+       <item><widget class="QLabel" name="hintHashes"><property name="text"><string>Хэшей файлов</string></property></widget></item>
+      </layout>
       </item>
      </layout>
-    </widget>
-   </item>
-   <item>
-    <spacer name="verticalSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
-   </item>
+     </widget></item>
+     <item><widget class="QFrame" name="statRules">
+     <layout class="QHBoxLayout" name="layout61" stretch="0,1"><property name="spacing"><number>15</number></property>
+      <item><widget class="QLabel" name="iconRules"><property name="text"><string></string></property></widget></item>
+      <item>
+      <layout class="QVBoxLayout" name="layout60"><property name="spacing"><number>4</number></property>
+       <item><widget class="QLabel" name="lblRules"><property name="text"><string>—</string></property></widget></item>
+       <item><widget class="QLabel" name="hintRules"><property name="text"><string>Правил YARA</string></property></widget></item>
+      </layout>
+      </item>
+     </layout>
+     </widget></item>
+     <item><widget class="QFrame" name="statC2">
+     <layout class="QHBoxLayout" name="layout63" stretch="0,1"><property name="spacing"><number>15</number></property>
+      <item><widget class="QLabel" name="iconC2"><property name="text"><string></string></property></widget></item>
+      <item>
+      <layout class="QVBoxLayout" name="layout62"><property name="spacing"><number>4</number></property>
+       <item><widget class="QLabel" name="lblC2"><property name="text"><string>—</string></property></widget></item>
+       <item><widget class="QLabel" name="hintC2"><property name="text"><string>Адресов C2-серверов</string></property></widget></item>
+      </layout>
+      </item>
+     </layout>
+     </widget></item>
+    </layout>
+    </item>
+   </layout>
+   </widget></item>
+   <item><widget class="QFrame" name="cardResearch">
+   <layout class="QVBoxLayout" name="layout81"><property name="spacing"><number>10</number></property>
+    <item>
+    <layout class="QHBoxLayout" name="layout80"><property name="spacing"><number>10</number></property>
+     <item><widget class="QLabel" name="titleResearchGroup"><property name="text"><string>Исследование</string></property></widget></item>
+     <item><spacer name="spacer79"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+     <item><widget class="QLabel" name="badgeResearch"><property name="text"><string>3 инструмента</string></property></widget></item>
+    </layout>
+    </item>
+    <item><widget class="QWidget" name="rowResearch">
+    <layout class="QHBoxLayout" name="layout69" stretch="0,1,0"><property name="spacing"><number>18</number></property>
+     <item><widget class="QLabel" name="iconResearch"><property name="text"><string></string></property></widget></item>
+     <item>
+     <layout class="QVBoxLayout" name="layout68"><property name="spacing"><number>6</number></property>
+      <item><widget class="QLabel" name="titleResearch"><property name="text"><string>Исследовательский стенд</string></property></widget></item>
+      <item><widget class="QLabel" name="hintResearch"><property name="text"><string>Сравнение обнаружений, ложных срабатываний и скорости проверки на тестовом наборе файлов.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+     </layout>
+     </item>
+     <item><widget class="QPushButton" name="btnResearch"><property name="text"><string>Открыть</string></property></widget></item>
+    </layout>
+    </widget></item>
+    <item><widget class="QFrame" name="ReportLine"></widget></item>
+    <item><widget class="QWidget" name="rowReport">
+    <layout class="QHBoxLayout" name="layout71" stretch="0,1,0"><property name="spacing"><number>18</number></property>
+     <item><widget class="QLabel" name="iconReport"><property name="text"><string></string></property></widget></item>
+     <item>
+     <layout class="QVBoxLayout" name="layout70"><property name="spacing"><number>6</number></property>
+      <item><widget class="QLabel" name="titleReport"><property name="text"><string>Отчёт и графики</string></property></widget></item>
+      <item><widget class="QLabel" name="hintReport"><property name="text"><string>Загрузка процессора, потребление памяти и дисковые операции. Экспорт результатов в CSV и PNG.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+     </layout>
+     </item>
+     <item><widget class="QPushButton" name="btnReport"><property name="text"><string>Открыть</string></property></widget></item>
+    </layout>
+    </widget></item>
+    <item><widget class="QFrame" name="FalsePositivesLine"></widget></item>
+    <item><widget class="QWidget" name="rowFalsePositives">
+    <layout class="QHBoxLayout" name="layout73" stretch="0,1,0"><property name="spacing"><number>18</number></property>
+     <item><widget class="QLabel" name="iconFalsePositives"><property name="text"><string></string></property></widget></item>
+     <item>
+     <layout class="QVBoxLayout" name="layout72"><property name="spacing"><number>6</number></property>
+      <item><widget class="QLabel" name="titleFalsePositives"><property name="text"><string>Ложные срабатывания</string></property></widget></item>
+      <item><widget class="QLabel" name="hintFalsePositives"><property name="text"><string>Разбор причин срабатывания по файлу или папке, включая хэши, правила YARA и подпись.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+     </layout>
+     </item>
+     <item><widget class="QPushButton" name="btnFalsePositives"><property name="text"><string>Открыть</string></property></widget></item>
+    </layout>
+    </widget></item>
+   </layout>
+   </widget></item>
+   <item><widget class="QFrame" name="cardAccess">
+   <layout class="QVBoxLayout" name="layout83"><property name="spacing"><number>10</number></property>
+    <item><widget class="QLabel" name="titlecardAccess"><property name="text"><string>Доступ к отладке</string></property></widget></item>
+    <item>
+    <layout class="QHBoxLayout" name="layout82" stretch="1,0"><property name="spacing"><number>10</number></property>
+     <item><widget class="QLabel" name="hintDebug"><property name="text"><string>Служебная вкладка доступна в тестовой версии при активном режиме администратора.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+     <item><widget class="QPushButton" name="btnSettings"><property name="text"><string>Настройки доступа</string></property></widget></item>
+    </layout>
+    </item>
+   </layout>
+   </widget></item>
+   <item><widget class="QGroupBox" name="groupAccess">
+   <layout class="QVBoxLayout" name="layout76"><property name="spacing"><number>9</number></property>
+    <item><widget class="QLabel" name="lblPasswordState"><property name="text"><string></string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+    <item>
+    <layout class="QHBoxLayout" name="layout75"><property name="spacing"><number>10</number></property>
+     <item><widget class="QPushButton" name="btnSetPassword"><property name="text"><string>Добавить свой пароль</string></property></widget></item>
+     <item><spacer name="spacer74"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+     <item><widget class="QPushButton" name="btnRemovePassword"><property name="text"><string>Снять пароль через UAC</string></property></widget></item>
+    </layout>
+    </item>
+   </layout>
+   </widget></item>
+   <item><spacer name="spacer84"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
   </layout>
- </widget>
+  </widget>
  <resources/>
  <connections/>
 </ui>

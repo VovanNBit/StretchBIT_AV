@@ -125,11 +125,13 @@ def _apply(app, theme: str) -> None:
     palette = build_palette(spec)
     app.setPalette(palette)
     QToolTip.setPalette(palette)
+    from ui.cards import stylesheet
+    page_style = stylesheet(palette)
     for widget in app.allWidgets():
         # виджет с собственной таблицей стилей (меню слева, заголовки страниц) запоминает
         # палитру при первом оформлении: стиль нужно назначить заново, иначе остаются цвета
         # прежней темы (тёмное меню в светлой теме, белый заголовок на белом фоне)
-        sheet = widget.styleSheet()
+        sheet = page_style if widget.property("cardStyle") else widget.styleSheet()
         if sheet:
             widget.setStyleSheet("")
             widget.setStyleSheet(sheet)

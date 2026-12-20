@@ -9,28 +9,30 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QHeaderView, QInputDialog, QLabel, QMenu,
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QHeaderView, QHBoxLayout, QInputDialog, QMenu,
     QMessageBox, QProgressBar, QPushButton, QTabWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from analyzer import fileops
 from quarantine import NeedAdmin
-from processmanager.colors import text_color
 from processmanager.memscan import get_rules
 from scanner import pool as scan_pool
 from scanner.hashing import load_all_signatures
 from scanner.whitelist import trusted_hashes
+from ui import cards
+from ui.icons import icon
 from ui.widgets import item_less
 
 SIG_DIR = Path(__file__).resolve().parent.parent / "signatures"
 PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 SORT_ROLE = Qt.ItemDataRole.UserRole + 2
 IS_DIR_ROLE = Qt.ItemDataRole.UserRole + 3
-COLORS = {"threat": (255, 128, 128), "suspicious": (255, 190, 110), "error": (255, 255, 170)}
-COLUMNS = ["Имя", "Тип", "Размер", "Изменён", "Проверка"]
+LEVEL_ROLE = Qt.ItemDataRole.UserRole + 4
+COLORS = {"threat": "#df625c", "suspicious": "#d89229", "error": "#cd8030", "clean": "#3eaa72"}
+COLUMNS = ["Название", "Тип", "Размер", "Изменён", "Проверка", "Подробности"]
 DIR_LIMIT = 16 * 1024 ** 2  # вложенная папка тяжелее — не проверяется (и не досчитывается)
 LIMIT_TEXT = "16 МБ"
 
@@ -121,6 +123,7 @@ class FolderView(QWidget):
     status = Signal(str, int)
     quarantine_changed = Signal()
     journal_changed = Signal()
+    journal_requested = Signal(str, str)
     scan_done = Signal()
 
     def __init__(self):
@@ -138,12 +141,14 @@ class FolderView(QWidget):
         self.bridge.props.connect(self._on_props)
         self.bridge.item_props.connect(lambda title, rows: _props_dialog(self, title, rows))
 
-        layout = QVBoxLayout(self)
+        layout = cards.layout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.summary = QLabel("")
-        self.summary.setWordWrap(True)
-        self.summary.setStyleSheet("padding: 8px; border-radius: 6px; font-size: 11pt;")
-        layout.addWidget(self.summary)
+        journal = cards.button("Показать в журнале")
+        journal.clicked.connect(lambda: self.journal_requested.emit(self.folder, self.summary.text()))
+        self.banner = cards.Banner(journal)
+        self.summary = self.banner.detail
+        self.banner.hide()
+        layout.addWidget(self.banner)
         # на время проверки вместо строки-итога — шкала: сколько файлов проверено из
         # известных (файлы вложенных папок добавляются, как только посчитан их размер)
         self.progress = QProgressBar()
@@ -153,31 +158,83 @@ class FolderView(QWidget):
         layout.addWidget(self.progress)
         self._done = self._total = self._dirs_pending = 0
 
+        self.count_label = cards.label("", "badge")
+        frame, box, _ = cards.card("Содержимое папки", self.count_label)
+        layout.addWidget(frame, 1)
         self.tabs = QTabWidget()
+        results = QWidget()
+        files_layout = QVBoxLayout(results)
+        files_layout.setContentsMargins(0, 12, 0, 0)
+        files_layout.setSpacing(10)
+        row = QHBoxLayout()
+        self.search = cards.search("Поиск по имени файла или результату")
+        self.hits_only = QCheckBox("Только срабатывания")
+        refresh = cards.button("Обновить", "refresh")
+        refresh.clicked.connect(lambda: self.folder and self.scan_folder.emit(self.folder))
+        row.addWidget(self.search, 1)
+        row.addWidget(self.hits_only)
+        row.addWidget(refresh)
+        files_layout.addLayout(row)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(COLUMNS)
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setStyleSheet("QTreeWidget::item { padding: 9px 5px; }")
         self.tree.setSortingEnabled(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         header = self.tree.header()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
-        for i, width in enumerate((300, 200, 100, 150)):
+        for i, width in enumerate((180, 125, 87, 139, 169)):
             self.tree.setColumnWidth(i, width)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
-        self.tabs.addTab(self.tree, "Файлы и папки")
+        files_layout.addWidget(self.tree, 1)
+        footer = QHBoxLayout()
+        footer.addWidget(cards.label("Двойной щелчок открывает файл в анализаторе или переходит в папку.",
+                                     "hint", True), 1)
+        self.btn_analyze = cards.button("Открыть в анализаторе", "search")
+        self.btn_analyze.setEnabled(False)
+        self.btn_analyze.clicked.connect(self._analyze_selection)
+        self.tree.itemSelectionChanged.connect(self._selection_changed)
+        footer.addWidget(self.btn_analyze)
+        files_layout.addLayout(footer)
+        self.tabs.addTab(results, "Файлы и папки")
 
         self.props_tree = QTreeWidget()
         self.props_tree.setHeaderLabels(["Свойство", "Значение"])
         self.props_tree.setRootIsDecorated(False)
         self.props_tree.setColumnWidth(0, 200)
         self.tabs.addTab(self.props_tree, "Свойства")
-        layout.addWidget(self.tabs, 1)
-        layout.addWidget(QLabel("Двойной щелчок: папка открывается здесь, файл анализируется "
-                                "подробно. Правая кнопка мыши: действия с файлом или папкой."))
+        box.addWidget(self.tabs, 1)
+        self.search.textChanged.connect(self._filter)
+        self.hits_only.toggled.connect(self._filter)
+
+    def _selection_changed(self):
+        items = self.tree.selectedItems()
+        self.btn_analyze.setEnabled(len(items) == 1 and not items[0].isHidden()
+                                    and not items[0].data(0, IS_DIR_ROLE))
+
+    def _analyze_selection(self):
+        items = self.tree.selectedItems()
+        if len(items) == 1 and not items[0].isHidden() and not items[0].data(0, IS_DIR_ROLE):
+            self.scan_file.emit(items[0].data(0, PATH_ROLE))
+
+    def _filter_item(self, item):
+        query = self.search.text().strip().casefold()
+        hit = item.data(0, LEVEL_ROLE) in ("threat", "suspicious")
+        hidden = (self.hits_only.isChecked() and not hit) or (
+            bool(query) and not any(query in item.text(i).casefold() for i in (0, 4, 5)))
+        if hidden and item.isSelected():
+            item.setSelected(False)
+        item.setHidden(hidden)
+
+    def _filter(self):
+        for item in self._items.values():
+            self._filter_item(item)
+        self._selection_changed()
 
     # ---------- загрузка папки ----------
     def set_folder(self, folder: str) -> None:
@@ -190,6 +247,13 @@ class FolderView(QWidget):
         self._big = 0  # вложенных папок тяжелее DIR_LIMIT
         self._walk_errors = 0
         self._failed = False
+        self._started = time.monotonic()
+        if self.folder != os.path.abspath(folder):
+            self.search.clear()
+            self.hits_only.setChecked(False)
+        self.tabs.setCurrentIndex(0)
+        self.banner.hide()
+        self.count_label.setText("")
         self.folder = os.path.abspath(folder)
         self.tree.setSortingEnabled(False)
         self.tree.clear()
@@ -219,6 +283,7 @@ class FolderView(QWidget):
             item.setData(2, SORT_ROLE, -1 if is_dir else st.st_size)
             item.setData(3, SORT_ROLE, st.st_mtime)
             item.setToolTip(0, entry.path)
+            item.setIcon(0, icon("folder" if is_dir else "file"))
             self.tree.addTopLevelItem(item)
             self._items[entry.path] = item
             if is_dir:
@@ -231,9 +296,9 @@ class FolderView(QWidget):
                 files.append(entry.path)
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-        self.summary.setStyleSheet("padding: 8px; border-radius: 6px; font-size: 11pt;")
-        self.summary.setText("")
-        self.summary.hide()
+        self.count_label.setText(f"Объектов: {len(self._items)}")
+        if self.search.text() or self.hits_only.isChecked():
+            self._filter()
         self._done, self._total, self._dirs_pending = 0, len(files), len(dirs)
         self._update_progress()
         self.progress.show()
@@ -360,11 +425,11 @@ class FolderView(QWidget):
             self.bridge.props.emit(request, rows)
 
     def _paint(self, item, level: str) -> None:
-        rgb = COLORS.get(level)
-        if rgb:
-            for col in range(len(COLUMNS)):
-                item.setBackground(col, QBrush(QColor(*rgb)))
-                item.setForeground(col, QBrush(text_color(rgb)))
+        item.setData(0, LEVEL_ROLE, level)
+        if level in COLORS:
+            item.setForeground(4, QColor(COLORS[level]))
+        if self.search.text() or self.hits_only.isChecked():
+            self._filter_item(item)
 
     def _update_progress(self) -> None:
         bar = self.progress
@@ -421,6 +486,8 @@ class FolderView(QWidget):
             return
         item.setText(4, text)
         item.setToolTip(4, tip or text)
+        item.setText(5, tip.splitlines()[0] if tip else "")
+        item.setToolTip(5, tip)
         self._paint(item, level)
 
     def _on_checked(self, request: int, batch) -> None:
@@ -432,8 +499,11 @@ class FolderView(QWidget):
             item = self._items.get(path)
             if item is None:
                 continue
-            item.setText(4, text)
+            result, _, detail = text.partition(": ")
+            item.setText(4, result if detail else text)
+            item.setText(5, detail)
             item.setToolTip(4, text)
+            item.setToolTip(5, detail)
             if level in ("threat", "suspicious"):
                 self._found.append(f"{path}: {text}")
             self._paint(item, level)
@@ -443,22 +513,23 @@ class FolderView(QWidget):
         if request != self._request:
             return
         self.progress.hide()
-        self.summary.show()
+        self.banner.show()
         self._failed = bool(failure)
         if failure:
             for item in self._items.values():
                 item.setText(4, "Не проверено")
                 item.setToolTip(4, failure)
+                item.setText(5, failure)
                 self._paint(item, "error")
         incomplete = bool(failure or errors or self._walk_errors or self._big)
         if threats:
-            rgb, text = COLORS["threat"], f"Найдено угроз: {threats}, подозрительных: {suspicious}"
+            state, text = "bad", f"Найдено угроз: {threats}, подозрительных: {suspicious}"
         elif suspicious:
-            rgb, text = COLORS["suspicious"], f"Подозрительных файлов: {suspicious}"
+            state, text = "warn", f"Подозрительных файлов: {suspicious}"
         elif incomplete:
-            rgb, text = COLORS["error"], ""
+            state, text = "warn", ""
         else:
-            rgb, text = (170, 230, 170), "Угроз не найдено"
+            state, text = "good", "Угроз не найдено"
         if incomplete:
             text = (text + ". " if text else "") + "Проверка неполная"
             if failure:
@@ -471,10 +542,12 @@ class FolderView(QWidget):
                     text += f", недоступных объектов или папок: {self._walk_errors}"
                 if self._big:
                     text += f". Пропущено папок тяжелее {LIMIT_TEXT}: {self._big}"
-        self.summary.setStyleSheet(
-            f"padding: 8px; border-radius: 6px; font-size: 11pt; font-weight: 600; "
-            f"background: rgb{rgb}; color: {text_color(rgb).name()};")
-        self.summary.setText(f"{self.folder}: {text}.")
+        duration = time.monotonic() - self._started
+        title = "Проверка папки не завершена" if incomplete else "Проверка папки завершена"
+        self.banner.set_state(title, f"{text}. Обработано: {self._done} за {duration:.1f} с.",
+                              state, "check" if state == "good" else "warning")
+        if self.search.text() or self.hits_only.isChecked():
+            self._filter()
         from recovery import activity
         activity.record("scan_folder", f"{self.folder}: {text}",
                         found=self._found + self._found_extra)
@@ -498,7 +571,7 @@ class FolderView(QWidget):
     # ---------- действия ----------
     def _selected(self) -> list[tuple[str, bool]]:
         return [(it.data(0, PATH_ROLE), bool(it.data(0, IS_DIR_ROLE)))
-                for it in self.tree.selectedItems()]
+                for it in self.tree.selectedItems() if not it.isHidden()]
 
     def _double_clicked(self, item, _column) -> None:
         path = item.data(0, PATH_ROLE)

@@ -5,6 +5,7 @@ YEAR = 2026
 AUTHOR = "VovanNBit"
 ORGANIZATION = ""
 REPO_URL = "https://github.com/VovanNBit/StretchBIT_AV"
+SUPPORT_URL = ""  # Ссылка на страницу поддержки автора (https://…)
 RELEASES_URL = REPO_URL + "/releases"
 
 THESIS = ("Разработка и исследование системы обнаружения вредоносного программного "

@@ -1,15 +1,16 @@
 """Страница «Сканирование папки/файла»: файл анализируется подробно, папка — списком
-своих файлов и папок (без вложенных)."""
+своих файлов и папок."""
 import os
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QStackedWidget, QVBoxLayout,
+    QFileDialog, QFrame, QHBoxLayout, QLineEdit, QStackedWidget, QVBoxLayout,
     QWidget,
 )
 
 from analyzer.folderview import FolderView
 from analyzer.window import FileView
+from ui import cards
 
 
 def _folder_done(*_):
@@ -33,36 +34,43 @@ class ScanPage(QWidget):
         super().__init__()
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        title = QLabel("Сканирование папки/файла")
-        title.setStyleSheet("font-size: 20pt; font-weight: 600;")
-        layout.addWidget(title)
-
+        layout.setContentsMargins(20, 12, 20, 16)
+        layout.setSpacing(12)
+        top = QWidget()
+        head = cards.layout(top, "Сканирование папки/файла")
+        head.setContentsMargins(0, 0, 0, 0)
+        frame, controls, _ = cards.card("Объект проверки", "Вручную")
         row = QHBoxLayout()
-        self.btn_up = QPushButton("↑")
+        row.setSpacing(10)
+        self.btn_up = cards.button("", "up")
         self.btn_up.setFixedWidth(36)
-        self.btn_up.setToolTip("На уровень выше (к папке, где лежит файл или папка)")
+        self.btn_up.setToolTip("На уровень выше")
+        self.btn_up.setAccessibleName("На уровень выше")
         self.btn_up.clicked.connect(self.go_up)
         self.path_edit = QLineEdit()
-        self.path_edit.setAcceptDrops(False)  # перетаскивание принимает вся страница
-        self.path_edit.setPlaceholderText("Путь к файлу или папке, или перетащите их сюда")
+        self.path_edit.setAcceptDrops(False)
+        self.path_edit.setClearButtonEnabled(True)
+        self.path_edit.setPlaceholderText("Укажите путь или перетащите файл или папку сюда")
         self.path_edit.returnPressed.connect(self.scan_clicked)
-        btn_file = QPushButton("Файл...")
+        btn_file = cards.button("Файл…", "file")
         btn_file.clicked.connect(self.choose_file)
-        btn_folder = QPushButton("Папка...")
+        btn_folder = cards.button("Папка…", "folder")
         btn_folder.clicked.connect(self.choose_folder)
-        self.btn_scan = QPushButton("Сканировать")
+        self.btn_scan = cards.button("Сканировать", primary=True)
+        self.btn_scan.setMinimumWidth(138)
         self.btn_scan.clicked.connect(self.scan_clicked)
         for w in (self.btn_up, self.path_edit, btn_file, btn_folder, self.btn_scan):
             row.addWidget(w, 1 if w is self.path_edit else 0)
-        layout.addLayout(row)
-
+        controls.addLayout(row)
+        controls.addWidget(cards.label("Файлы проверяются без запуска. Вложенные папки можно открыть отдельно.",
+                                       "hint", True))
+        head.addWidget(frame)
+        layout.addWidget(top)
         self.stack = QStackedWidget()
-        hint = QLabel("Выберите файл или папку.\n\nФайл: подробный статический анализ "
-                      "(файл не запускается).\nПапка: проверка всех файлов в ней, вложенные "
-                      "папки не затрагиваются.")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setWordWrap(True)
+        hint = self._start_view()
+        for control in (self.btn_up, btn_file, btn_folder):
+            control.hide()
+            self.stack.currentChanged.connect(lambda index, w=control: w.setVisible(index != 0))
         self.file_view = FileView()
         self.folder_view = FolderView()
         for w in (hint, self.file_view, self.folder_view):
@@ -80,6 +88,44 @@ class ScanPage(QWidget):
         self.file_view.busy_changed.connect(lambda busy: self.btn_scan.setEnabled(not busy))
         self._current: str | None = None
         self.btn_up.setEnabled(False)
+
+    def _start_view(self):
+        start = QWidget()
+        body = cards.layout(start)
+        body.setContentsMargins(0, 0, 0, 0)
+        choices = QHBoxLayout()
+        choices.setSpacing(14)
+        for title, picture, name, desc, text, slot in (
+                ("Проверка файла", "file", "Подробный анализ одного файла",
+                 "Посмотрите цифровую подпись, хэши, строки и структуру файла. Для программ доступна декомпиляция.",
+                 "Выбрать файл…", self.choose_file),
+                ("Проверка папки", "folder", "Результаты по каждому файлу",
+                 "Проверьте содержимое папки одним действием. Для подробного анализа откройте нужную строку в списке.",
+                 "Выбрать папку…", self.choose_folder)):
+            frame, box, _ = cards.card(title)
+            box.setSpacing(16)
+            frame.setMinimumHeight(245)
+            box.addWidget(cards.glyph(picture, 34))
+            box.addWidget(cards.label(name, "cardTitle", True))
+            box.addWidget(cards.label(desc, "desc", True))
+            box.addStretch()
+            button = cards.button(text, picture)
+            button.setMinimumWidth(145)
+            button.clicked.connect(slot)
+            box.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+            choices.addWidget(frame, 1)
+        body.addLayout(choices)
+        drop = QFrame()
+        drop.setProperty("drop", True)
+        box = QVBoxLayout(drop)
+        box.setSpacing(10)
+        box.addStretch()
+        for w in (cards.glyph("scan", 42), cards.label("Перетащите файл или папку в это окно", "number"),
+                  cards.label("Проверка начнётся автоматически.", "hint")):
+            box.addWidget(w, 0, Qt.AlignmentFlag.AlignCenter)
+        box.addStretch()
+        body.addWidget(drop, 1)
+        return start
 
     # ---------- выбор ----------
     def choose_file(self) -> None:

@@ -4,11 +4,9 @@ MainWindow (gui.py)."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
+    QComboBox, QHBoxLayout, QHeaderView,
     QMenu,
     QMessageBox,
-    QPushButton,
     QTabWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -18,7 +16,7 @@ from PySide6.QtWidgets import (
 from networkmonitor.connections import LEVEL_TEXT, terminate_process
 from networkmonitor.netmon import NetworkMonitor
 from recovery import activity
-from ui import access, settings as cfg
+from ui import access, cards, settings as cfg
 from ui.widgets import make_table
 from mainwindow.common import NETFEEDS_DIR, RULES_DIR, SIGNATURES
 
@@ -31,34 +29,85 @@ class NetworkMixin:
 
     def _build_network_tab(self) -> QWidget:
         tab = QWidget()
-        layout = QVBoxLayout(tab)
-
-        row = QHBoxLayout()
-        self.net_btn = QPushButton("Включить мониторинг сети")
+        layout = cards.layout(tab, "Сеть")
+        self.net_btn = cards.button("Включить мониторинг")
         self.net_btn.clicked.connect(self.toggle_network)
-        kill_btn = QPushButton("Завершить процесс")
-        kill_btn.clicked.connect(self.kill_selected_process)
-        clear_btn = QPushButton("Очистить")
+        self.net_banner = cards.Banner(self.net_btn)
+        self.net_status = self.net_banner.detail
+        layout.addWidget(self.net_banner)
+        self._net_sub = {}
+        self._net_counts = {"DNS": 0, "TLS": 0}
+        self._net_metrics = {}
+        sources = QHBoxLayout()
+        sources.setSpacing(14)
+        for key, title, caption, picture in (("DNS", "DNS-запросы", "Запросов за сеанс", "pulse"),
+                                              ("TLS", "Соединения TLS", "Соединений за сеанс", "lock")):
+            badge = cards.label("", "badge")
+            frame, box, _ = cards.card(title, badge)
+            hint = cards.label("", "hint", True)
+            box.addWidget(hint)
+            row = QHBoxLayout()
+            row.addWidget(cards.glyph(picture, 18))
+            row.addWidget(cards.label(caption, "body"))
+            row.addStretch()
+            total = cards.label("0", "number")
+            row.addWidget(total)
+            box.addLayout(row)
+            self._net_metrics[key] = badge, hint, total
+            sources.addWidget(frame, 1)
+        layout.addLayout(sources)
+        self._network_state("Мониторинг сети выключен", "Включите мониторинг для наблюдения за подключениями.",
+                            "warn")
+        self.net_count = cards.label("Оповещений: 0", "badge")
+        frame, box, _ = cards.card("Сетевая активность", self.net_count)
+        layout.addWidget(frame, 1)
+        alerts = QWidget()
+        area = QVBoxLayout(alerts)
+        area.setContentsMargins(0, 12, 0, 0)
+        area.setSpacing(12)
+        row = QHBoxLayout()
+        self.net_search = cards.search("Поиск по процессу, адресу или правилу")
+        self.net_level = QComboBox()
+        self.net_level.addItem("Все уровни", "")
+        for level in ("warning", "critical"):
+            self.net_level.addItem(LEVEL_TEXT[level], level)
+        self.net_search.textChanged.connect(self._filter_alerts)
+        self.net_level.currentIndexChanged.connect(self._filter_alerts)
+        clear_btn = cards.button("Очистить список")
         clear_btn.clicked.connect(self.clear_net_alerts)
-        for w in (self.net_btn, kill_btn, clear_btn):
-            row.addWidget(w)
-        row.addStretch()
-        layout.addLayout(row)
-
-        self.net_status = QLabel("Мониторинг сети выключен")
-        layout.addWidget(self.net_status)
-        self.net_substatus = QLabel("")  # состояние DNS (ETW) и TLS (WinDivert)
-        self.net_substatus.setWordWrap(True)
-        self._net_sub: dict[str, str] = {}
-        layout.addWidget(self.net_substatus)
-
+        row.addWidget(self.net_search, 1)
+        row.addWidget(self.net_level)
+        row.addWidget(clear_btn)
+        area.addLayout(row)
         self.net_table = make_table(self.NET_COLUMNS)
+        metrics = self.net_table.fontMetrics()
+        for col, sample in ((0, "00:00:00"), (1, max(LEVEL_TEXT.values(), key=metrics.horizontalAdvance))):
+            self.net_table.setColumnWidth(col, max(self.NET_COLUMNS[col][1], metrics.horizontalAdvance(sample) + 24))
+        header = self.net_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self.net_table.setMinimumHeight(155)
+        self.net_table.setAlternatingRowColors(True)
+        self.net_table.setShowGrid(False)
+        self.net_table.verticalHeader().setDefaultSectionSize(43)
+        self.net_table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.net_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.net_table.customContextMenuRequested.connect(self._net_alert_menu)
+        self.net_table.itemSelectionChanged.connect(self._alert_selection)
+        area.addWidget(self.net_table, 1)
+        footer = QHBoxLayout()
+        self.net_hint = cards.label("", "hint", True)
+        self.kill_btn = cards.button("Завершить процесс")
+        self.kill_btn.clicked.connect(self.kill_selected_process)
+        footer.addWidget(self.net_hint, 1)
+        footer.addWidget(self.kill_btn)
+        area.addLayout(footer)
+        self._alert_selection()
 
         from networkmonitor.panels import BeaconPanel, BlockPanel, DnsPanel, TlsPanel, NetBridgeSignals
         self.net_tabs = QTabWidget()
-        self.net_tabs.addTab(self.net_table, "Оповещения")
+        self.net_tabs.addTab(alerts, "Оповещения")
         self.dns_panel = DnsPanel(lambda domain: self.net_monitor.addresses_of(domain)
                                   if self.net_monitor else [])
         self.tls_panel = TlsPanel()
@@ -73,8 +122,45 @@ class NetworkMixin:
         self.net_tabs.currentChanged.connect(self._on_net_tab_changed)
         self._net_block_bridge = NetBridgeSignals()
         self._net_block_bridge.done.connect(self._on_net_blocked)
-        layout.addWidget(self.net_tabs, 1)
+        box.addWidget(self.net_tabs, 1)
         return tab
+
+    def _network_state(self, title, details, state):
+        self.net_banner.set_state(title, details, state, "globe")
+        for key, (badge, hint, _) in self._net_metrics.items():
+            status = self._net_sub.get(key, "")
+            badge.setText("ETW" if key == "DNS" and "видны через ETW" in status else
+                          "Кэш DNS" if "читается кэш" in status else
+                          "WinDivert" if key == "TLS" and "WinDivert," in status else key)
+            hint.setText(status.removeprefix(key + ": ") or
+                         ("Какие домены запрашивают программы на компьютере." if key == "DNS"
+                          else "Имена сайтов из SNI и отпечатки подключений JA3."))
+
+    def _count_network_event(self, key):
+        self._net_counts[key] += 1
+        self._net_metrics[key][2].setText(f"{self._net_counts[key]:,}".replace(",", " "))
+
+    def _alert_selection(self):
+        row = self.net_table.currentRow()
+        alert = (self.net_alerts[row] if 0 <= row < len(self.net_alerts) and not self.net_table.isRowHidden(row)
+                 and self.net_table.selectionModel().isRowSelected(row) else None)
+        self.kill_btn.setEnabled(bool(alert and alert.pid))
+        self.net_hint.setText((f"Выбран {alert.name} · PID {alert.pid}. " if alert else "")
+                              + "Дополнительные действия доступны по правому клику.")
+
+    def _filter_alerts(self):
+        query, level = self.net_search.text().strip().casefold(), self.net_level.currentData()
+        shown = 0
+        for row, alert in enumerate(self.net_alerts):
+            match = (not level or level == alert.level) and (
+                not query or query in f"{alert.name} {alert.pid} {alert.remote} {alert.rule} {alert.detail}".casefold())
+            self.net_table.setRowHidden(row, not match)
+            shown += match
+        if self.net_table.currentRow() >= 0 and self.net_table.isRowHidden(self.net_table.currentRow()):
+            self.net_table.setCurrentCell(-1, -1)
+        total = len(self.net_alerts)
+        self.net_count.setText(f"Оповещений: {total}" if shown == total else f"Показано {shown} из {total}")
+        self._alert_selection()
 
     def _on_net_tab_changed(self, index: int):
         if self.net_tabs.widget(index) is self.block_panel:
@@ -176,18 +262,17 @@ class NetworkMixin:
         )
         self.net_monitor = monitor
         self.net_monitor.start()
-        self.net_btn.setText("Выключить мониторинг сети")
-        self.net_status.setText("Запускаю...")
+        self.net_btn.setText("Выключить мониторинг")
+        self._network_state("Запуск мониторинга сети", "Загружаю базы…", "info")
         self._apply_off_locks()
         self.refresh_dashboard()
 
     def _net_stopped(self):
         self.net_monitor = None
         self.net_btn.setEnabled(True)
-        self.net_btn.setText("Включить мониторинг сети")
-        self.net_status.setText("Мониторинг сети выключен")
-        self._net_sub = {}
-        self.net_substatus.setText("")
+        self.net_btn.setText("Включить мониторинг")
+        self._net_sub.clear()
+        self._network_state("Мониторинг сети выключен", "Наблюдение за подключениями остановлено.", "warn")
         self._apply_off_locks()
         self.refresh_dashboard()
 
@@ -197,20 +282,25 @@ class NetworkMixin:
             if source is not self.net_monitor or getattr(self, "_service_handoff", False):
                 return
         if kind == "status":
-            self.net_status.setText(payload)
+            running = payload.startswith("Мониторинг сети включён")
+            self._network_state("Мониторинг сети включён" if running else "Мониторинг сети",
+                                payload.removeprefix("Мониторинг сети включён. "), "good" if running else "info")
         elif kind == "error":
-            self.net_status.setText(f"Ошибка: {payload}")
+            self._network_state("Ошибка мониторинга сети", payload, "bad")
         elif kind == "stopped":
             self._net_stopped()
         elif kind == "alert":
             self._add_net_alert(payload)
         elif kind == "substatus":
             self._net_sub[payload.split(":", 1)[0]] = payload
-            self.net_substatus.setText("\n".join(self._net_sub.values()))
+            self._network_state(self.net_banner.title.text(), self.net_status.text(),
+                                self.net_banner.property("banner"))
         elif kind == "dns":
             self.dns_panel.add(payload)
+            self._count_network_event("DNS")
         elif kind == "tls":
             self.tls_panel.add(payload)
+            self._count_network_event("TLS")
         elif kind == "beacon":
             self.beacon_panel.add(payload)
 
@@ -221,21 +311,27 @@ class NetworkMixin:
         self.net_table.insertRow(row)
         values = [a.time, LEVEL_TEXT.get(a.level, a.level), a.name, str(a.pid),
                   a.remote, a.rule, a.detail]
-        color = QColor("red") if a.level == "critical" else QColor("darkorange")
+        color = QColor("#e35b55" if a.level == "critical" else "#db9328")
         for col, text in enumerate(values):
             item = QTableWidgetItem(text)
-            item.setForeground(QBrush(color))
+            if col == 1:
+                item.setForeground(QBrush(color))
             self.net_table.setItem(row, col, item)
         self.net_alerts.append(a)
         if len(self.net_alerts) > 500:  # таблица и список обрезаются синхронно
-            self.net_table.removeRow(0)
             self.net_alerts.pop(0)
+            self.net_table.removeRow(0)
+        if self.net_search.text() or self.net_level.currentData():
+            self._filter_alerts()
+        else:
+            self.net_count.setText(f"Оповещений: {len(self.net_alerts)}")
         self.net_table.scrollToBottom()
         self.statusBar().showMessage(f"[Сеть] {a.name}: {a.detail}")
 
     def kill_selected_process(self):
         row = self.net_table.currentRow()
-        if row < 0 or row >= len(self.net_alerts):
+        if (row < 0 or row >= len(self.net_alerts) or self.net_table.isRowHidden(row)
+                or not self.net_table.selectionModel().isRowSelected(row)):
             QMessageBox.information(self, "Сеть", "Сначала выберите строку в списке")
             return
         alert = self.net_alerts[row]
@@ -251,6 +347,7 @@ class NetworkMixin:
     def clear_net_alerts(self):
         self.net_table.setRowCount(0)
         self.net_alerts.clear()
+        self._filter_alerts()
 
     def start_vpn_on_launch(self):
         """Прокси, оставшийся после сбоя, возвращается; VPN подключается, если включено

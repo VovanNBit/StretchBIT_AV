@@ -1,0 +1,263 @@
+"""Проверки страниц главного окна без запуска служб и системных действий."""
+import os
+import threading
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPushButton
+
+import appinfo
+from ui import access, pages, settings, theme
+from ui.protect_journal import ProtectJournalPage
+from recovery import threatlog
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def preferences(app, monkeypatch):
+    monkeypatch.setattr(settings, "autostart_gui_enabled", lambda: False)
+    monkeypatch.setattr("scanner.cpucores.efficiency_cpus", lambda: [])
+    monkeypatch.setattr("scanner.cpucores.describe", lambda: "CPU")
+    monkeypatch.setattr(settings, "set_", Mock())
+    return pages.SettingsPage()
+
+
+def test_dashboard_status_actions_and_locks(app):
+    page = pages.DashboardPage()
+    info = dict(protection=True, network=True, quarantine=1, whitelist=0, last_scan="",
+                db_updated=time.time(), events=[("10:30", "Событие", "warning")])
+    page.refresh(info)
+    assert page.hero.property("banner") == "good" and page.events.item(0, 2).text() == "Событие"
+    page.refresh({**info, "db_updated": 0, "events": []})
+    assert page.hero.property("banner") == "warn" and not page.events.rowCount()
+    page.refresh({**info, "protection": False})
+    assert page.hero.property("banner") == "bad"
+    opened = []
+    page.open_journal.connect(lambda: opened.append("journal"))
+    for name in ("btnAllEvents", "btnOpenJournal"):
+        page.findChild(QPushButton, name).click()
+    assert opened == ["journal", "journal"]
+    page.set_button_visible("btnOpenJournal", False)
+    assert all(page.findChild(QPushButton, n).isHidden() for n in ("btnAllEvents", "btnOpenJournal"))
+
+
+def test_tool_search_keeps_gate_and_original_handler(app, monkeypatch):
+    window = SimpleNamespace(tool_blocked=Mock(return_value=True))
+    handler = Mock()
+    monkeypatch.setitem(pages.HANDLERS, "btnDrivers", handler)
+    monkeypatch.setattr(access, "allowed", lambda name: name != "btnDrivers")
+    page = pages.ToolsPage(window)
+    assert set(page.TILES) == set(access.TOOL_LOCKS)
+    page.search.setText("  loldrivers  ")
+    visible = [key for key in page.TILES if not page.findChild(QPushButton, key).isHidden()]
+    assert visible == ["btnDrivers"]
+    drivers = page.findChild(QPushButton, "btnDrivers")
+    assert not page._locks["btnDrivers"].isHidden() and drivers.toolTip() == access.LOCKED_TIP
+    drivers.click()
+    window.tool_blocked.assert_called_once_with("btnDrivers")
+    handler.assert_not_called()
+    monkeypatch.setattr(access, "allowed", lambda name: True)
+    page.apply_access()
+    assert page._locks["btnDrivers"].isHidden()
+    drivers.click()
+    handler.assert_called_once_with(window)
+    page.search.setText("нет такого инструмента")
+    assert not page._label("hintEmpty").isHidden()
+    page.search.clear()
+    assert all(not page.findChild(QPushButton, key).isHidden() for key in page.TILES)
+
+
+def test_themes_and_loading_settings_do_not_rewrite_preferences(preferences):
+    page = preferences
+    page.load_values()
+    settings.set_.assert_not_called()
+    for i, (_, title) in enumerate(theme.THEMES):
+        page.theme_picker.group.button(i).click()
+        assert page.theme_picker.group.checkedId() == i == page.cmb_theme.currentIndex()
+        assert page._label("badgeTheme").text() == title
+    settings.set_.assert_called_with("general/theme", theme.THEME_IDS[-1])
+
+
+def test_settings_switch_back_reopen_and_expiry(preferences, monkeypatch):
+    page = preferences
+    requested = Mock()
+    page.advanced_requested.connect(requested)
+    page.btn_advanced.click()
+    requested.assert_called_once()
+    assert page.admin_panel.isHidden()
+    monkeypatch.setattr(access, "temporary", lambda key: key == "settings")
+    page.set_debug(True)
+    page._more_locks.click()
+    page._more_settings.click()
+    assert all(not box.isHidden() for box in page.locks.values()) and not page._more_scan.isHidden()
+    page.btn_general.click()
+    assert page.admin_panel.isHidden() and not page.general_panel.isHidden()
+    page.btn_advanced.click()
+    assert not page.admin_panel.isHidden()
+    requested.assert_called_once()
+    page.set_debug(False)
+    assert page.admin_panel.isHidden() and page.group_locks.isHidden()
+
+
+def test_reset_rechecks_access_after_confirmation(preferences, monkeypatch):
+    reset = Mock()
+    monkeypatch.setattr(settings, "reset", reset)
+    monkeypatch.setattr(settings, "set_autostart", Mock())
+    monkeypatch.setattr(QMessageBox, "question", Mock(return_value=QMessageBox.StandardButton.Yes))
+    preferences.btn_reset.click()
+    QMessageBox.question.assert_not_called()
+    preferences.set_debug(True)
+    preferences.btn_general.click()
+    monkeypatch.setattr(access, "temporary", Mock(side_effect=[True, False]))
+    preferences.btn_reset.click()
+    QMessageBox.question.assert_called_once()
+    reset.assert_not_called()
+    settings.set_autostart.assert_not_called()
+
+
+@pytest.mark.parametrize("url", ["", "http://example.org", "file:///C:/test", "https://", "https://user@example.org"])
+def test_support_rejects_missing_or_unsafe_link(app, monkeypatch, url):
+    monkeypatch.setattr(appinfo, "SUPPORT_URL", url)
+    monkeypatch.setattr(pages.QDesktopServices, "openUrl", Mock())
+    monkeypatch.setattr(pages.QToolTip, "showText", Mock())
+    page = pages.AboutPage()
+    page.support.click()
+    pages.QDesktopServices.openUrl.assert_not_called()
+    pages.QToolTip.showText.assert_called_once()
+
+
+def test_support_opens_only_configured_page_and_handles_failure(app, monkeypatch):
+    url = "https://example.org/support?app=StretchBIT"
+    monkeypatch.setattr(appinfo, "SUPPORT_URL", " " + url + " ")
+    monkeypatch.setattr(pages.QDesktopServices, "openUrl", Mock(side_effect=[True, False]))
+    monkeypatch.setattr(pages.QToolTip, "showText", Mock())
+    page = pages.AboutPage()
+    page.support.click()
+    assert pages.QDesktopServices.openUrl.call_args.args[0].toString() == url
+    pages.QToolTip.showText.assert_not_called()
+    page.support.click()
+    pages.QToolTip.showText.assert_called_once()
+
+
+def test_journal_filters_keep_actions_on_visible_current_records(app, monkeypatch, tmp_path):
+    records = [dict(id=str(n), time="2026-03-01T10:00", path=str(tmp_path / folder / "demo.bin"),
+                    text="Проверка", level="suspicious", status=status)
+               for n, (folder, status) in enumerate([("dir", threatlog.FOUND), ("dir2", threatlog.QUARANTINED),
+                                                     ("dir", threatlog.DISMISSED)])]
+    monkeypatch.setattr(threatlog, "merged", lambda done: records if done else records[:2])
+    monkeypatch.setattr(threatlog, "exists", lambda path: True)
+    page = ProtectJournalPage()
+    opened = []
+    page.analyze.connect(opened.append)
+    page.tree.selectAll()
+    assert len(page._selected()) == 2 and page.open_file.isHidden()
+    page.show_folder(str(tmp_path / "dir"), "Итог")
+    assert page._selected() == [records[0]] and not page.scan_summary.isHidden()
+    assert page.file_actions["restore"].isHidden()
+    page.open_file.click()
+    assert opened == [records[0]["path"]]
+    records[0] = {**records[0], "status": threatlog.QUARANTINED}
+    page.open_file.click()
+    assert len(opened) == 1
+    page.search.clear()
+    assert page.scan_summary.isHidden() and page._selected() == [records[0]]
+    page.history_cb.setChecked(True)
+    page.state_filter.setCurrentIndex(page.state_filter.findData(threatlog.DISMISSED))
+    page.tree.topLevelItem(2).setSelected(True)
+    assert page._selected() == [records[2]] and page.file_actions["delete"].isHidden()
+    page.history_cb.setChecked(False)
+    assert page.selection_card.isHidden() and not page._selected() and page.state_filter.currentIndex() == 0
+
+
+def test_scan_start_folder_and_hidden_selection(app, tmp_path, monkeypatch):
+    from analyzer.scanpage import ScanPage
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monkeypatch.setattr("diag.features.begin", Mock())
+    monkeypatch.setattr("diag.features.end_if_active", Mock())
+    monkeypatch.setattr("scanner.pool.get_pool", lambda: SimpleNamespace(cores_text=lambda: "тест"))
+    monkeypatch.setattr("recovery.activity.record", Mock())
+    paths = [tmp_path / "a.exe", tmp_path / "b.pdf"]
+    for path in paths:
+        path.touch()
+    scan = ScanPage()
+    assert scan.btn_up.isHidden()
+    scan.path_edit.setText(str(tmp_path))
+    scan.btn_scan.click()
+    page = scan.folder_view
+    assert scan.stack.currentWidget() is page and not scan.btn_up.isHidden()
+    page._on_checked(page._request, [(str(paths[0]), "suspicious", "Проверить: причина"),
+                                     (str(paths[1]), "clean", "Угроз не найдено")])
+    page.tree.setCurrentItem(page._items[str(paths[1])])
+    assert page.btn_analyze.isEnabled()
+    page.hits_only.setChecked(True)
+    assert not page.btn_analyze.isEnabled() and not page._selected()
+    page.search.setText("причина")
+    assert not page._items[str(paths[0])].isHidden()
+    page._on_finished(page._request, 0, 1, 0, "")
+    assert page.banner.property("banner") == "warn"
+    show = Mock()
+    page.journal_requested.connect(show)
+    page.banner.findChild(QPushButton).click()
+    show.assert_called_once_with(str(tmp_path), page.summary.text())
+
+
+def test_network_search_levels_and_reset(app, monkeypatch):
+    from mainwindow.network import NetworkMixin
+
+    class Window(NetworkMixin, QMainWindow):
+        pass
+
+    monkeypatch.setattr("recovery.activity.record", Mock())
+    monkeypatch.setattr("mainwindow.network.terminate_process", Mock())
+    window = Window()
+    window.net_monitor = None
+    window.net_alerts = []
+    window.setCentralWidget(window._build_network_tab())
+    for i, level in enumerate(("warning", "critical")):
+        window.on_net_event("alert", SimpleNamespace(level=level, name=f"app{i}", detail="проверка", pid=i + 1,
+                                                    remote="example.org", exe="", time="10:00", rule="BEACON"))
+    window.net_table.selectRow(0)
+    assert window.kill_btn.isEnabled()
+    window.net_level.setCurrentIndex(window.net_level.findData("critical"))
+    assert not window.kill_btn.isEnabled() and window.net_table.isRowHidden(0)
+    window.net_search.setText("app0")
+    assert window.net_table.isRowHidden(1)
+    window.net_search.clear()
+    window.net_table.selectRow(1)
+    assert "app1" in window.net_hint.text()
+    monkeypatch.setattr(window.dns_panel, "add", Mock())
+    window.on_net_event("dns", object())
+    assert window._net_metrics["DNS"][2].text() == "1"
+    window.clear_net_alerts()
+    assert not window.kill_btn.isEnabled() and not window.net_table.rowCount()
+
+
+def test_testing_filter_does_not_mark_a_hidden_feature(app, monkeypatch):
+    from diag import features, testpanel
+    keys = list(features.FEATURES)[:2]
+    monkeypatch.setattr(features, "runs", lambda: {keys[0]: {"ok": False}, keys[1]: {"ok": True}})
+    monkeypatch.setattr(features, "baseline", lambda: {keys[1]: {"version": "1"}})
+    monkeypatch.setattr(features, "mark_ok", Mock())
+    monkeypatch.setattr(testpanel, "_comment_counts", lambda: dict.fromkeys(features.FEATURES, 0))
+    page = testpanel.TestingPage()
+    page.table.selectRow(0)
+    page.refresh()
+    assert page._selected() == keys[0]
+    page.state_filter.setCurrentText("Исправно")
+    assert page._selected() is None
+    page._mark()
+    features.mark_ok.assert_not_called()
+    page.table.selectRow(1)
+    page.selection_buttons[0].click()
+    features.mark_ok.assert_called_once_with(keys[1])
+    page.search.setText("несуществующий раздел")
+    assert page._selected() is None and not page.selection_buttons[0].isEnabled()
+    page.deleteLater()

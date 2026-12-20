@@ -67,8 +67,8 @@ if _transfer_now():
 
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QLabel, QMainWindow, QMessageBox, QScrollArea, QSystemTrayIcon,
-    QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QLabel, QMainWindow, QMessageBox, QSystemTrayIcon,
+    QVBoxLayout,
 )
 
 from scanner import heuristics, pool as scan_pool, verdict_cache
@@ -86,7 +86,7 @@ from ui.shell import Shell
 from ui.textutil import install_message_box_limits
 from ui.theme import apply_theme
 from ui.tray import TrayIcon, load_app_icon
-from ui import access
+from ui import access, cards
 from ui.debug_mode import ask_password, load_gate
 from recovery import activity
 from ui.single_instance import SingleInstance, instance_token
@@ -236,22 +236,9 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.protect_journal.changed.connect(self._on_protect_journal_changed)
         self.protect_journal.analyze.connect(lambda path: self.open_analyzer(path))
         self.protect_journal.false_positive.connect(lambda path: self.open_false_positives(path))
-        log_page = QWidget()
-        log_layout = QVBoxLayout(log_page)
-        log_layout.setContentsMargins(16, 12, 16, 12)
-        log_title = QLabel(LOG_PAGE)
-        log_title.setStyleSheet("font-size: 20pt; font-weight: 600;")
-        log_layout.addWidget(log_title)
-        self.log_tabs = QTabWidget()
-        self.log_tabs.addTab(self.protect_journal, "Журнал защиты")
-        self.log_tabs.addTab(self.journal_page, "Действия")
-        self.log_tabs.addTab(self.exclusions_page, "Исключения")
-        # Скрытая таблица нужна refresh_whitelist; сохраняем владельца виджета.
-        self._whitelist_tab = self._build_whitelist_tab()
-        self.log_tabs.currentChanged.connect(lambda _: self._refresh_log_tab())
-        log_layout.addWidget(self.log_tabs, 1)
+        log_page = self._build_log_page()
 
-        self.shell.add_page("Главная", self.dashboard)
+        self.shell.add_page("Главная", cards.scroll(self.dashboard))
         self.scan_page = ScanPage()
         self.scan_page.status.connect(self._show_status)
         self.scan_page.quarantine_changed.connect(self.refresh_quarantine)
@@ -259,25 +246,18 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.scan_page.quarantine_changed.connect(self.refresh_dashboard)
         self.scan_page.journal_changed.connect(lambda: self.journal_page.refresh())
         self.scan_page.folder_scanned.connect(self._on_folder_scanned)
-        self.shell.add_page(SCAN_PAGE, self.scan_page)
-        # Прокрутка не даёт карточкам и настройкам обрезаться на небольшом экране.
-        protection_scroll = QScrollArea()
-        protection_scroll.setWidgetResizable(True)
-        protection_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        protection_scroll.setWidget(self._build_protection_tab())
-        self.shell.add_page("Защита", protection_scroll)
-        self.shell.add_page("Сеть", self._build_network_tab())
-        self.shell.add_page(LOG_PAGE, log_page)
-        self.shell.add_page("Инструменты", self.tools_page)
-        settings_scroll = QScrollArea()
-        settings_scroll.setWidgetResizable(True)
-        settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        settings_scroll.setWidget(self.settings_page)
-        self.shell.add_page("Настройки", settings_scroll)
-        self.shell.add_page("О программе", self.about_page)
+        self.scan_page.folder_view.journal_requested.connect(self.show_scan_log)
+        self.shell.add_page(SCAN_PAGE, cards.scroll(self.scan_page))
+        self.shell.add_page("Защита", cards.scroll(self._build_protection_tab()))
+        self.shell.add_page("Сеть", cards.scroll(self._build_network_tab()))
+        self.shell.add_page(LOG_PAGE, cards.scroll(log_page))
+        self.shell.add_page("Инструменты", cards.scroll(self.tools_page))
+        self.shell.add_page("Настройки", cards.scroll(self.settings_page))
+        self.shell.add_page("О программе", cards.scroll(self.about_page))
         # Доступ по паролю — в настройках; страницу отладки показываем только в test-редакции.
         self.settings_page.add_admin_group(self.debug_page.group_access)
-        self.shell.add_page("Отладка", self.debug_page, hidden=True)
+        self.shell.add_page("Отладка", cards.scroll(self.debug_page), hidden=True)
+        self.debug_page.settings_requested.connect(self._show_access_settings)
         self.setCentralWidget(self.shell)
 
         self.debug_mode = False
@@ -314,13 +294,14 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.refresh_dashboard()
 
     def install_test_ui(self):
-        """Тестовая версия: страница «Тестирование» и панель «Исправно / Комментарий» в углу
-        страниц главного окна (окна инструментов получают её сами — testpanel.WindowAttacher)."""
+        """Тестовая версия: страница «Тестирование» и панель «Исправно / Комментарий»
+        под страницами главного окна (окна инструментов получают её сами — testpanel.WindowAttacher)."""
         from diag import testpanel
         self.testing_page = testpanel.TestingPage()
-        self.shell.add_page("Тестирование", self.testing_page)
+        self.shell.add_page("Тестирование", cards.scroll(self.testing_page))
         row = self.shell.nav.currentRow()
-        self.test_panel = testpanel.CornerPanel(self.shell.stack, self.shell._titles[max(row, 0)])
+        self.test_panel = testpanel.CornerPanel(self.shell, self.shell._titles[max(row, 0)], floating=False)
+        self.shell.content.addWidget(self.test_panel, 0, Qt.AlignmentFlag.AlignRight)
         self.shell.page_changed.connect(self.test_panel.set_area)
 
     def _on_page_changed(self, title: str):
@@ -359,6 +340,11 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.session_button.finish()
         self.debug_page.update_password_state()
         self.statusBar().showMessage("Пароль снят. Временные разрешения отозваны.", 8000)
+
+    def _show_access_settings(self):
+        self.shell.show_page("Настройки")
+        if self.debug_mode:
+            self.settings_page.open_admin()
 
     def open_advanced(self):
         """Кнопка в настройках: войти в режим администратора (пароль или UAC) или выйти из него."""

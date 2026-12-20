@@ -13,11 +13,12 @@ import os
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QTreeWidgetItem,
+    QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QMenu, QMessageBox, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from recovery import threatlog
+from ui import cards
 from ui.widgets import make_tree
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -45,42 +46,107 @@ class ProtectJournalPage(QWidget):
         self.debug_mode = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
-        hint = QLabel(
-            "Всё, что нашла защита и проверки дисков. Сильные угрозы защита изолирует "
-            "автоматически. Для файла на месте можно выбрать «Разрешить» без карантина "
-            "(несколько строк — с Ctrl или Shift). Восстановленный файл также попадает в белый список; отменить это "
-            "можно во вкладке «Действия». Двойной щелчок — описание.")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self._records = {}
+        row = QHBoxLayout()
+        self.search = cards.search("Поиск по файлу или описанию")
+        self.state_filter = QComboBox()
+        self.state_filter.addItem("Все состояния")
+        for state in threatlog.OPEN:
+            self.state_filter.addItem(threatlog.STATUS_TEXT[state], state)
+        self.history_cb = QCheckBox("Показывать завершённые")
+        self.history_cb.setToolTip("Удалённые, восстановленные, добавленные в белый список и убранные")
+        row.addWidget(self.search, 1)
+        row.addWidget(self.state_filter)
+        row.addWidget(self.history_cb)
+        layout.addLayout(row)
+        self.scan_summary = cards.label("", "hint", True)
+        self.scan_summary.hide()
+        layout.addWidget(self.scan_summary)
+        self.search.textChanged.connect(self.scan_summary.hide)
         self.tree = make_tree(["Время", "Файл", "Что найдено", "Источник", "Состояние", "Оценка"],
-                              [140, 260, 380, 130, 160, 110])
+                              [144, 155, 240, 125, 125, 105])
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setMinimumHeight(190)
+        self.tree.setStyleSheet("QTreeWidget::item { padding: 9px 6px; }")
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.itemDoubleClicked.connect(lambda item, col: self.describe(item))
         layout.addWidget(self.tree, 1)
 
-        row = QHBoxLayout()
-        for text, handler in (("В карантин", self.quarantine_selected),
-                              ("Разрешить", self.whitelist_selected),
-                              ("Удалить", self.delete_selected),
-                              ("Восстановить из карантина", self.restore_selected),
-                              ("Убрать из списка", self.dismiss_selected),
-                              ("Обновить", self.refresh)):
-            button = QPushButton(text)
-            button.clicked.connect(lambda checked=False, h=handler: h())
-            row.addWidget(button)
-        self.history_cb = QCheckBox("Показывать завершённые")
-        self.history_cb.setToolTip("Удалённые, восстановленные, добавленные в белый список и убранные")
-        self.history_cb.toggled.connect(lambda _: self.refresh())
-        row.addWidget(self.history_cb)
-        row.addStretch()
-        layout.addLayout(row)
+        foot = QHBoxLayout()
+        foot.addWidget(cards.label("Двойной щелчок открывает описание. Несколько строк — Ctrl или Shift.",
+                                   "hint", True), 1)
+        self.summary = cards.label("", "hint")
+        foot.addWidget(self.summary)
+        layout.addLayout(foot)
+        self.count_label = cards.label("", "badge")
+        self.verdict = cards.label("", "badge")
+        self.selection_card, box, header = cards.card("Выбранный файл", self.verdict)
+        self.selection_title = header.itemAt(0).widget()
+        file_row = QHBoxLayout()
+        file_row.addWidget(cards.glyph("file", 24))
+        file_info = QVBoxLayout()
+        self.filename = cards.label("", "value", True)
+        self.path = cards.label("", "hint", True)
+        file_info.addWidget(self.filename)
+        file_info.addWidget(self.path)
+        file_row.addLayout(file_info, 1)
+        self.open_file = cards.button("Открыть в анализаторе", "search")
+        self.open_file.clicked.connect(self._analyze_selected)
+        file_row.addWidget(self.open_file)
+        box.addLayout(file_row)
+        box.addWidget(cards.line())
+        self.hint = cards.label("", "hint", True)
+        box.addWidget(self.hint)
+        actions = QHBoxLayout()
+        self.file_actions = {}
+        for key, text, slot in (("quarantine", "В карантин", self.quarantine_selected),
+                                ("whitelist", "Разрешить", self.whitelist_selected),
+                                ("delete", "Удалить", self.delete_selected),
+                                ("restore", "Восстановить из карантина", self.restore_selected),
+                                ("dismiss", "Убрать из списка", self.dismiss_selected)):
+            if key == "dismiss":
+                actions.addStretch()
+            button = cards.button(text, primary=key == "quarantine")
+            button.clicked.connect(slot)
+            actions.addWidget(button)
+            self.file_actions[key] = button
+        box.addLayout(actions)
+        layout.addWidget(self.selection_card)
+        self.tree.itemSelectionChanged.connect(self._selection_changed)
+        self.search.textChanged.connect(self._filter)
+        self.state_filter.currentIndexChanged.connect(self._filter)
+        self.history_cb.toggled.connect(self._history_changed)
+        self.refresh()
+
+    def show_folder(self, folder, summary):
+        # Проверка папки записывается в отчёт о работе. Здесь показываем её итог
+        # и отдельно фильтруем реальные записи защиты, не создавая новых срабатываний.
+        self.state_filter.setCurrentIndex(0)
+        self.search.setText(os.path.join(os.path.normpath(folder), ""))
+        self.scan_summary.setText(f"{summary} Ниже — записи журнала защиты для этой папки.")
+        self.scan_summary.show()
+
+    def _history_changed(self, on):
+        if on:
+            for state, text in threatlog.STATUS_TEXT.items():
+                if state not in threatlog.OPEN:
+                    self.state_filter.addItem(text, state)
+        else:
+            if self.state_filter.currentIndex() > len(threatlog.OPEN):
+                self.state_filter.setCurrentIndex(0)
+            while self.state_filter.count() > len(threatlog.OPEN) + 1:
+                self.state_filter.removeItem(self.state_filter.count() - 1)
         self.refresh()
 
     # ---------- список ----------
     def refresh(self) -> None:
         self.tree.clear()
+        self._records.clear()
         for r in threatlog.merged(self.history_cb.isChecked()):
+            self._records[r["id"]] = r
             path = r.get("path") or ""
             name = os.path.basename(path) if path else "—"
             count = f" (×{r['count']})" if r.get("count", 1) > 1 else ""
@@ -105,8 +171,69 @@ class ProtectJournalPage(QWidget):
                     item.setForeground(col, QBrush(QColor("gray")))
             self.tree.addTopLevelItem(item)
 
+        self._filter()
+
+    def _filter(self):
+        query = self.search.text().casefold().strip()
+        state = self.state_filter.currentData()
+        shown = found = quarantined = 0
+        for row in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(row)
+            record = self._records[item.data(0, ID_ROLE)]
+            match = not state or record["status"] == state
+            if match and query:
+                match = any(query in (record.get(field) or "").casefold() for field in ("path", "text", "source"))
+            if not match:
+                item.setSelected(False)
+            item.setHidden(not match)
+            if match:
+                shown += 1
+                found += record["status"] == threatlog.FOUND
+                quarantined += record["status"] == threatlog.QUARANTINED
+        self.count_label.setText(f"Записей: {shown}")
+        self.summary.setText(f"В карантине: {quarantined}    Найдено: {found}")
+        self._selection_changed()
+
+    def _selected_ids(self):
+        return [it.data(0, ID_ROLE) for it in self.tree.selectedItems() if not it.isHidden()]
+
+    def _selection_changed(self):
+        selected = [self._records[i] for i in self._selected_ids() if i in self._records]
+        self.selection_card.setVisible(bool(selected))
+        if not selected:
+            return
+        single = len(selected) == 1
+        self.selection_title.setText("Выбранный файл" if single else "Выбранные файлы")
+        path = selected[0].get("path") or ""
+        self.filename.setText((os.path.basename(path) or "—") if single else f"Выбрано: {len(selected)}")
+        self.path.setText(path if single else "Действия применяются к подходящим записям из выделенных.")
+        self.verdict.setVisible(single)
+        kind = finding_kind(selected[0])
+        self.verdict.setText(KIND_TEXT.get(kind, "Проверить"))
+        cards.tone(self.verdict, "bad" if kind == "threat" else "warn")
+        self.open_file.setVisible(single)
+        self.open_file.setEnabled(bool(path) and selected[0]["status"] == threatlog.FOUND)
+        states = {r["status"] for r in selected}
+        found = threatlog.FOUND in states
+        quarantined = threatlog.QUARANTINED in states
+        self.file_actions["quarantine"].setVisible(found)
+        self.file_actions["whitelist"].setVisible(found)
+        self.file_actions["restore"].setVisible(quarantined)
+        self.file_actions["delete"].setVisible(found or quarantined)
+        self.hint.setVisible(found or quarantined)
+        self.hint.setText("Разрешённые и восстановленные файлы попадут в белый список. Отменить можно в «Действиях».")
+
+    def _analyze_selected(self):
+        records = self._selected()
+        if len(records) == 1 and records[0]["status"] == threatlog.FOUND:
+            path = records[0].get("path")
+            if path and threatlog.exists(path):
+                self.analyze.emit(path)
+            else:
+                QMessageBox.information(self, "Анализатор", "Файл больше не доступен по этому пути.")
+
     def _selected(self) -> list[dict]:
-        ids = [it.data(0, ID_ROLE) for it in self.tree.selectedItems()]
+        ids = self._selected_ids()
         records = {r["id"]: r for r in threatlog.merged(True)}
         return [records[i] for i in ids if i in records]
 
