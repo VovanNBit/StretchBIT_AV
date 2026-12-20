@@ -437,6 +437,11 @@ class SettingsPage(_UiPage):
             group.layout().setContentsMargins(16, 12, 16, 12)
         self.group_startup.layout().addStretch()
         self.cmb_scan_mode.setMinimumHeight(36)
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setSingleShot(True)
+        self._theme_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._theme_timer.setInterval(1000)
+        self._theme_timer.timeout.connect(self._apply_theme)
         self.theme_picker = ThemePicker(self.cmb_theme, self._label("badgeTheme"))
         child(ui, QFrame, "cardWindow").layout().insertWidget(1, self.theme_picker)
         self._picture("iconLock", "lock")
@@ -489,8 +494,7 @@ class SettingsPage(_UiPage):
         self.cmb_schedule_period.currentIndexChanged.connect(self._on_schedule_period)
         self.time_schedule.timeChanged.connect(
             lambda t: self._save("schedule/time", t.toString("HH:mm")))
-        self.cmb_theme.currentIndexChanged.connect(
-            lambda i: self._save("general/theme", THEMES[i]) if i >= 0 else None)
+        self.cmb_theme.currentIndexChanged.connect(self._schedule_theme)
         self.spn_threshold.valueChanged.connect(lambda v: self._save("scan/threshold", v))
         self.spn_workers.valueChanged.connect(lambda v: self._save("scan/workers", v))
         self.spn_interval.valueChanged.connect(lambda v: self._save("process/interval", v))
@@ -625,7 +629,20 @@ class SettingsPage(_UiPage):
             self.tabs.setCurrentIndex(1)
         self._show_section(self.tabs.currentIndex())
 
+    def _schedule_theme(self, index: int):
+        # Выбор на карточке виден сразу. Сохраняем и применяем только последний.
+        if index < 0 or THEMES[index] == cfg.get("general/theme"):
+            self._theme_timer.stop()
+        else:
+            self._theme_timer.start()
+
+    def _apply_theme(self):
+        index = self.cmb_theme.currentIndex()
+        if index >= 0 and THEMES[index] != cfg.get("general/theme"):
+            self._save("general/theme", THEMES[index])
+
     def load_values(self) -> None:
+        self._theme_timer.stop()
         for widget in self._all:
             widget.blockSignals(True)
         self.chk_autostart.setChecked(cfg.autostart_gui_enabled())

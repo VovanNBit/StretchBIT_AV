@@ -8,10 +8,12 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPushButton
 
 import appinfo
-from ui import access, pages, settings, theme
+from ui import access, cards, pages, settings, theme
 from ui.protect_journal import ProtectJournalPage
 from recovery import threatlog
 
@@ -79,11 +81,34 @@ def test_themes_and_loading_settings_do_not_rewrite_preferences(preferences):
     page = preferences
     page.load_values()
     settings.set_.assert_not_called()
+    changed = QSignalSpy(page.changed)
+    assert page._theme_timer.interval() == 1000 and page._theme_timer.isSingleShot()
     for i, (_, title) in enumerate(theme.THEMES):
         page.theme_picker.group.button(i).click()
         assert page.theme_picker.group.checkedId() == i == page.cmb_theme.currentIndex()
         assert page._label("badgeTheme").text() == title
-    settings.set_.assert_called_with("general/theme", theme.THEME_IDS[-1])
+    settings.set_.assert_not_called()
+    assert changed.count() == 0
+    assert changed.wait(2500)
+    assert changed.count() == 1 and changed.at(0) == ["general/theme", theme.THEME_IDS[-1]]
+    settings.set_.assert_called_once_with("general/theme", theme.THEME_IDS[-1])
+
+
+def test_theme_delay_restarts_and_reset_discards_pending_selection(preferences):
+    page = preferences
+    initial = page.cmb_theme.currentIndex()
+    buttons = page.theme_picker.group
+    buttons.button((initial + 1) % len(theme.THEMES)).click()
+    QTest.qWait(120)
+    remaining = page._theme_timer.remainingTime()
+    buttons.button((initial + 2) % len(theme.THEMES)).click()
+    assert 0 < remaining < page._theme_timer.remainingTime()
+    buttons.button(initial).click()
+    assert not page._theme_timer.isActive()
+    buttons.button((initial + 1) % len(theme.THEMES)).click()
+    page.load_values()
+    assert not page._theme_timer.isActive() and buttons.checkedId() == initial
+    settings.set_.assert_not_called()
 
 
 def test_settings_switch_back_reopen_and_expiry(preferences, monkeypatch):
@@ -200,6 +225,63 @@ def test_journal_filters_keep_actions_on_visible_current_records(app, monkeypatc
     assert page._selected() == [records[2]] and page.file_actions["delete"].isHidden()
     page.history_cb.setChecked(False)
     assert page.selection_card.isHidden() and not page._selected() and page.state_filter.currentIndex() == 0
+
+
+def test_compact_file_tabs_and_expand_restore_code(app, monkeypatch):
+    from analyzer.scanpage import ScanPage
+    from analyzer.codeview import MODE_HEX, MODE_OVERVIEW
+
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    page = ScanPage()
+    area = cards.scroll(page)
+    area.resize(950, 570)
+    area.show()
+    file = page.file_view
+    page.stack.setCurrentWidget(file)
+    file.banner.setText("Результат проверки")
+    tab, decomp = file.code_tab, file.decompile_tab
+    file.tabs.setCurrentWidget(tab)
+    tab.set_view(SimpleNamespace(title="Код", note="Тест", text="demo", language="text", findings=[]))
+    QApplication.processEvents()
+    assert tab.findings.isHidden() and page.title.isHidden()
+    assert area.verticalScrollBar().maximum() == 0
+    assert tab.edit.viewport().height() >= 300
+    finding = SimpleNamespace(category="text", value="demo", title="Тест", line=1)
+    tab.set_view(SimpleNamespace(title="Код", note="Тест", text="demo", language="text",
+                                 findings=[finding]))
+    assert tab.findings.isVisible()
+    file.btn_focus.click()
+    assert tab.findings.isHidden() and not page.path_edit.isVisible() and file.banner.isVisible()
+    tab.mode.setCurrentIndex(MODE_HEX)
+    assert tab.strings.isHidden()
+    QTest.keyClick(tab.edit, Qt.Key.Key_Escape)
+    assert tab.strings.isVisible() and page.path_edit.isVisible()
+    tab.mode.setCurrentIndex(MODE_OVERVIEW)
+    assert tab.findings.isVisible()
+    file.tabs.setCurrentWidget(decomp)
+    decomp._show("int demo;", "c", "Тест")
+    QApplication.processEvents()
+    width = decomp.code.width()
+    assert width > decomp.tree.width() and area.verticalScrollBar().maximum() == 0
+    file.btn_focus.click()
+    QApplication.processEvents()
+    assert decomp.tree.isHidden() and decomp.code.width() > width
+    assert file.banner.isVisible() and decomp._export_text == decomp.code.toPlainText() == "int demo;"
+    file.tabs.setCurrentIndex(0)
+    assert file.btn_focus.isHidden() and not file.btn_focus.isChecked()
+    assert page.path_edit.isVisible() and file.actions_bar.isVisible()
+    file.tabs.setCurrentWidget(decomp)
+    assert decomp.tree.isVisible()
+    file.btn_focus.click()
+    page.stack.setCurrentWidget(page.folder_view)
+    assert page.path_edit.isVisible() and not file.btn_focus.isChecked()
+    page.stack.setCurrentWidget(file)
+    file.btn_focus.click()
+    file._clear_report()
+    assert page.path_edit.isVisible() and not file.btn_focus.isChecked()
+    assert not decomp.code.toPlainText()
+    page.shutdown()
+    area.close()
 
 
 def test_scan_start_folder_and_hidden_selection(app, tmp_path, monkeypatch):

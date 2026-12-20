@@ -1,48 +1,58 @@
 {
   "confirm": {
-    "Multi_Trojan_Mythic_4beb7e17": {
-      "source": "elastic",
-      "note": "семь текстовых имён полей протокола совпадают в безвредном исходнике Mythic.yar; без контекста не разрешает изоляцию"
-    },
-    "Adfind": {
-      "source": "bartblaze",
-      "note": "одного примера команды adfind - достаточно для совпадения; инструмент не является самостоятельной угрозой"
-    },
-    "Gmer": {
-      "source": "bartblaze",
-      "note": "отдельная строка ресурса или журнала легальной диагностической утилиты встречается в документации"
-    },
-    "CreateMiniDump": {
-      "source": "bartblaze",
-      "note": "отдельной строки сообщения достаточно; документация и журналы не доказывают выполнение инструмента"
-    },
-    "Responder": {
-      "source": "bartblaze",
-      "note": "any of them включает отдельные сообщения журнала; совпадение не доказывает запуск инструмента"
-    },
-    "Windows_Trojan_Jupyter_56152e31": {
-      "source": "elastic",
-      "note": "одно упоминание пути solarmarker.dat срабатывает на безвредной заметке об индикаторе"
-    },
-    "EXPL_Shitrix_Exploit_Code_Jan20_1": {
-      "source": "signature-base",
-      "note": "одного пути Citrix достаточно для совпадения в документации; требуется контекст эксплуатации"
-    },
     "APT_MAL_Win_BlueLight_B": {
-      "source": "signature-base",
-      "note": "ветка $magic совпадает по одной строке формата журнала без контекста исполняемого файла"
-    },
-    "PowerShell_Case_Anomaly": {
-      "source": "signature-base",
-      "note": "необычный регистр слова PowerShell сам по себе не доказывает вредоносность текста или скрипта"
-    },
-    "Multi_AttackSimulation_Blindspot_d93f54c5": {
-      "source": "elastic",
-      "note": "одна строка пути именованного канала инструмента симуляции; severity 1, не самостоятельная угроза"
+      "note": "ветка $magic совпадает по одной строке формата журнала без контекста исполняемого файла",
+      "source": "signature-base"
     },
     "ASPack_ASPACK": {
       "added_at": "2026-11-24T20:17:09",
       "note": "строки утилиты ASPack: не доказательство вредоносности упакованного файла",
+      "source": "signature-base"
+    },
+    "ASPack_Chinese": {
+      "added_at": "2026-11-24T20:17:09",
+      "note": "строки утилиты ASPack: сами по себе не доказывают вредоносность",
+      "source": "signature-base"
+    },
+    "Adfind": {
+      "note": "одного примера команды adfind - достаточно для совпадения; инструмент не является самостоятельной угрозой",
+      "source": "bartblaze"
+    },
+    "CreateMiniDump": {
+      "note": "отдельной строки сообщения достаточно; документация и журналы не доказывают выполнение инструмента",
+      "source": "bartblaze"
+    },
+    "EXPL_Shitrix_Exploit_Code_Jan20_1": {
+      "note": "одного пути Citrix достаточно для совпадения в документации; требуется контекст эксплуатации",
+      "source": "signature-base"
+    },
+    "Embedded_EXE_Cloaking": {
+      "added_at": "2026-11-24T20:17:09",
+      "note": "эвристика вложенного PE; в текущем источнике закомментирована автором, запись оставлена на случай возврата",
+      "source": "signature-base"
+    },
+    "Extract_MachineKey_SharePoint": {
+      "added_at": "2026-11-15T14:53:24",
+      "note": "ложное: настоящий System.Web.dll (.NET, Unity Mono) содержит MachineKeySection и HttpContext",
+      "source": "bartblaze"
+    },
+    "Gmer": {
+      "note": "отдельная строка ресурса или журнала легальной диагностической утилиты встречается в документации",
+      "source": "bartblaze"
+    },
+    "Impacket": {
+      "added_at": "2026-11-15T14:53:24",
+      "note": "ложное: любая строка impacket.* — в плагине Python для PyCharm (intellij.python.community.impl.jar)",
+      "source": "bartblaze"
+    },
+    "MAL_APT_NK_INDICATOR_EXE_Packed_Themida": {
+      "added_at": "2026-11-24T20:17:09",
+      "note": "признак Themida, не доказательство вредоносности; в текущем источнике правило закомментировано",
+      "source": "signature-base"
+    },
+    "MAL_BR_Report_TheDao": {
+      "added_at": "2026-11-24T20:17:09",
+      "note": "два байта в начале PE overlay: недостаточно для самостоятельного вердикта о вредоносности",
       "source": "signature-base"
     },
     "Methodology_Contains_Shortcut_OtherURIhandlers": {
@@ -85,39 +95,25 @@
       "note": "сетевой рабочий каталог требует проверки контекста",
       "source": "signature-base"
     },
-    "ASPack_Chinese": {
-      "added_at": "2026-11-24T20:17:09",
-      "note": "строки утилиты ASPack: сами по себе не доказывают вредоносность",
-      "source": "signature-base"
+    "Multi_AttackSimulation_Blindspot_d93f54c5": {
+      "note": "одна строка пути именованного канала инструмента симуляции; severity 1, не самостоятельная угроза",
+      "source": "elastic"
     },
-    "Embedded_EXE_Cloaking": {
-      "added_at": "2026-11-24T20:17:09",
-      "note": "эвристика вложенного PE; в текущем источнике закомментирована автором, запись оставлена на случай возврата",
-      "source": "signature-base"
-    },
-    "Extract_MachineKey_SharePoint": {
-      "added_at": "2026-11-15T14:53:24",
-      "note": "ложное: настоящий System.Web.dll (.NET, Unity Mono) содержит MachineKeySection и HttpContext",
-      "source": "bartblaze"
-    },
-    "Impacket": {
-      "added_at": "2026-11-15T14:53:24",
-      "note": "ложное: любая строка impacket.* — в плагине Python для PyCharm (intellij.python.community.impl.jar)",
-      "source": "bartblaze"
-    },
-    "MAL_APT_NK_INDICATOR_EXE_Packed_Themida": {
-      "added_at": "2026-11-24T20:17:09",
-      "note": "признак Themida, не доказательство вредоносности; в текущем источнике правило закомментировано",
-      "source": "signature-base"
-    },
-    "MAL_BR_Report_TheDao": {
-      "added_at": "2026-11-24T20:17:09",
-      "note": "два байта в начале PE overlay: недостаточно для самостоятельного вердикта о вредоносности",
-      "source": "signature-base"
+    "Multi_Trojan_Mythic_4beb7e17": {
+      "note": "семь текстовых имён полей протокола совпадают в безвредном исходнике Mythic.yar; без контекста не разрешает изоляцию",
+      "source": "elastic"
     },
     "OLEfile_in_CAD_FAS_LSP": {
       "added_at": "2026-11-24T20:17:09",
       "note": "вложенный OLE в CAD не обязательно вредоносен: требуется разбор содержимого",
+      "source": "bartblaze"
+    },
+    "PowerShell_Case_Anomaly": {
+      "note": "необычный регистр слова PowerShell сам по себе не доказывает вредоносность текста или скрипта",
+      "source": "signature-base"
+    },
+    "Responder": {
+      "note": "any of them включает отдельные сообщения журнала; совпадение не доказывает запуск инструмента",
       "source": "bartblaze"
     },
     "SUSP_HxD_Icon_Anomaly_May23_1": {
@@ -153,6 +149,10 @@
     "Windows_Rootkit_WinDivert_26562049": {
       "added_at": "2026-11-15T15:43:42",
       "note": "WinDivert (zapret, pydivert, своя копия программы): законный драйвер перехвата пакетов — только подтверждает другие находки",
+      "source": "elastic"
+    },
+    "Windows_Trojan_Jupyter_56152e31": {
+      "note": "одно упоминание пути solarmarker.dat срабатывает на безвредной заметке об индикаторе",
       "source": "elastic"
     },
     "redSails_EXE": {
@@ -576,6 +576,12 @@
     }
   },
   "hashes": {
+    "103104a52e5293ce418944725df19e2bf81ad9269b9a120d71d39028e821499b": {
+      "added_at": "2026-12-20T19:45:57",
+      "note": "",
+      "path": "C:\\zapret-discord-youtube-2.0.0\\bin\\cygwin1.dll",
+      "source": "malwarebazaar.txt"
+    },
     "6c9b3dd142a09dc468e23ad39aad6f75a0f2b85125104469f026e52a474e464f": {
       "added_at": "2026-11-08T21:20:19",
       "note": "",

@@ -2,7 +2,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton,
     QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -26,6 +26,7 @@ SIG_DIR = Path(__file__).resolve().parent.parent / "signatures"
 LEVEL_COLORS = {"threat": (255, 128, 128), "suspicious": (255, 190, 110),
                 "clean": (170, 230, 170), "info": (170, 204, 255)}
 WARN = (255, 190, 110)
+BANNER_STYLE = "padding: 5px 9px; border-radius: 6px; font-size: 10pt;"
 OK = (170, 230, 170)
 BAD = (255, 128, 128)
 MARK = (255, 255, 170)
@@ -103,9 +104,10 @@ class FileView(QWidget):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
         self.banner = QLabel("Файл не запускается: анализ статический.")
         self.banner.setWordWrap(True)
-        self.banner.setStyleSheet("padding: 10px; border-radius: 6px; font-size: 12pt;")
+        self.banner.setStyleSheet(BANNER_STYLE)
         layout.addWidget(self.banner)
         # на время анализа вместо баннера — шкала с этапом (как у проверки папки)
         self.progress = QProgressBar()
@@ -134,7 +136,21 @@ class FileView(QWidget):
         self.tabs.addTab(self.decompile_tab, "Декомпилятор")
         layout.addWidget(self.tabs, 1)
 
-        buttons = QHBoxLayout()
+        self.btn_focus = QPushButton("Развернуть код")
+        self.btn_focus.setCheckable(True)
+        self.btn_focus.setToolTip("Скрыть дополнительные панели. Вернуть их можно клавишей Esc.")
+        self.tabs.setCornerWidget(self.btn_focus)
+        self._exit_focus = QShortcut(Qt.Key.Key_Escape, self)
+        self._exit_focus.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._exit_focus.setEnabled(False)
+        self._exit_focus.activated.connect(lambda: self.btn_focus.setChecked(False))
+        self.btn_focus.toggled.connect(self._focus_code)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self._tab_changed()
+
+        self.actions_bar = QWidget()
+        buttons = QHBoxLayout(self.actions_bar)
+        buttons.setContentsMargins(0, 0, 0, 0)
         self.btn_quarantine = QPushButton("Карантин")
         self.btn_quarantine.clicked.connect(self.quarantine)
         self.btn_copy = QPushButton("Копировать хэши")
@@ -147,8 +163,23 @@ class FileView(QWidget):
         for button in (self.btn_quarantine, self.btn_copy, self.btn_vt, self.btn_folder):
             buttons.addWidget(button)
         buttons.addStretch()
-        layout.addLayout(buttons)
+        layout.addWidget(self.actions_bar)
         self._set_actions(False)
+
+    def _tab_changed(self):
+        self.btn_focus.setChecked(False)
+        self.btn_focus.setVisible(self.tabs.currentWidget() in (self.code_tab, self.decompile_tab))
+
+    def _focus_code(self, on: bool):
+        self._exit_focus.setEnabled(on)
+        self.btn_focus.setText("Свернуть код (Esc)" if on else "Развернуть код")
+        self.actions_bar.setHidden(on)
+        self.code_tab.set_expanded(on and self.tabs.currentWidget() is self.code_tab)
+        self.decompile_tab.tree.setHidden(on and self.tabs.currentWidget() is self.decompile_tab)
+        if on:
+            editor = (self.code_tab.edit if self.tabs.currentWidget() is self.code_tab
+                      else self.decompile_tab.code)
+            editor.setFocus()
 
     def _set_actions(self, enabled: bool):
         for button in (self.btn_quarantine, self.btn_copy, self.btn_vt, self.btn_folder):
@@ -156,6 +187,7 @@ class FileView(QWidget):
 
     # ---------- загрузка файла ----------
     def _clear_report(self):
+        self.btn_focus.setChecked(False)
         self.report = None
         self._set_actions(False)
         for tree in (self.general_tree, self.sig_tree, self.checks_tree, self.pe_tree):
@@ -174,7 +206,7 @@ class FileView(QWidget):
         self._busy = True
         self.busy_changed.emit(True)
         self._clear_report()
-        self.banner.setStyleSheet("padding: 10px; border-radius: 6px; font-size: 12pt;")
+        self.banner.setStyleSheet(BANNER_STYLE)
         self.banner.hide()
         self._name = file.name
         self._last_percent = -1
@@ -252,7 +284,7 @@ class FileView(QWidget):
 
         rgb = LEVEL_COLORS[report.level]
         self.banner.setStyleSheet(
-            f"padding: 10px; border-radius: 6px; font-size: 12pt; font-weight: 600; "
+            f"{BANNER_STYLE} font-weight: 600; "
             f"background: rgb{rgb}; color: {text_color(rgb).name()};")
         self.banner.setText(report.verdict)
         from recovery import activity

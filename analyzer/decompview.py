@@ -89,6 +89,7 @@ class DecompileTab(QWidget):
     def _build(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
         top = QHBoxLayout()
         self.status = QLabel("Откройте файл: здесь появится его устройство — что упаковано "
                              "внутри, и код каждой части.")
@@ -118,7 +119,8 @@ class DecompileTab(QWidget):
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.tree = make_tree(["Часть файла", "Что это", "Размер", "Проверка"],
-                              [300, 150, 90, 260], multi=False, decorated=True)
+                              [250, 120, 80, 200], multi=False, decorated=True)
+        self.tree.setIndentation(14)
         self.tree.currentItemChanged.connect(self._selected)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
@@ -126,6 +128,7 @@ class DecompileTab(QWidget):
         right = QWidget()
         rbox = QVBoxLayout(right)
         rbox.setContentsMargins(0, 0, 0, 0)
+        rbox.setSpacing(4)
         self.note = QLabel()
         self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setWordWrap(True)
@@ -148,7 +151,10 @@ class DecompileTab(QWidget):
         rbox.addWidget(self.code, 1)
         split.addWidget(self.tree)
         split.addWidget(right)
-        split.setSizes([620, 760])
+        split.setCollapsible(1, False)
+        split.setSizes([266, 734])
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
         layout.addWidget(split, 1)
         self.btn_run.setEnabled(False)
 

@@ -181,10 +181,13 @@ class CodeTab(QWidget):
         self._pe_map = None
         self._page = 0
         self._strings_loaded = False
+        self._expanded = False
         self._request = 0
         self._bridge = _Bridge()
         self._bridge.done.connect(self._on_done)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
 
         controls = QHBoxLayout()
         self.mode = QComboBox()
@@ -198,7 +201,7 @@ class CodeTab(QWidget):
         controls.addWidget(self.mode)
 
         self.region = QComboBox()
-        self.region.setMinimumWidth(240)
+        self.region.setMinimumWidth(155)
         self.size = QComboBox()
         for n in disasm.DISASM_SIZES:
             self.size.addItem(f"{n // 1024} КБ" if n < 1048576 else f"{n // 1048576} МБ", n)
@@ -243,13 +246,15 @@ class CodeTab(QWidget):
         header = self.findings.header()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
-        for i, width in enumerate((130, 330, 560, 70)):
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        for i, width in enumerate((108, 230, 340, 70)):
             self.findings.setColumnWidth(i, width)
         splitter.addWidget(self.findings)
         self.strings = StringsTab()  # видна в режиме «Hex и строки»
         self.strings.offset_activated.connect(self.goto_offset)
         splitter.addWidget(self.strings)
-        splitter.setSizes([430, 190, 260])
+        splitter.setCollapsible(0, False)
+        splitter.setSizes([540, 145, 215])
         layout.addWidget(splitter, 1)
         self.findings.itemClicked.connect(self._goto)
         self.findings.itemDoubleClicked.connect(self._show_full)
@@ -277,6 +282,16 @@ class CodeTab(QWidget):
         else:
             self._mode_changed()
 
+    def set_expanded(self, expanded: bool):
+        self._expanded = expanded
+        self._update_panels()
+
+    def _update_panels(self):
+        mode = self.mode.currentIndex()
+        self.findings.setVisible(
+            not self._expanded and mode == MODE_OVERVIEW and self.findings.topLevelItemCount() > 0)
+        self.strings.setVisible(not self._expanded and mode == MODE_HEX)
+
     def _mode_changed(self) -> None:
         mode = self.mode.currentIndex()
         if mode != MODE_DISASM:
@@ -285,8 +300,7 @@ class CodeTab(QWidget):
             w.setVisible(mode == MODE_DISASM)
         for w in self.hex_controls:
             w.setVisible(mode == MODE_HEX)
-        self.findings.setVisible(mode == MODE_OVERVIEW)
-        self.strings.setVisible(mode == MODE_HEX)
+        self._update_panels()
         if mode == MODE_HEX and not self._strings_loaded and self._path is not None:
             self._strings_loaded = True
             self.strings.set_file(self._path)
@@ -379,6 +393,7 @@ class CodeTab(QWidget):
         self._view = view
         self.findings.clear()
         if view is None:
+            self._update_panels()
             self._path, self._pe_map = None, None
         if self.mode.currentIndex() == MODE_OVERVIEW:
             self._show_overview()
@@ -396,6 +411,7 @@ class CodeTab(QWidget):
                     item.setBackground(col, QBrush(QColor(*rgb)))
                     item.setForeground(col, QBrush(text_color(rgb)))
             self.findings.addTopLevelItem(item)
+        self._update_panels()
 
     def _finding(self, item):
         return self._view.findings[item.data(0, INDEX_ROLE)] if self._view else None

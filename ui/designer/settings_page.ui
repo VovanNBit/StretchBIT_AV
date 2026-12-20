@@ -31,7 +31,7 @@
        <layout class="QHBoxLayout" name="layout89"><property name="spacing"><number>10</number></property>
         <item><widget class="QCheckBox" name="chkOnTop"><property name="text"><string>Поверх всех окон</string></property></widget></item>
         <item><spacer name="spacer88"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-        <item><widget class="QLabel" name="hintTheme"><property name="text"><string>Изменения применяются сразу.</string></property></widget></item>
+        <item><widget class="QLabel" name="hintTheme"><property name="text"><string>Тема применяется через 1 с после выбора.</string></property></widget></item>
        </layout>
        </item>
       </layout>

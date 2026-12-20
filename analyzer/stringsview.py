@@ -86,6 +86,8 @@ class StringsTab(QWidget):
         self._note = ""
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 3, 0, 0)
+        layout.setSpacing(4)
         row = QHBoxLayout()
         self.filter = QLineEdit()
         self.filter.setAcceptDrops(False)

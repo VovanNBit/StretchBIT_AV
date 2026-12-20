@@ -24,6 +24,22 @@ def documents_dir() -> str:
     from PySide6.QtCore import QStandardPaths
     return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
 
+
+class _ScanStack(QStackedWidget):
+    """Прокрутка страницы нужна лишь когда не помещаются элементы текущего режима."""
+
+    def hasHeightForWidth(self):
+        # Qt иначе растягивает страницу до желаемой высоты всех скрытых вкладок.
+        return False
+
+    def minimumSizeHint(self):
+        current = self.currentWidget()
+        return current.minimumSizeHint() if current else super().minimumSizeHint()
+
+    def sizeHint(self):
+        return self.minimumSizeHint()
+
+
 class ScanPage(QWidget):
     status = Signal(str, int)
     quarantine_changed = Signal()
@@ -34,14 +50,16 @@ class ScanPage(QWidget):
         super().__init__()
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 12, 20, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(12, 8, 12, 10)
+        layout.setSpacing(7)
         top = QWidget()
-        head = cards.layout(top, "Сканирование папки/файла")
+        head = cards.layout(top)
         head.setContentsMargins(0, 0, 0, 0)
-        frame, controls, _ = cards.card("Объект проверки", "Вручную")
+        head.setSpacing(7)
+        self.title = cards.label("Сканирование папки/файла", "pageTitle")
+        head.addWidget(self.title)
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(7)
         self.btn_up = cards.button("", "up")
         self.btn_up.setFixedWidth(36)
         self.btn_up.setToolTip("На уровень выше")
@@ -61,18 +79,15 @@ class ScanPage(QWidget):
         self.btn_scan.clicked.connect(self.scan_clicked)
         for w in (self.btn_up, self.path_edit, btn_file, btn_folder, self.btn_scan):
             row.addWidget(w, 1 if w is self.path_edit else 0)
-        controls.addLayout(row)
-        controls.addWidget(cards.label("Файлы проверяются без запуска. Вложенные папки можно открыть отдельно.",
-                                       "hint", True))
-        head.addWidget(frame)
+        head.addLayout(row)
         layout.addWidget(top)
-        self.stack = QStackedWidget()
+        self.stack = _ScanStack()
         hint = self._start_view()
-        for control in (self.btn_up, btn_file, btn_folder):
-            control.hide()
-            self.stack.currentChanged.connect(lambda index, w=control: w.setVisible(index != 0))
+        self._path_buttons = (self.btn_up, btn_file, btn_folder)
         self.file_view = FileView()
         self.folder_view = FolderView()
+        self.file_view.btn_focus.toggled.connect(top.setHidden)
+        self.stack.currentChanged.connect(self._page_changed)
         for w in (hint, self.file_view, self.folder_view):
             self.stack.addWidget(w)
         layout.addWidget(self.stack, 1)
@@ -89,23 +104,29 @@ class ScanPage(QWidget):
         self._current: str | None = None
         self.btn_up.setEnabled(False)
 
+    def _page_changed(self, index):
+        self.title.setVisible(index == 0)
+        for control in self._path_buttons:
+            control.setVisible(index != 0)
+        if self.stack.currentWidget() is not self.file_view:
+            self.file_view.btn_focus.setChecked(False)
+        self.stack.updateGeometry()
+
     def _start_view(self):
         start = QWidget()
         body = cards.layout(start)
         body.setContentsMargins(0, 0, 0, 0)
         choices = QHBoxLayout()
-        choices.setSpacing(14)
+        choices.setSpacing(10)
         for title, picture, name, desc, text, slot in (
                 ("Проверка файла", "file", "Подробный анализ одного файла",
-                 "Посмотрите цифровую подпись, хэши, строки и структуру файла. Для программ доступна декомпиляция.",
+                 "Проверка без запуска. Посмотрите подпись, хэши, структуру и код файла.",
                  "Выбрать файл…", self.choose_file),
                 ("Проверка папки", "folder", "Результаты по каждому файлу",
-                 "Проверьте содержимое папки одним действием. Для подробного анализа откройте нужную строку в списке.",
+                 "Откройте вложенную папку или выберите файл для подробного анализа.",
                  "Выбрать папку…", self.choose_folder)):
             frame, box, _ = cards.card(title)
-            box.setSpacing(16)
-            frame.setMinimumHeight(245)
-            box.addWidget(cards.glyph(picture, 34))
+            box.setSpacing(9)
             box.addWidget(cards.label(name, "cardTitle", True))
             box.addWidget(cards.label(desc, "desc", True))
             box.addStretch()
