@@ -9,7 +9,9 @@ trace = EtwTrace("sbit-proc", GUID, keywords, on_record); trace.start() → 0 и
 on_record(event_id, pid, user_data: bytes) вызывается из потока трассировки.
 """
 import ctypes
+import logging
 import sys
+import time
 import threading
 from ctypes import wintypes
 
@@ -24,6 +26,31 @@ from networkmonitor.dns_etw import (
 KERNEL_PROCESS = GUID.parse("{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}")
 KERNEL_FILE = GUID.parse("{EDD08927-9CC4-4E65-B970-C2560FB5C289}")
 EVENT_TRACE_CONTROL_FLUSH = 3
+EVENT_TRACE_CONTROL_QUERY = 0
+EVENT_FILTER_TYPE_EVENT_ID = 0x80000200
+_log = logging.getLogger("sbit.etw")
+
+
+class _FilterDescriptor(ctypes.Structure):
+    _fields_ = [("Ptr", ctypes.c_uint64), ("Size", wintypes.ULONG), ("Type", wintypes.ULONG)]
+
+
+class _EnableParameters(ctypes.Structure):
+    _fields_ = [("Version", wintypes.ULONG), ("EnableProperty", wintypes.ULONG),
+                ("ControlFlags", wintypes.ULONG), ("SourceId", GUID),
+                ("EnableFilterDesc", ctypes.POINTER(_FilterDescriptor)), ("FilterDescCount", wintypes.ULONG)]
+
+
+def _enable_file_events(enable, args, ids):
+    # EVENT_FILTER_EVENT_ID: FilterIn, Reserved, Count, Events[]. Фильтр до вызова Python.
+    values = (ctypes.c_uint16 * (2 + len(ids)))(1, len(ids), *sorted(ids))
+    desc = _FilterDescriptor(ctypes.addressof(values), ctypes.sizeof(values), EVENT_FILTER_TYPE_EVENT_ID)
+    params = _EnableParameters(Version=2, EnableFilterDesc=ctypes.pointer(desc), FilterDescCount=1)
+    result = enable(*args, ctypes.byref(params))
+    if result:
+        _log.warning("ETW: системный фильтр ID недоступен (%s), фильтруем в приложении", result)
+        return enable(*args, None)
+    return 0
 
 
 def _properties() -> _PropertiesBuffer:
@@ -38,8 +65,13 @@ def _properties() -> _PropertiesBuffer:
 
 class EtwTrace:
     def __init__(self, name: str, provider: GUID, keywords: int, on_record,
-                 event_ids: set[int] | None = None, flush: float = 0.0):
+                 event_ids: set[int] | None = None, flush: float = 0.0, *, file_events=False):
         self.name = name
+        self.file_events = file_events
+        self.losses = (0, 0)
+        self._last_error = float("-inf")
+        self._stats_thread = None
+        self._finished = threading.Event()
         self.provider = provider
         self.keywords = keywords
         self.on_record = on_record
@@ -68,18 +100,43 @@ class EtwTrace:
         advapi.EnableTraceEx2.argtypes = [ctypes.c_uint64, ctypes.POINTER(GUID), wintypes.ULONG,
                                           ctypes.c_ubyte, ctypes.c_uint64, ctypes.c_uint64,
                                           wintypes.ULONG, ctypes.c_void_p]
-        err = advapi.EnableTraceEx2(self._handle.value, ctypes.byref(self.provider),
-                                    EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_VERBOSE,
-                                    self.keywords, 0, 0, None)
+        args = (self._handle.value, ctypes.byref(self.provider), EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                TRACE_LEVEL_VERBOSE, self.keywords, 0, 0)
+        if self.file_events and self.event_ids:
+            err = _enable_file_events(advapi.EnableTraceEx2, args, self.event_ids)
+        else:
+            err = advapi.EnableTraceEx2(*args, None)
         if err:
             self._stop_session()
             return err
         self._stopped.clear()
+        self._finished.clear()
         self._thread = threading.Thread(target=self._process, daemon=True, name=self.name)
         self._thread.start()
+        if self.file_events:
+            self._stats_thread = threading.Thread(target=self._stats, daemon=True, name=self.name + "-stats")
+            self._stats_thread.start()
         if self.flush:
             threading.Thread(target=self._flusher, daemon=True, name=self.name + "-flush").start()
         return 0
+
+    def _record_losses(self, props):
+        current = (props.EventsLost, props.RealTimeBuffersLost)
+        if current != self.losses:
+            self.losses = current
+            _log.warning("ETW %s: потеряно событий %d, буферов реального времени %d за сеанс",
+                         self.name, *current)
+
+    def _stats(self):
+        advapi = ctypes.WinDLL("advapi32")
+        while not self._stopped.wait(5):
+            buf = _properties()
+            result = advapi.ControlTraceW(self._handle, None, ctypes.byref(buf), EVENT_TRACE_CONTROL_QUERY)
+            if result == 0:
+                self._record_losses(buf.props)
+            elif not self._stopped.is_set():
+                _log.warning("ETW %s: счётчики потерь недоступны (%d)", self.name, result)
+                return
 
     def _flusher(self) -> None:
         advapi = ctypes.WinDLL("advapi32")
@@ -90,12 +147,32 @@ class EtwTrace:
 
     def stop(self) -> None:
         self._stopped.set()
-        self._stop_session()  # ProcessTrace вернётся сам
+        if self._stats_thread:
+            self._stats_thread.join(timeout=1)
+            self._stats_thread = None
+        started = time.monotonic()
+        result = self._stop_session()
+        stopped = time.monotonic()
         if self._thread is not None:
             self._thread.join(timeout=5)
-            self._thread = None
+            if self._thread.is_alive() and self.file_events:
+                _log.warning("ETW %s: обработчик ещё завершает приём событий", self.name)
+            else:
+                self._thread = None
+        if self.file_events:
+            _log.info("ETW %s: остановка сеанса %.3f с, ожидание потока %.3f с, код %s",
+                      self.name, stopped - started, time.monotonic() - stopped, result)
+
+    def finished(self) -> bool:
+        return self._finished.is_set()
 
     def _process(self) -> None:
+        try:
+            self._read_events()
+        finally:
+            self._finished.set()
+
+    def _read_events(self) -> None:
         advapi = ctypes.WinDLL("advapi32")
         advapi.OpenTraceW.restype = ctypes.c_uint64
         advapi.ProcessTrace.argtypes = [ctypes.POINTER(ctypes.c_uint64), wintypes.ULONG,
@@ -107,10 +184,15 @@ class EtwTrace:
         logfile.EventRecordCallback = self._callback
         trace = advapi.OpenTraceW(ctypes.byref(logfile))
         if trace == INVALID_PROCESSTRACE_HANDLE:
+            _log.error("ETW %s: не удалось открыть поток событий", self.name)
             return
         handle = ctypes.c_uint64(trace)
-        advapi.ProcessTrace(ctypes.byref(handle), 1, None, None)  # до остановки сеанса
-        advapi.CloseTrace(trace)
+        try:
+            result = advapi.ProcessTrace(ctypes.byref(handle), 1, None, None)
+            if self.file_events and not self._stopped.is_set():
+                _log.error("ETW %s: поток событий неожиданно завершился (%s)", self.name, result)
+        finally:
+            advapi.CloseTrace(trace)
 
     def _on_event(self, record_ptr) -> None:
         try:
@@ -122,17 +204,31 @@ class EtwTrace:
             if not record.UserData:
                 return
             data = ctypes.string_at(record.UserData, record.UserDataLength)
-            self.on_record(event_id, header.ProcessId, data)
-        except Exception:  # noqa: S110 — исключение в обратном вызове ETW уронило бы трассировку
-            pass
+            if self.file_events:
+                self.on_record(event_id, header.ProcessId, data, header.TimeStamp)
+            else:
+                self.on_record(event_id, header.ProcessId, data)
+        except Exception:  # исключение не должно покинуть обратный вызов Windows
+            now = time.monotonic()
+            if now - self._last_error >= 30:
+                self._last_error = now
+                _log.exception("ETW %s: ошибка обработки события", self.name)
 
-    def _stop_session(self) -> None:
+    def _stop_session(self):
         if sys.platform != "win32":
             return
         advapi = ctypes.WinDLL("advapi32")
         props = _properties()
-        advapi.ControlTraceW(ctypes.c_uint64(0), self.name, ctypes.byref(props),
-                             EVENT_TRACE_CONTROL_STOP)
+        # По имени останавливаем только оставшийся от старого запуска сеанс.
+        handle = self._handle if self.file_events and self._thread else ctypes.c_uint64(0)
+        result = advapi.ControlTraceW(handle, None if handle.value else self.name, ctypes.byref(props),
+                                      EVENT_TRACE_CONTROL_STOP)
+        if self.file_events and handle.value:
+            if result == 0:
+                self._record_losses(props.props)
+            else:
+                _log.warning("ETW %s: код остановки %d", self.name, result)
+        return result
 
 
 def wstring(data: bytes, offset: int) -> tuple[str, int]:

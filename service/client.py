@@ -159,7 +159,7 @@ class RemoteMonitor:
 
     def stop(self) -> None:
         """Refused — выключение запрещено в настройках службы."""
-        self.client.call("protection.set", on=False)
+        self.client.call("protection.set", on=False, timeout=45.0)
 
     def update_folders(self, folders) -> None:
         proposed = [str(f) for f in folders]

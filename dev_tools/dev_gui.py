@@ -26,6 +26,7 @@ import time
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[1]
 WAIT_TIMEOUT = 258
+STOP_TIMEOUT = 45
 SYNCHRONIZE = 0x100000
 
 
@@ -206,6 +207,26 @@ def _ready(nonce, handle, elevated):
         channel.close()
 
 
+class CoreShutdownError(RuntimeError):
+    """GUI уже завершён, не удалось дождаться штатной остановки ядра."""
+
+
+def _stop_core(nonce, pid, handle, kernel):
+    try:
+        control = _connection(nonce, pid)
+        try:
+            control.call("dev.stop", timeout=3)
+        finally:
+            control.close()
+    except (OSError, EOFError, ValueError, RuntimeError) as error:
+        raise CoreShutdownError(f"Не удалось подтвердить остановку ядра PID {pid}: {error}") from error
+    result = kernel.WaitForSingleObject(handle, STOP_TIMEOUT * 1000)
+    if result == WAIT_TIMEOUT:
+        raise CoreShutdownError(f"Ядро PID {pid} не завершилось за {STOP_TIMEOUT} секунд")
+    if result != 0:
+        raise CoreShutdownError(f"Не удалось проверить завершение ядра PID {pid} (код {result})")
+
+
 @contextmanager
 def _running_core(mode):
     from service import elevate, toolprocesses, winapi
@@ -220,18 +241,12 @@ def _running_core(mode):
         try:
             yield nonce, pid
         finally:
-            control = _connection(nonce, pid)
-            try:
-                control.call("dev.stop", timeout=3)
-            finally:
-                control.close()
-            if k.WaitForSingleObject(handle, 15000) != 0:
-                raise TimeoutError("Ядро не завершилось за 15 секунд")
+            _stop_core(nonce, pid, handle, k)
             code = elevate.exit_code(handle)
             if code is not None:
                 handle = None  # exit_code закрыл дескриптор
             if code != 0:
-                raise RuntimeError(f"Ошибка при завершении ядра (код {code})")
+                raise CoreShutdownError(f"Ядро завершилось с кодом {code}")
     finally:
         winapi.close(handle)
 
@@ -322,5 +337,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     try:
         sys.exit(main(sys.argv[1:]))
+    except CoreShutdownError as error:
+        sys.exit(f"Ошибка остановки StretchBIT: {error}")
     except (OSError, EOFError, ValueError, RuntimeError) as error:
         sys.exit(f"Ошибка запуска StretchBIT: {error or 'процесс ядра закрыл канал'}")

@@ -88,7 +88,7 @@ def test_replacing_code_releases_previous_highlighters(monkeypatch):
     app = QApplication.instance() or QApplication([])
     for view in (CodeTab, DecompileTab):
         host = SimpleNamespace(edit=QPlainTextEdit(), _highlighter=None, note=QLabel(),
-                               btn_export=QPushButton())
+                               btn_export=QPushButton(), btn_overlaps=QPushButton())
         host.code = host.edit
         for i in range(100):
             language = "c" if i % 2 else "asm"

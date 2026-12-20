@@ -16,6 +16,7 @@ PowerShell (ETW, событие 4104), наблюдение за памятью 
 Сетевые датчики — только источники событий: разбор, таблицы и оповещения остаются в окне
 (networkmonitor/netmon.py с датчиками службы — service/remote.py RemoteSensors).
 """
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import json
 import os
@@ -121,15 +122,25 @@ class GuardHost:
     # ---------- включение ----------
     def apply(self, on: bool, wanted: dict) -> None:
         """on — работает ли защита файлов; wanted — настройки защит."""
+        if not on:
+            # Датчики независимы. Не складываем время ожидания ETW, AMSI и журналов.
+            with self._lock:
+                active = [name for name in GUARDS if name in self.running]
+            if active:
+                with ThreadPoolExecutor(max_workers=len(active), thread_name_prefix="guard-stop") as pool:
+                    list(pool.map(self._stop, active))
+                for name in active:
+                    self.status[name] = ""
+            return
         for name in GUARDS:
-            want = on and bool(wanted.get(name, DEFAULTS[name]))
+            want = bool(wanted.get(name, DEFAULTS[name]))
             with self._lock:
                 have = name in self.running
             if want and not have:
                 self._start(name)
             elif not want and have:
                 self._stop(name)
-                self.status[name] = "Выключена в настройках." if on else ""
+                self.status[name] = "Выключена в настройках."
 
     def stop_all(self) -> None:
         for name in list(self.running):
@@ -153,12 +164,15 @@ class GuardHost:
         with self._lock:
             guard = self.running.pop(name, None)
         if guard is not None:
+            started = time.monotonic()
             try:
                 guard.stop()
             except Exception:  # noqa: BLE001 — остановка одной не мешает остальным
                 from diag.log import swallowed
                 swallowed(f"служба: остановка {name}")
-            self.log.info("Служба: защита %s выключена", name)
+                self.log.warning("Служба: ошибка остановки защиты %s", name)
+                return
+            self.log.info("Служба: защита %s выключена (%.3f с)", name, time.monotonic() - started)
 
     def _status(self, name: str, text: str) -> None:
         self.status[name] = text

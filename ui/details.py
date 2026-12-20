@@ -11,7 +11,7 @@ import html
 
 from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QHBoxLayout, QPushButton, QTextBrowser, QVBoxLayout,
+    QApplication, QDialog, QHBoxLayout, QPushButton, QTabWidget, QTextBrowser, QVBoxLayout,
 )
 
 KEY_WIDTH = 190  # столбец названий свойств, пикселей
@@ -34,7 +34,7 @@ def main_window():
 
 def show_details(parent, title: str, rows: list[tuple[str, str]],
                  actions: list[tuple[str, Callable[[QDialog], object]]] | None = None,
-                 width: int = 760) -> QDialog:
+                 width: int = 760, *, check_rows: list[tuple[str, str]] | None = None) -> QDialog:
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
     box = QVBoxLayout(dialog)
@@ -57,7 +57,18 @@ def show_details(parent, title: str, rows: list[tuple[str, str]],
         width = min(width, screen.availableGeometry().width() - 80)
     lines = sum(1 + len(v) // 110 + v.count(chr(10)) for _, v in shown)
     dialog.resize(width, min(600, 130 + 24 * max(lines, 4)))
-    box.addWidget(view, 1)
+    if check_rows is None:
+        box.addWidget(view, 1)
+    else:
+        tabs = QTabWidget()
+        tabs.addTab(view, "Свойства")
+        check = QTextBrowser()
+        check.setOpenLinks(False)
+        check.setHtml(_rows_html(check_rows))
+        tabs.addTab(check, "Проверка")
+        box.addWidget(tabs, 1)
+        rows = [*rows, *check_rows]
+        dialog.resize(width, dialog.height() + tabs.tabBar().sizeHint().height())
 
     row = QHBoxLayout()
     for label, callback in actions or []:

@@ -63,6 +63,12 @@
       "detail": "C:\\Utils\\Throne\\ThroneCore.exe",
       "fp": null,
       "added": "2026-11-15T12:36:52"
+    },
+    "thronecore.exe|sha256:4371e005c76ae2f0abc37740f37b87387de6a614a20f3a463b00501c92f6a8ec": {
+      "title": "ThroneCore.exe",
+      "detail": "C:\\Program Files\\Throne Core\\e57e2cdb\\ThroneCore.exe",
+      "fp": null,
+      "added": "2026-12-20T21:42:07"
     }
   }
 }

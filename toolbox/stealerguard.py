@@ -18,16 +18,21 @@ esentutl...), самой программе и программам, разре�
 """
 import ctypes
 import json
+import logging
 import os
+import queue
 import sys
 import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
 
+from processmanager import story
 from recovery import journal
 
 TRUST_FILE = journal.JOURNAL_DIR / "stealer_trust.json"
+_log = logging.getLogger("sbit.stealer")
+PENDING_LIMIT = 2048
 POLL_SECONDS = 5.0
 SESSION_NAME = "sbit-files"
 EVENT_CREATE = 12
@@ -53,6 +58,7 @@ SECRET_DIRS = {  # часть пути → что это (файлы внутр�
     "\\electrum\\wallets\\": "криптокошелёк Electrum",
     "\\local extension settings\\nkbihfbeogaeaoehlefnkodbefgpgknn\\": "кошелёк MetaMask",
 }
+_SECRET_ENDINGS = tuple(SECRET_FILES)
 # чей профиль: часть пути → (название, имена программ-владельцев)
 OWNERS = [
     ("\\google\\chrome\\", "Google Chrome", {"chrome.exe", "elevation_service.exe"}),
@@ -91,9 +97,8 @@ def secret_kind(path: str) -> str | None:
     low = path.lower()
     if any(part in low for part in TEMP_PARTS):
         return None
-    for end, kind in SECRET_FILES.items():
-        if low.endswith(end):
-            return kind
+    if low.endswith(_SECRET_ENDINGS):
+        return SECRET_FILES[low[low.rfind("\\"):]]
     for part, kind in SECRET_DIRS.items():
         if part in low:
             return kind
@@ -186,24 +191,43 @@ class StealerGuard:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._trace = None
-        self._alarmed: dict[int, float] = {}  # pid → когда тревожили
+        self._lifecycle = threading.Lock()
+        self._pending = queue.Queue(maxsize=PENDING_LIMIT)
+        self._producer_done = threading.Event()
+        self._worker = None
+        self._last_full = float("-inf")
+        self._last_error = float("-inf")
+        self._alarmed: dict[tuple[int, int], float] = {}  # (pid, время создания) → когда тревожили
         self._decided: dict[tuple, tuple[float, bool]] = {}
         self._lock = threading.Lock()
         self._trusted = load_trust()
 
     def start(self) -> None:
-        self._stop.clear()
+        # service.guards запускает start в фоне. Быстрый выход не должен воскресить датчик.
+        with self._lifecycle:
+            if not self._stop.is_set() and not self.running:
+                self._start()
+
+    def _start(self):
         self._trusted = load_trust()
         from processmanager.etw import EtwTrace, KERNEL_FILE
         trace = EtwTrace(SESSION_NAME, KERNEL_FILE, KEYWORD_CREATE, self._on_etw,
-                         {EVENT_CREATE})
-        if trace.start() == 0:
+                         {EVENT_CREATE}, file_events=True)
+        self._worker = threading.Thread(target=self._consume, args=(trace,), daemon=True,
+                                        name="sbit-access")
+        self._worker.start()
+        try:
+            result = trace.start()
+        except Exception:
+            self._finish_worker()
+            raise
+        if result == 0:
             self._trace = trace
             self.mode = "etw"
-            from processmanager.story import STORY
-            STORY.sources.add("files")  # то же событие Create — и для сводки по процессу
-            self.on_status("Защита от стилеров: видно каждое открытие паролей и cookies (ETW)")
+            story.STORY.sources.add("files")  # то же событие Create — и для сводки по процессу
+            self.on_status("Защита от стилеров: отслеживаются обращения к паролям и cookies (ETW)")
             return
+        self._finish_worker()
         self.mode = "rm"
         self.on_status("Защита от стилеров: раз в 5 с проверяется, кто держит открытыми "
                        "пароли и cookies (без прав администратора)")
@@ -212,14 +236,52 @@ class StealerGuard:
 
     def stop(self) -> None:
         self._stop.set()
-        from processmanager.story import STORY
-        STORY.sources.discard("files")
-        if self._trace is not None:
-            self._trace.stop()
-            self._trace = None
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-            self._thread = None
+        with self._lifecycle:
+            story.STORY.sources.discard("files")
+            if self._trace is not None:
+                self._trace.stop()
+                self._finish_worker(self._trace.finished())
+                self._trace = None
+            if self._thread is not None:
+                self._thread.join(timeout=5)
+                self._thread = None
+
+    def _finish_worker(self, finished=True):
+        if self._worker is None:
+            return
+        started = time.monotonic()
+        if finished:
+            self._producer_done.set()
+            try:
+                self._pending.put_nowait(None)
+            except queue.Full:
+                pass  # Поток проверит окончание приёма после разбора очереди.
+        self._worker.join(timeout=10)
+        if self._worker.is_alive():
+            _log.warning("Проверки ETW продолжаются в фоне, в очереди %d", self._pending.qsize())
+            return
+        self._worker = None
+        _log.info("Завершение проверок ETW заняло %.3f с", time.monotonic() - started)
+
+    def _consume(self, trace):
+        from processmanager.etw import kernel_path
+        while True:
+            try:
+                item = self._pending.get(timeout=0.25)
+            except queue.Empty:
+                if (self._producer_done.is_set() or trace.finished()) and self._pending.empty():
+                    return
+                continue
+            if item is None:
+                return
+            pid, path, kind, timestamp = item
+            try:
+                self.check_access(pid, kernel_path(path), kind, timestamp=timestamp)
+            except Exception:
+                now = time.monotonic()
+                if now - self._last_error >= 30:
+                    _log.exception("Ошибка проверки файлового события ETW для PID %d", pid)
+                    self._last_error = now
 
     @property
     def running(self) -> bool:
@@ -231,27 +293,30 @@ class StealerGuard:
             self._decided.clear()
 
     # ----- ETW -----
-    def _on_etw(self, _event_id: int, pid: int, data: bytes) -> None:
+    def _on_etw(self, _event_id: int, pid: int, data: bytes, timestamp: int = 0) -> None:
         self.events += 1
         start = data.find(DEVICE)
         if start < 0:
             return
         if start % 2:
             start -= 1
-        end = data.find(b"\0\0", start)
-        while end > 0 and (end - start) % 2:
-            end = data.find(b"\0\0", end + 1)
-        path = data[start:end if end > 0 else len(data)].decode("utf-16-le", "replace")
-        if start == 32 and len(data) >= 24:  # раскладка события известна (story.py)
-            from processmanager import story
-            if int.from_bytes(data[20:24], "little") >> 24 in story.WRITE_DISPOSITIONS and \
-                    os.path.splitext(path)[1].lower() in story.WATCH_EXTS:
-                from processmanager.etw import kernel_path
-                story.STORY.file_written(pid, kernel_path(path))
+        path = data[start:].decode("utf-16-le", "replace").partition("\0")[0]
+        # Тип открытия известен только для этой раскладки события Kernel-File.
+        if (start == 32 and data[23] in story.WRITE_DISPOSITIONS
+                and os.path.splitext(path)[1].lower() in story.WATCH_EXTS):
+            from processmanager.etw import kernel_path
+            story.STORY.file_written(pid, kernel_path(path))
         kind = secret_kind(path)
         if kind:
-            from processmanager.etw import kernel_path
-            self.check_access(pid, kernel_path(path), kind)
+            item = (pid, path, kind, timestamp)
+            try:
+                self._pending.put_nowait(item)
+            except queue.Full:
+                now = time.monotonic()
+                if now - self._last_full >= 30:
+                    _log.warning("Очередь проверок ETW заполнена, ожидаем свободное место")
+                    self._last_full = now
+                self._pending.put(item)
 
     # ----- Restart Manager -----
     def _poll(self) -> None:
@@ -296,10 +361,27 @@ class StealerGuard:
             return False
         return _signed(exe)
 
-    def check_access(self, pid: int, path: str, kind: str) -> None:
+    def check_access(self, pid: int, path: str, kind: str, *, timestamp: int = 0) -> None:
+        # ProcessTrace без RAW_TIMESTAMP даёт FILETIME. Не применять отложенное
+        # событие к другому процессу, получившему тот же PID.
+        if timestamp:
+            from service import toolprocesses, winapi
+            handle = winapi.k32().OpenProcess(winapi.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return
+            try:
+                birth = toolprocesses.creation(handle)
+                if birth <= timestamp:
+                    self._check_access(pid, path, kind, birth)
+            finally:
+                winapi.close(handle)
+        else:
+            self._check_access(pid, path, kind, 0)
+
+    def _check_access(self, pid, path, kind, birth):
         from processmanager import ntsnap
         exe = ntsnap.identity(pid)[0] if ntsnap.AVAILABLE else ""
-        key = (pid, os.path.normcase(exe), owner_of(path)[0])
+        key = (pid, birth, os.path.normcase(exe), owner_of(path)[0])
         now = time.monotonic()
         with self._lock:
             cached = self._decided.get(key)
@@ -315,9 +397,11 @@ class StealerGuard:
             return
         now = time.monotonic()
         with self._lock:
-            if now - self._alarmed.get(pid, -1e9) < 60:
+            if now - self._alarmed.get((pid, birth), -1e9) < 60:
                 return  # одно окно на процесс, не по окну на каждый файл
-            self._alarmed[pid] = now
+            if len(self._alarmed) >= 4096:
+                self._alarmed = {k: t for k, t in self._alarmed.items() if now - t < 60}
+            self._alarmed[pid, birth] = now
         owner, _ = owner_of(path)
         from toolbox.decoys import suspend
         info = {"pid": pid, "name": os.path.basename(exe) or f"PID {pid}", "exe": exe,

@@ -66,7 +66,7 @@ EXTRA = """
     QTabBar::tab:hover { color:palette(link); }
     QTableWidget, QTreeWidget { background:palette(base); alternate-background-color:palette(alternate-base);
         border:1px solid __BORDER__; border-radius:7px; gridline-color:transparent; outline:none; }
-    QTableWidget::item, QTreeWidget::item { padding:5px 6px; border:0; }
+    QTableWidget::item, QTreeWidget::item { padding:5px 6px; }
     QTreeWidget::item:selected, QTableWidget::item:selected {
         background:palette(highlight); color:palette(highlighted-text); }
     QHeaderView { background:transparent; border:0; }

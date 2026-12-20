@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from itertools import groupby
 from pathlib import Path
 
@@ -25,13 +26,15 @@ from analyzer.native_controller import IMPROVED, NativeController
 from analyzer.native_export import export_listing
 from analyzer.native_tasks import AnalysisCancelled, Cancellation
 from analyzer.codeview import CodeEdit, Highlighter
-from analyzer.report import human_size
 from processmanager.colors import text_color
 from ui.widgets import make_tree
 
 NODE_ROLE = Qt.ItemDataRole.UserRole + 1
-LEVEL_COLORS = {"threat": (255, 128, 128), "suspicious": (255, 190, 110),
-                "error": (220, 220, 220)}
+OVERLAP_WARNING = "// WARNING: [rz-ghidra] Detected overlap for variable "
+VISIBLE_OVERLAPS = 5
+LEVEL_COLORS = {"clean": (167, 224, 179), "suspicious": (255, 230, 131), "threat": (255, 145, 145)}
+LEVEL_LABELS = {"clean": "Проверено, угроз не найдено", "suspicious": "Подозрительно",
+                "threat": "Угроза", "error": "Ошибка проверки"}
 
 
 class _Bridge(QObject):
@@ -65,6 +68,8 @@ class DecompileTab(QWidget):
         self._export_lang = ""
         self._preview_request = None
         self._groups = {}
+        self._properties: dict[int, QDialog] = {}
+        self._folded_blocks = []
         self._exporting = False
         executor = self._executor
         controller = self._native
@@ -118,8 +123,8 @@ class DecompileTab(QWidget):
         layout.addWidget(self.listing_progress)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        self.tree = make_tree(["Часть файла", "Что это", "Размер", "Проверка"],
-                              [250, 120, 80, 200], multi=False, decorated=True)
+        self.tree = make_tree(["Что это"], [180], multi=False, decorated=True)
+        self.tree.setExpandsOnDoubleClick(False)
         self.tree.setIndentation(14)
         self.tree.currentItemChanged.connect(self._selected)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -145,6 +150,11 @@ class DecompileTab(QWidget):
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self._export)
         bar.addWidget(self.btn_export)
+        self.btn_overlaps = QPushButton()
+        self.btn_overlaps.hide()
+        self.btn_overlaps.setToolTip("Полный список сохраняется при экспорте независимо от отображения.")
+        self.btn_overlaps.clicked.connect(self._toggle_overlaps)
+        bar.addWidget(self.btn_overlaps)
         bar.addWidget(self.note, 1)
         bar.addWidget(self.btn_bytecode, 0, Qt.AlignmentFlag.AlignTop)
         rbox.addLayout(bar)
@@ -160,6 +170,9 @@ class DecompileTab(QWidget):
 
     # ---------- файл и разбор
     def _reset_tree(self) -> None:
+        for dialog in list(self._properties.values()):
+            dialog.close()
+        self._properties.clear()
         self._cancel.set()
         self._run += 1
         self._invalidate()
@@ -263,14 +276,13 @@ class DecompileTab(QWidget):
                                threats=counts.get("threat", 0))
 
     def _add(self, parent: QTreeWidgetItem | None, node: unpack.Node) -> QTreeWidgetItem:
-        item = QTreeWidgetItem([node.name, unpack.KIND_TEXT.get(node.kind, node.kind),
-                                human_size(node.size) if node.size else "",
-                                node.verdict if node.level not in ("", "clean") else
-                                ("Чисто" if node.level == "clean" else "")])
+        item = QTreeWidgetItem([node.name])
         item.setData(0, NODE_ROLE, node)
         self._items[id(node)] = item
-        if node.note:
-            item.setToolTip(0, node.note)
+        status = LEVEL_LABELS.get(node.level, "Без проверки")
+        description = [node.name, unpack.KIND_TEXT.get(node.kind, node.kind), status, node.verdict, node.note]
+        item.setToolTip(0, "<qt>" + "<br>".join(escape(v) for v in description if v) + "</qt>")
+        item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, status)
         if node.kind in ("pyinstaller", "dotnet", "upx") or "Main" in node.name or \
                 node.note.startswith("Скрипт"):        # точки входа PyInstaller
             font = QFont(item.font(0))
@@ -278,9 +290,8 @@ class DecompileTab(QWidget):
             item.setFont(0, font)
         rgb = LEVEL_COLORS.get(node.level)
         if rgb:
-            for col in range(4):
-                item.setBackground(col, QBrush(QColor(*rgb)))
-                item.setForeground(col, QBrush(text_color(rgb)))
+            item.setBackground(0, QBrush(QColor(*rgb)))
+            item.setForeground(0, QBrush(text_color(rgb)))
         if parent is None:
             self.tree.addTopLevelItem(item)
         else:
@@ -441,6 +452,18 @@ class DecompileTab(QWidget):
             self._highlighter.deleteLater()
             self._highlighter = None
         self.code.setPlainText(text)
+        self._folded_blocks = []
+        if lang and OVERLAP_WARNING in text:
+            count = 0
+            block = self.code.document().begin()
+            while block.isValid():
+                count = count + 1 if block.text().lstrip().startswith(OVERLAP_WARNING) else 0
+                if count > VISIBLE_OVERLAPS:
+                    self._folded_blocks.append(block)
+                block = block.next()
+        self.btn_overlaps.setVisible(bool(self._folded_blocks))
+        if self._folded_blocks:
+            self._set_folded(True)
         self._export_text = text if lang else ""
         self._export_lang = lang
         self.btn_export.setEnabled(bool(self._export_text))
@@ -449,6 +472,21 @@ class DecompileTab(QWidget):
         self.note.setText(note)
         self.note.setVisible(bool(note))
 
+    def _toggle_overlaps(self):
+        if self._folded_blocks:
+            self._set_folded(self._folded_blocks[0].isVisible())
+
+    def _set_folded(self, folded):
+        # Сворачиваем только в редакторе. Нумерация, копирование и экспорт остаются полными.
+        for block in self._folded_blocks:
+            block.setVisible(not folded)
+            block.setLineCount(0 if folded else 1)
+        doc = self.code.document()
+        doc.markContentsDirty(0, doc.characterCount())
+        self.code.viewport().update()
+        self.btn_overlaps.setText(f"Показать ещё {len(self._folded_blocks)}" if folded
+                                  else "Свернуть предупреждения")
+
     # ---------- меню
     def _menu(self, pos) -> None:
         item = self.tree.itemAt(pos)
@@ -456,7 +494,7 @@ class DecompileTab(QWidget):
         if node is None:
             return
         menu = QMenu(self)
-        menu.addAction("Описание", lambda: self._details(item))
+        menu.addAction("Свойства", lambda: self._details(item))
         if node.path and node.kind != "root":
             menu.addAction("Открыть в анализаторе", lambda: self._open(node))
             menu.addAction("Сохранить файл как...", lambda: self._save(node))
@@ -468,15 +506,29 @@ class DecompileTab(QWidget):
         if node is None:
             return
         from ui.details import show_details
+        key = id(node)
+        dialog = self._properties.get(key)
+        if dialog is not None:
+            if dialog.isMinimized():
+                dialog.showNormal()
+            dialog.raise_()
+            dialog.activateWindow()
+            return
         rows = [("Часть файла", node.name), ("Что это", unpack.KIND_TEXT.get(node.kind, node.kind)),
                 ("Размер", f"{node.size:,} байт".replace(",", " ") if node.size else ""),
-                ("Проверка", node.verdict or ("Чисто" if node.level == "clean" else "")),
-                ("Пояснение", node.note), ("Тип .NET", node.ref), ("Извлечён в", node.path)]
+                ("Пояснение", node.note), ("Адрес" if node.kind == "function" else "Тип .NET", node.ref),
+                ("Извлечён в", node.path)]
+        check = [("Часть файла", node.name), ("Результат", LEVEL_LABELS.get(node.level, "Без проверки"))]
+        if node.verdict and node.level != "clean":
+            check.append(("Подробности", node.verdict))
         actions = []
         if node.path and node.kind != "root":
             actions = [("Открыть в анализаторе", lambda: self._open(node)),
                        ("Показать в проводнике", lambda: self._reveal(node))]
-        show_details(self, "Описание", [(k, v) for k, v in rows if v], actions)
+        dialog = show_details(self, "Свойства", rows, actions, check_rows=check)
+        self._properties[key] = dialog
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(lambda: self._properties.pop(key, None))
 
     def _open(self, node: unpack.Node) -> None:
         from ui.details import main_window
@@ -541,6 +593,8 @@ class DecompileTab(QWidget):
         if self._disposed:
             return
         self._disposed = True
+        for dialog in list(self._properties.values()):
+            dialog.close()
         self.stop()
         self._run += 1
         self._native.clear()
