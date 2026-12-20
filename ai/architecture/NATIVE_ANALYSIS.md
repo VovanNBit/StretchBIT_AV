@@ -60,7 +60,7 @@ solver. Новая аналитика находится в `native/analysis/src
 - `analyzer/native_correlate.py`: связи по машинным адресам, кандидаты соответствия
   переменных, проверки противоречий.
 - `bench/native_observe.py`: обработка готового transcript, **без открытия Rizin**.
-- `tools/decompiler_bench.py`: `build`, `measure`, `compare`, `observe`,
+- `dev_tools/benchmarks/decompiler_bench.py`: `build`, `measure`, `compare`, `observe`,
   `compare-observations`; опция `measure --observe`.
 
 Граф содержит функции, блоки, инструкции, переменные, типы, рёбра CFG, xrefs,
@@ -109,9 +109,9 @@ SSA-значения идентифицируются по определяющ�
 ## Запуск из основного рабочего дерева
 
 ```powershell
-python tools/decompiler_bench.py observe --measurement reports/native/stage12-20261210/baseline-final --out reports/native/observed
-python tools/decompiler_bench.py observe --measurement reports/native/stage12-20261210/repeat-final --out reports/native/observed-repeat --previous reports/native/observed
-python tools/decompiler_bench.py compare-observations --before reports/native/observed --after reports/native/observed-repeat
+python dev_tools/benchmarks/decompiler_bench.py observe --measurement reports/native/stage12-20261210/baseline-final --out reports/native/observed
+python dev_tools/benchmarks/decompiler_bench.py observe --measurement reports/native/stage12-20261210/repeat-final --out reports/native/observed-repeat --previous reports/native/observed
+python dev_tools/benchmarks/decompiler_bench.py compare-observations --before reports/native/observed --after reports/native/observed-repeat
 ```
 
 Для нового полного измерения: `measure --build <готовая-сборка> --out <новая-папка> --observe`.

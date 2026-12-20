@@ -30,7 +30,7 @@ frame16MiB/result128MiB/stderr4MiB/queues не ослаблены.
 
 ## Профилирование и методика
 
-`tools/native_memory_profile.py`: Python tracemalloc live/retained/phase peaks,
+`dev_tools/benchmarks/native_memory_profile.py`: Python tracemalloc live/retained/phase peaks,
 раздельные parent/child OS counters, top allocation lines.
 `--allocation-profile`: отдельный C++ диагностический build со счётчиками global
 new/delete и Expat malloc/realloc/free; attribution по фазе рождения allocation.

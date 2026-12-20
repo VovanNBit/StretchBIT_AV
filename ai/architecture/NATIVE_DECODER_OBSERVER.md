@@ -59,7 +59,7 @@ F3/MOVDQU `f3410f6f0480` / `f3410f6f0488`: mandatory, repeat=false,
 ## Независимые evaluators и PDB
 
 `bench/native_accuracy.py`, ручные `decoder_oracles.json` / `type_oracles.json`,
-`tools/native_decoder_evaluate.py`, `tools/native_quality_report.py`.
+`dev_tools/benchmarks/native_decoder_evaluate.py`, `dev_tools/benchmarks/native_quality_report.py`.
 20 byte fixtures (18 positive/2 negative) прошли на обоих декодерах; проверки
 boundaries/lengths/mnemonics, заданных memory/prefix/target полей и finite CFG.
 Это не arbitrary-binary accuracy. Unknown остаётся в знаменателе.

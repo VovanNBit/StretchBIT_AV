@@ -82,7 +82,7 @@ Header-only изменение не проходит. Новые warnings или
 ## Сборка и явный запуск
 
 ```powershell
-python tools/build_analysis_worker.py --out build/analysis-worker-stage6-bridge-final
+python dev_tools/decompiler/build_analysis_worker.py --out build/analysis-worker-stage6-bridge-final
 ```
 
 ```python

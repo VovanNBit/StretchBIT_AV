@@ -101,10 +101,10 @@ Sampled aggregate private peak всей семьи Python/Rizin/worker (5мс):
 - Полный pytest и принятый semantic corpus этапа5 повторно не запускались.
 
 ```powershell
-python tools/build_analysis_worker.py --out build/analysis-worker-stage6-iteration2-final
-python tools/native_integration_build.py <новый-build-каталог>
-python tools/native_integration_independent_evaluate.py <build> <новый-output>
-python tools/native_integration_overhead.py --out <новый-json> --repeats 3
+python dev_tools/decompiler/build_analysis_worker.py --out build/analysis-worker-stage6-iteration2-final
+python dev_tools/experiments/native_integration_build.py <новый-build-каталог>
+python dev_tools/experiments/native_integration_independent_evaluate.py <build> <новый-output>
+python dev_tools/experiments/native_integration_overhead.py --out <новый-json> --repeats 3
 ```
 
 Default worker opt-in API — `build/analysis-worker-stage6-iteration2-final`.

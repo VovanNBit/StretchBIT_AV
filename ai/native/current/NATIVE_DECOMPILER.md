@@ -65,17 +65,17 @@ MSVC с целевыми x86/x64-компиляторами. Скачивани�
 Для самодостаточного корпуса SDK-заголовки и vcvars не требуются.
 
 ```powershell
-python tools/decompiler_bench.py build --out reports/native/build
-python tools/decompiler_bench.py measure --build reports/native/build --out reports/native/baseline
-python tools/decompiler_bench.py measure --build reports/native/build --out reports/native/repeat
-python tools/decompiler_bench.py compare --before reports/native/baseline --after reports/native/repeat --out reports/native/comparison.json
+python dev_tools/benchmarks/decompiler_bench.py build --out reports/native/build
+python dev_tools/benchmarks/decompiler_bench.py measure --build reports/native/build --out reports/native/baseline
+python dev_tools/benchmarks/decompiler_bench.py measure --build reports/native/build --out reports/native/repeat
+python dev_tools/benchmarks/decompiler_bench.py compare --before reports/native/baseline --after reports/native/repeat --out reports/native/comparison.json
 ```
 
 Для небольшой матрицы:
 
 ```powershell
-python tools/decompiler_bench.py build --out reports/native/small --arch x64 --optimization Od O2
-python tools/decompiler_bench.py measure --build reports/native/small --out reports/native/small-baseline --symbols none
+python dev_tools/benchmarks/decompiler_bench.py build --out reports/native/small --arch x64 --optimization Od O2
+python dev_tools/benchmarks/decompiler_bench.py measure --build reports/native/small --out reports/native/small-baseline --symbols none
 ```
 
 При необходимости задайте `--msvc-root`:

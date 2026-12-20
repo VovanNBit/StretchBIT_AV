@@ -104,15 +104,15 @@ variadic, целевые функции косвенных вызовов, от�
 ## Использование
 
 ```powershell
-python tools/decompiler_bench.py observe --measurement reports/native/stage12-20261210/baseline-final --out reports/native/observed
-python tools/decompiler_bench.py observe --measurement reports/native/stage12-20261210/repeat-final --out reports/native/observed-repeat --previous reports/native/observed
-python tools/decompiler_bench.py compare-observations --before reports/native/observed --after reports/native/observed-repeat
+python dev_tools/benchmarks/decompiler_bench.py observe --measurement reports/native/stage12-20261210/baseline-final --out reports/native/observed
+python dev_tools/benchmarks/decompiler_bench.py observe --measurement reports/native/stage12-20261210/repeat-final --out reports/native/observed-repeat --previous reports/native/observed
+python dev_tools/benchmarks/decompiler_bench.py compare-observations --before reports/native/observed --after reports/native/observed-repeat
 ```
 
 Для нового стандартного измерения с последующим наблюдением:
 
 ```powershell
-python tools/decompiler_bench.py measure --build reports/native/stage12-20261210/build --out reports/native/new-observation --observe
+python dev_tools/benchmarks/decompiler_bench.py measure --build reports/native/stage12-20261210/build --out reports/native/new-observation --observe
 ```
 
 Наблюдатель читает только сохранённый transcript. Дополнительных команд Rizin,

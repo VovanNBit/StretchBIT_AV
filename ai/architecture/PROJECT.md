@@ -14,8 +14,8 @@
 - `vpn/`: ядра, маршрутизация, kill switch, возврат DNS/прокси после сбоя.
 - `diag/`: локальные журналы, обезличивание, crash-report, диагностические архивы.
 - `selfguard.py`: отдельный сторож, возврат сети и перезапуск после нештатного выхода.
-- `updater.py`, `tools/feeds_mirror.py`: прямые базы и подписанное зеркало.
-- `build_release.py`, `StretchBIT.spec`, `installer.iss`: ZIP/установщик.
+- `updater.py`, `dev_tools/feeds/feeds_mirror.py`: прямые базы и подписанное зеркало.
+- `dev_tools/build_release.py`, `StretchBIT.spec`, `installer.iss`: ZIP/установщик.
 
 Пути: userdata — конфигурация учётной записи, datadirs — журналы/кэш/отчёты.
 Нельзя подменять рабочие данные реального пользователя тестовыми.
@@ -62,14 +62,14 @@ test_service.py, test_yara_tiers.py, test_feeds_mirror.py.
 
 ## Сборка редакций
 
-В `build_release.py` выбор редакции отделён от формата поставки. Ключи `--test` и `--release` взаимоисключающие.
+В `dev_tools/build_release.py` выбор редакции отделён от формата поставки. Ключи `--test` и `--release` взаимоисключающие.
 
 | Что собрать | Команда |
 |---|---|
-| Только Test | `python build_release.py --test --zip --installer` |
-| Только Release | `python build_release.py --release --zip --installer` |
-| Обе редакции | `python build_release.py --zip --installer` |
-| Только архив исходников Rizin и rz-ghidra | `python build_release.py --riz_source` |
+| Только Test | `python dev_tools/build_release.py --test --zip --installer` |
+| Только Release | `python dev_tools/build_release.py --release --zip --installer` |
+| Обе редакции | `python dev_tools/build_release.py --zip --installer` |
+| Только архив исходников Rizin и rz-ghidra | `python dev_tools/build_release.py --riz_source` |
 
 Можно оставить один формат. Без флагов формата обычная сборка готовит каталоги в `dist`. При выборе Test сборщик передаёт `--test` в `StretchBIT.spec` после разделителя `--`. PyInstaller сразу создаёт `StretchBIT-test`. Имя исполняемого файла всегда `StretchBIT.exe`. При сборке обеих редакций PyInstaller запускается один раз. У каждой редакции свои маркер и манифест.
 
@@ -108,10 +108,10 @@ test_service.py, test_yara_tiers.py, test_feeds_mirror.py.
 
 | Задача | Команда |
 |---|---|
-| Собрать обе редакции и записать хэши только Release | `python build_release.py --zip --installer --sha_R` |
-| Только пересчитать хэши Release | `python build_release.py --sha_R` |
-| Только пересчитать хэши Test | `python build_release.py --sha_T` |
-| Вернуть хэши обеих редакций без пересборки | `python build_release.py --sha_R --sha_T` |
+| Собрать обе редакции и записать хэши только Release | `python dev_tools/build_release.py --zip --installer --sha_R` |
+| Только пересчитать хэши Release | `python dev_tools/build_release.py --sha_R` |
+| Только пересчитать хэши Test | `python dev_tools/build_release.py --sha_T` |
+| Вернуть хэши обеих редакций без пересборки | `python dev_tools/build_release.py --sha_R --sha_T` |
 
 Файл `SHA256SUMS` общий. Ключи `--sha_R` и `--sha_T` ограничивают его содержимое независимо от выбора редакции для сборки. Можно добавить `--isolated` для работы с подкаталогом версии. Для каждой выбранной редакции учитываются готовые ZIP и установщик текущей версии. Без фильтра при упаковке в список также включается уже существующий архив исходников Rizin. Хэши вычисляются заново по файлам на диске. Прежние строки, посторонние файлы и другие версии не используются. Если ни одного подходящего пакета нет, сборщик сообщает об ошибке и сохраняет старый список. Для обновления каждой опубликованной редакции нужен хэш её установщика.
 
@@ -160,12 +160,28 @@ test_service.py, test_yara_tiers.py, test_feeds_mirror.py.
 
 ## Инструменты разработки
 
-Из корня проекта запускать `python dev_tools/dev_gui.py` для [GUI с локальным ядром](SERVICE.md#запуск-из-ide-с-локальным-ядром) и `python dev_tools/check.py` для [итоговых проверок](../WORKFLOW.md#итоговые-проверки). Проверка из `tools/lint.py` вошла в `check.py`. Каталог `dev_tools/` исключён из сборок обеих редакций.
+В локальной `main` скрипты разработчика собраны в `dev_tools/`. Команды ниже выполняются из корня проекта. Для старых конфигураций запуска в IDE нужно выбрать новые файлы. Параметры сборки сохранены.
 
-Для замеров вместо прежнего `python tools/native_worker_bench.py` использовать `python -m bench.native_cpp` с теми же параметрами. В архивных отчётах сохранены команды на дату замера. После удаления обёртки изменился SHA-256 модуля замеров. Для нового сравнения A/B нужны результаты, полученные одной версией модуля. Проверку совпадения в `tools/native_cpp_ab.py` сохранить.
+| Что запустить | Путь или команда |
+|---|---|
+| [Сборка Test, Release и архивов](#сборка-редакций) | `python dev_tools/build_release.py --help` |
+| [GUI с локальным ядром](SERVICE.md#запуск-из-ide-с-локальным-ядром) | `python dev_tools/dev_gui.py` |
+| [Полный pytest, Ruff и проверка Git](../WORKFLOW.md#итоговые-проверки) | `python dev_tools/check.py` |
+| Сборка декомпилятора и C++23 | `dev_tools/decompiler/` содержит `build_tools.py`, `build_native_bridge.py`, `build_release_engine.py`, `build_analysis_worker.py`, `package_decompiler.py`, `fetch_native_decoders.py`, исходники `dotnet/`, патч и проверки SDK. |
+| [Зеркало и подпись баз](../operations/FEEDS_SIGNING.md) | `dev_tools/feeds/feeds_mirror.py` и `feeds_keygen.py`. GitHub Actions выбирает из репозитория скрипт зеркала и корневой `ed25519.py`. |
+| [Диагностика](DIAGNOSTICS.md) | `python dev_tools/diagnostics/import_reports.py --help` и `python dev_tools/diagnostics/recover_own_logs.py --help` |
+| Стенд и измерения | `python dev_tools/benchmarks/stand.py --help` и `python dev_tools/benchmarks/decompiler_bench.py --help`. Рядом находятся `native_artifacts.py`, `native_cpp_ab.py`, измерители памяти, декодеров и качества. |
+| Эксперименты | `dev_tools/experiments/` содержит `build_native_stage7.py`, `native_integration_*.py`, `native_storage_scale.py`, non-FP и экспериментальные патчи. |
 
-Следующая задача после согласования с пользователем
+### Сборка после переноса
 
-- Разобрать остальные инструменты по назначению. Отдельно учесть диагностику, обновление баз, декомпилятор, замеры, эксперименты и .NET. Перед переносом `build_release.py` проверить вычисление корня, определение Test из `dist`, сборку ZIP и установщика.
-- Сверить импорты, вызовы из подпроцессов, пути к сигнатурам и архивам, `StretchBIT.spec`, список файлов в `.github/workflows/feeds-mirror.yml` и тесты. Сохранить доступ приложения к `tools/bin` и отчётам Test из `bench`.
-- До отдельного решения оставить `tools/stand.py` и остальные скрипты на месте. Проверять назначение экспериментов до удаления.
+- PyInstaller исключает `dev_tools` для обеих редакций. В `tools/bin` остаются программы, которые использует анализатор, и уведомления о лицензиях. `build_tools.py dotnet` берёт проект из `dev_tools/decompiler/dotnet` и публикует помощника в `tools/bin/dotnet`.
+- Для локальной Test из `dist` помимо проверок [каталога и маркера](#общие-и-личные-исключения) нужны `dev_tools/build_release.py` и `dev_tools/dev_gui.py`. Предыдущий код ищет сборщик в корне. Для работы с общими исключениями пересобрать Test. Установщик и ZIP сохраняют прежнюю изоляцию.
+- Изменились пути и SHA-256 входных файлов сборки движка и C++23. При переходе со старой рабочей копии сохранить отдельно прежние `build/rc2-native` и `build/rc1-native/worker` перед чистой пересборкой. Не редактировать манифесты вручную. Проверенный SDK остаётся в `build/native-bridge-20261214`. Архив `--riz_source` содержит скрипты и патч по тем же относительным путям, что и в проекте.
+- В корне остаётся `setup.py` для setuptools. `native/amsi/build.py` собирает соседние исходники провайдера. Модули и тестовые данные `bench/` остаются на месте, включая `bench.reportwindow` и `bench.resources` для Test.
+
+Проверка переноса 20.12.2026 в локальной `main`. После сборки из существующего SDK совпали SHA-256 всех 27 бинарных файлов в манифесте движка, включая `rizin.exe` и `core_ghidra.dll`. Для отдельного C++23-модуля изменился идентификатор сборки. Из его входов изменились скрипт сборки и `native/analysis/THIRD_PARTY.md`. Повторная подготовка приняла оба комплекта из кэша. Временный архив `--riz_source` прошёл проверку CRC и SHA-256. Полные редакции приложения при переносе не собирались.
+
+### Воспроизведение старых замеров
+
+В исторических отчётах сохранены команды на дату проверки. Для старой команды `python tools/native_worker_bench.py` использовать `python -m bench.native_cpp` с теми же параметрами. Для новых сравнений A/B обе стороны должны использовать одну версию измерителя. Проверка в `dev_tools/benchmarks/native_cpp_ab.py` сохранена. Оценщик non-FP записывает новые снимки и результаты в `build/nonfp-61-63/evaluation/v4/` отдельно от v3. Перенос сам по себе не запускает эксперименты.

@@ -109,7 +109,7 @@
 - Собственные восстановленные журналы лежат в `reports/recovered-logs/` с
   recovery-manifest-20261128-040259.json: копии, оригиналы/карантин не изменялись.
   Они не относятся к native cleanup. Присланные архивы — в `user_reports/`,
-  обрабатывать ограниченным `tools/import_reports.py`.
+  обрабатывать ограниченным `dev_tools/diagnostics/import_reports.py`.
 - Реальные installed SYSTEM DPAPI/UAC другой учётной записи/драйверы/USB/VPN/
   crash и multi-user acceptance не заменяются mock/temp pytest.
 

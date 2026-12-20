@@ -65,7 +65,7 @@ interprocedural passes не писать параллельно на Python. И�
   автоматически сжимаются стандартным zipfile: ZIP_DEFLATED/compresslevel6.
   Replay/observer/decompiler CLI вызывают compact после завершения измерений,
   вне core timers и memory sampling. Для ручных результатов:
-  `python tools/native_artifacts.py --root reports/native`.
+  `python dev_tools/benchmarks/native_artifacts.py --root reports/native`.
 - `.native-artifacts.json` связывает logical path → SHA-256 → raw keeper или
   ZIP member. Reader проверяет размеры/CRC/SHA-256 и читает только нужный member,
   без extractall. Новые model writes не создают побайтный дубликат.
@@ -406,7 +406,7 @@ transaction/deadline/cancel/resource limits. Причины включают par
 type ambiguity/conflict, width change, PHI widening, opaque INDIRECT/CALL,
 неподвязанные ABI inputs и потерю точности при переносе call summary.
 События ссылаются на конкретные SSA operations/values; исходные facts остаются
-доступны для проверки. `tools/native_semantic_evaluate.py --trace` сохраняет
+доступны для проверки. `dev_tools/benchmarks/native_semantic_evaluate.py --trace` сохраняет
 только counts и несколько примеров, не полные trace/model dumps.
 
 Стек и parameter-rooted memory теперь используют один address worklist.

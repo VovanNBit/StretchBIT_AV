@@ -260,9 +260,9 @@ r0/r1 и Python restore/semantic полного расширенного model, 
 Не запускать performance одновременно с тестами/ASan/сборками.
 
 ```powershell
-python tools/build_analysis_worker.py --out build/analysis-worker-decoders
-python tools/native_decoder_evaluate.py --worker build/analysis-worker-decoders/analysis-worker.exe --out <new-finite.json>
-python tools/native_quality_report.py --build reports/native/stage12-20261210/build --measurement reports/native/stage12-20261210/baseline-final --out <new-quality.json>
-python tools/native_worker_bench.py --measurement reports/native/stage12-20261210/baseline-final --golden reports/native/stage3-20261211/baseline-model-final --worker build/analysis-worker-decoders/analysis-worker.exe --out <new-replay-dir> --repeats 20 --warmups 3
-python tools/native_decoder_bench.py --input reports/native/cpp-optimization/performance-final/input --worker build/analysis-worker-decoders/analysis-worker.exe --out <new-observer-dir> --repeats 20 --warmups 3
+python dev_tools/decompiler/build_analysis_worker.py --out build/analysis-worker-decoders
+python dev_tools/benchmarks/native_decoder_evaluate.py --worker build/analysis-worker-decoders/analysis-worker.exe --out <new-finite.json>
+python dev_tools/benchmarks/native_quality_report.py --build reports/native/stage12-20261210/build --measurement reports/native/stage12-20261210/baseline-final --out <new-quality.json>
+python -m bench.native_cpp --measurement reports/native/stage12-20261210/baseline-final --golden reports/native/stage3-20261211/baseline-model-final --worker build/analysis-worker-decoders/analysis-worker.exe --out <new-replay-dir> --repeats 20 --warmups 3
+python dev_tools/benchmarks/native_decoder_bench.py --input reports/native/cpp-optimization/performance-final/input --worker build/analysis-worker-decoders/analysis-worker.exe --out <new-observer-dir> --repeats 20 --warmups 3
 ```

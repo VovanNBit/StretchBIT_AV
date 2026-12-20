@@ -63,8 +63,8 @@ JSON integers хранятся десятичными числами без пр
 не выполняются:
 
 ```powershell
-python tools/build_analysis_worker.py
-python tools/native_worker_bench.py `
+python dev_tools/decompiler/build_analysis_worker.py
+python -m bench.native_cpp `
   --measurement reports/native/stage12-20261210/baseline-final `
   --golden reports/native/stage3-20261211/baseline-model-final `
   --out reports/native/cpp-stage1/performance-final `

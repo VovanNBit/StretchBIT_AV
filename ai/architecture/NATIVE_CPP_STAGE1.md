@@ -19,9 +19,9 @@
   `native_pcode.py`, `native_correlate.py`.
 - **Python-эталон сохранён неизменным и независимым.** C++ не вызывает его.
 - `analyzer/native_worker.py`: непривилегированный supervisor/client.
-- `tools/build_analysis_worker.py`: MSVC/SDK build с source/config ID, binary/
+- `dev_tools/decompiler/build_analysis_worker.py`: MSVC/SDK build с source/config ID, binary/
   compiler/library hashes, командами и исходными снимками.
-- `bench/native_cpp.py` / `tools/native_worker_bench.py`: replay parity и измерения.
+- `bench/native_cpp.py` / `python -m bench.native_cpp`: replay parity и измерения.
 - Новые native/security/benchmark-preparation тесты; GUI и стандартный baseline
   не переключаются на worker автоматически.
 
@@ -166,9 +166,9 @@ direct collectors/SSA bridge и тяжёлые C++ passes с политикой 
 ## Команды из main
 
 ```powershell
-python tools/build_analysis_worker.py
-python tools/native_worker_bench.py --measurement reports/native/stage12-20261210/baseline-final --golden reports/native/stage3-20261211/baseline-model-final --out reports/native/cpp-stage1/performance-final --warmups 3 --repeats 20
-python tools/build_analysis_worker.py --out build/analysis-worker-asan --sanitize
+python dev_tools/decompiler/build_analysis_worker.py
+python -m bench.native_cpp --measurement reports/native/stage12-20261210/baseline-final --golden reports/native/stage3-20261211/baseline-model-final --out reports/native/cpp-stage1/performance-final --warmups 3 --repeats 20
+python dev_tools/decompiler/build_analysis_worker.py --out build/analysis-worker-asan --sanitize
 ```
 
 Исправление AboutPage задокументировано отдельно в `b1fe510`. Порядок хранения результатов и рабочей памяти обновлён в [регламенте ветки](../operations/DOCUMENTATION_BRANCH.md).

@@ -11,11 +11,12 @@
 
 | Задача | Материалы |
 |---|---|
-| Выбрать редакцию, папку выпуска и хэши | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
+| Собрать приложение через `python dev_tools/build_release.py` | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
 | Проверить, какие правила попадут в обе редакции | [Общие и личные исключения](architecture/PROJECT.md#общие-и-личные-исключения) · [Сетевые маячки](architecture/PROJECT.md#сетевые-маячки) |
 | Проверить версию драйвера и исправление уязвимости | [LOLDrivers, версии драйверов, сборки Windows и CVE](architecture/PROJECT.md#уязвимые-драйверы) · [Замена прежней базы](architecture/PROJECT.md#переход-на-новый-формат-loldrivers) |
 | Найти настройки обычного GUI, dev_gui, Test и Release | [Профили конфигурации](architecture/PROJECT.md#профили-конфигурации) |
-| Запустить `python dev_tools/check.py` или найти оставшиеся задачи | [Проверки](WORKFLOW.md#итоговые-проверки) · [Инструменты](architecture/PROJECT.md#инструменты-разработки) · [Очередь](../AI_memory.md#будущие-реализации) |
+| Найти скрипт после переноса из `tools/` | [Структура dev_tools и команды](architecture/PROJECT.md#инструменты-разработки) |
+| Проверить изменения через `python dev_tools/check.py` | [Итоговые проверки](WORKFLOW.md#итоговые-проверки) |
 | Запустить GUI и ядро из IDE без сборки | [dev_tools/dev_gui.py, UAC и проверка канала](architecture/SERVICE.md#запуск-из-ide-с-локальным-ядром) |
 | Понять границы GUI и службы | [Архитектура службы](architecture/SERVICE.md) · [Модель доступа](architecture/SECURITY.md) · [Разрешения инструментов](architecture/TOOL_PERMISSIONS.md) |
 | Выбрать общий срок доступа, создать, сменить или снять пароль | [Пароль, UAC, срок доступа и подтверждение выхода](architecture/SECURITY.md#пароль-администратора-программы) |

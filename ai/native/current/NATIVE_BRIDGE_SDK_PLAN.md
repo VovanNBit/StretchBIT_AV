@@ -17,10 +17,10 @@ rz-ghidra0.9.0 (`999df7b8e78919b75a330b4710acaf8f956f65cc`) и его Ghidra for
 Нужны C++ decompiler/Sleigh, не Java GUI Ghidra. Собираются x86/x64 Sleigh specs;
 Cutter и отдельные Sleigh asm/analysis plugins отключены.
 
-Рецепт: `python tools/build_native_bridge.py`; продолжение по `--phase configure/compile`.
+Рецепт: `python dev_tools/decompiler/build_native_bridge.py`; продолжение по `--phase configure/compile`.
 MSVC/Windows SDK берутся из установленного toolchain, остальные инструменты —
 только из локального venv: Meson1.9.1, Ninja1.13.2, CMake3.31.6, pkgconf3.0.7.post0,
-PyYAML6.0.3, colorama0.4.6; wheel SHA закреплены в `tools/native_bridge_requirements.txt`.
+PyYAML6.0.3, colorama0.4.6; wheel SHA закреплены в `dev_tools/decompiler/native_bridge_requirements.txt`.
 Moving ref Capstone `v5` и tag libmspack `v1.11` заменены полными commit IDs
 в двух локальных `.wrap`; алгоритмы Rizin/Ghidra и stale-subproject checks не меняются.
 Для локализованного MSVC нужен `PYTHONUTF8=0`; принудительный UTF-8 ломал compiler detection.
@@ -40,7 +40,7 @@ CMake/pkg-config metadata и2 Sleigh `.sla` в отдельный prefix.
 Новый `core_ghidra.dll` SHA256:
 `0a49388d1ea0b900a086287c1b487c85de6cd40c70f0ea0581cbd80b51f69dbf`.
 Rizin SHA256:`1a1843c653e01c4182c90c2125bc3262e4cd49c978e1b284f2e2c34a1349aac3`.
-Воспроизведение: `python tools/build_native_bridge.py`, затем `--phase reproduce`.
+Воспроизведение: `python dev_tools/decompiler/build_native_bridge.py`, затем `--phase reproduce`.
 Rizin-библиотеки собраны один раз; их второй clean build и byte identity между разными
 путями/toolchains не проверялись. Полные исходные pin IDs и команды — в рецепте/build manifest.
 Генератор upstream также поменял LF→CRLF в двух command tables Rizin:

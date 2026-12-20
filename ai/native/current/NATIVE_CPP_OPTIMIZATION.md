@@ -308,14 +308,14 @@ PDB/type/boundary oracles и объективные accuracy metrics остаю�
 ### Команды
 
 ```powershell
-python tools/build_analysis_worker.py
-python tools/build_analysis_worker.py --out build/analysis-worker-profile-after --allocation-profile
-python tools/native_memory_profile.py --prepared reports/native/cpp-stage1/performance-final/input/x64-O2-pdb.json --worker build/analysis-worker-profile-after/analysis-worker.exe --out <new-profile.json>
-python tools/build_analysis_worker.py --out build/analysis-storage-experiment --storage-experiment
-python tools/native_storage_scale.py --executable build/analysis-storage-experiment/analysis-storage-experiment.exe --out <new-scale.json>
-python tools/native_worker_bench.py --measurement reports/native/stage12-20261210/baseline-final --golden reports/native/stage3-20261211/baseline-model-final --out reports/native/cpp-optimization/performance-final --repeats 20 --warmups 3
-python tools/native_optimization_report.py --before reports/native/cpp-stage1/performance-final/summary.json --after reports/native/cpp-optimization/performance-final/summary.json --out reports/native/cpp-optimization/comparison.json
-python tools/native_cpp_ab.py --accepted reports/native/cpp-optimization/accepted-before --input reports/native/cpp-stage1/performance-final/input --out reports/native/cpp-optimization/native-ab-control.json --repeats 20 --warmups 3
+python dev_tools/decompiler/build_analysis_worker.py
+python dev_tools/decompiler/build_analysis_worker.py --out build/analysis-worker-profile-after --allocation-profile
+python dev_tools/benchmarks/native_memory_profile.py --prepared reports/native/cpp-stage1/performance-final/input/x64-O2-pdb.json --worker build/analysis-worker-profile-after/analysis-worker.exe --out <new-profile.json>
+python dev_tools/decompiler/build_analysis_worker.py --out build/analysis-storage-experiment --storage-experiment
+python dev_tools/experiments/native_storage_scale.py --executable build/analysis-storage-experiment/analysis-storage-experiment.exe --out <new-scale.json>
+python -m bench.native_cpp --measurement reports/native/stage12-20261210/baseline-final --golden reports/native/stage3-20261211/baseline-model-final --out reports/native/cpp-optimization/performance-final --repeats 20 --warmups 3
+python dev_tools/benchmarks/native_optimization_report.py --before reports/native/cpp-stage1/performance-final/summary.json --after reports/native/cpp-optimization/performance-final/summary.json --out reports/native/cpp-optimization/comparison.json
+python dev_tools/benchmarks/native_cpp_ab.py --accepted reports/native/cpp-optimization/accepted-before --input reports/native/cpp-stage1/performance-final/input --out reports/native/cpp-optimization/native-ab-control.json --repeats 20 --warmups 3
 ```
 
 Финальные output paths нельзя перезаписывать при повторном эксперименте.
