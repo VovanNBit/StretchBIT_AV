@@ -31,7 +31,6 @@
 git -C ..\myav-ai-docs status --short --branch
 git -C ..\myav-ai-docs add -- AI_memory.md ai/README.md
 git -C ..\myav-ai-docs diff --cached --name-status
-git -C ..\myav-ai-docs diff --cached --check
 git -C ..\myav-ai-docs commit -m "docs: обновить память и указатель"
 git -C ..\myav-ai-docs push origin docs/ai-reference
 git -C ..\myav-ai-docs status --short --branch
