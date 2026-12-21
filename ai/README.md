@@ -9,7 +9,7 @@
 
 | Задача | Материалы |
 |---|---|
-| Собрать приложение через `python dev_tools/build_release.py` | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
+| Собрать приложение через `python dev_tools/build_release.py` | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [Профиль издателя и --telemetry](architecture/PROJECT.md#профиль-издателя) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
 | Проверить, какие правила попадут в обе редакции | [Общие и личные исключения](architecture/PROJECT.md#общие-и-личные-исключения) · [Сетевые маячки](architecture/PROJECT.md#сетевые-маячки) |
 | Разобрать сетевое событие System с PID 4 | [Привязка DNS и TLS, DGA и фильтр событий](architecture/SECURITY.md#эвристика-dga-в-dns-и-tls) |
 | Проверить версию драйвера и исправление уязвимости | [LOLDrivers, версии драйверов, сборки Windows и CVE](architecture/PROJECT.md#уязвимые-драйверы) · [Замена прежней базы](architecture/PROJECT.md#переход-на-новый-формат-loldrivers) |
@@ -26,7 +26,7 @@
 | Сравнить оценку ядра и действующий вердикт | [Две очереди YARA, память, поведение, подписи и результаты тестов](audits/THREAT_RISK_SHADOW.md) |
 | Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
 | Настроить панель разработчика и подключение к MariaDB | [Закрытый вход](operations/DIAGNOSTICS_SERVER.md#закрытый-вход-в-панель) · [Сессия и стили](operations/DIAGNOSTICS_SERVER.md#сессия-и-стили-после-входа-по-ключу) · [Проверка MariaDB](operations/DIAGNOSTICS_SERVER.md#проверка-mariadb-через-панель) · [Результаты загрузки](operations/DIAGNOSTICS_SERVER.md#приём-четырёх-отчётов-на-хостинге) · [Обновление через SFTP и коды ошибок](operations/DIAGNOSTICS_SERVER.md#обновление-через-sftp) · [Настройка API](operations/DIAGNOSTICS_SERVER.md#api-для-приложения) · [Проверка API на домене](operations/DIAGNOSTICS_SERVER.md#проверка-api-на-хостинге) |
-| Проверить согласия, состав сводки и автоматическую отправку | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
+| Проверить согласия, состав сводки и автоматическую отправку | [Диагностика](architecture/DIAGNOSTICS.md) · [Документы сборки](architecture/PROJECT.md#профиль-издателя) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
 | Посмотреть очередь идей и варианты источников | [Будущие реализации](../AI_memory.md#будущие-реализации) · [Репутация по SHA-256](architecture/REPUTATION.md) · [Расширения браузеров](architecture/REPUTATION.md#репутация-расширений-браузеров) |
 | Обновить документы или разобраться в рабочих копиях | [Ветки, каталоги и публикация](operations/DOCUMENTATION_BRANCH.md) |
 
