@@ -1,0 +1,251 @@
+"""Передача только на подставную сеть и во временный профиль."""
+import io
+import json
+import ssl
+import time
+import zipfile
+from email.message import Message
+from types import SimpleNamespace
+
+import pytest
+
+from diag import consent, delivery, support, transport
+from ui import settings as cfg
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    values = dict(cfg.DEFAULTS)
+    monkeypatch.setattr(cfg, "get", values.get)
+    monkeypatch.setattr(cfg, "set_", values.__setitem__)
+    monkeypatch.setattr(delivery.userdata, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(delivery.datadirs, "LOGS", tmp_path)
+    monkeypatch.setattr(delivery.edition, "is_test", lambda: True)
+    clock = [int(time.time())]
+    monkeypatch.setattr(delivery, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(consent, "time", delivery.time)
+    monkeypatch.setattr(support, "time", delivery.time)
+    calls = []
+    monkeypatch.setattr(transport, "register", lambda: calls.append("register") or "b"*64)
+    monkeypatch.setattr(transport, "revoke", lambda key: calls.append("revoke"))
+    monkeypatch.setattr(transport, "upload", lambda key, kind, data: calls.append((kind, data)) or True)
+
+    def add(kind="essential", level="ERROR", component="app", **fields):
+        row = dict(time=clock[0], component=component, level=level, **fields)
+        with (tmp_path / support.FILES[kind]).open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(row) + "\n")
+
+    def advance(seconds=2):
+        clock[0] += seconds
+
+    return SimpleNamespace(values=values, calls=calls, add=add, advance=advance, root=tmp_path, clock=clock)
+
+
+def test_only_new_error_after_consent_and_no_replays(env):
+    env.add(code=1)
+    delivery.process()
+    assert not env.calls
+    consent.accept()
+    env.advance()
+    env.add(level="INFO")
+    env.add(component="vpn")
+    env.add(code=7, message="SECRET", path="PRIVATE")
+    env.advance()
+    delivery.process()
+    assert env.calls[0] == "register" and env.calls[1][0] == "essential"
+    with zipfile.ZipFile(io.BytesIO(env.calls[1][1])) as z:
+        event = json.loads(z.read("events.jsonl"))
+        assert event["code"] == 7 and set(event) == {"component", "time", "level", "code"}
+        assert set(z.namelist()) == {"manifest.json", "events.jsonl"}
+    assert b"b"*64 not in delivery._path("client").read_bytes()
+    env.advance(3600)
+    delivery.process()
+    assert len(env.calls) == 2
+    env.values["privacy/essential_disabled"] = True
+    consent.accept()
+    delivery.process()
+    assert env.calls[-1] == "revoke" and not delivery._path("client").exists()
+    assert not delivery.grants()
+
+
+def test_no_empty_registration_limited_batch_and_expired_key(env):
+    consent.accept()
+    env.advance()
+    delivery.process()
+    assert not env.calls
+    for code in range(305):
+        env.add(code=code)
+    env.advance()
+    delivery.process()
+    with zipfile.ZipFile(io.BytesIO(env.calls[1][1])) as z:
+        rows = z.read("events.jsonl").splitlines()
+        assert [json.loads(row)["code"] for row in rows] == list(range(5, 305))
+    env.advance(transport.LIFETIME)
+    env.add(code=306)
+    env.advance()
+    delivery.process()
+    assert env.calls[2] == "register" and env.calls[3][0] == "essential"
+    with zipfile.ZipFile(io.BytesIO(env.calls[3][1])) as z:
+        assert json.loads(z.read("events.jsonl"))["code"] == 306
+
+
+def test_optional_scopes_revocation_and_reacceptance(env, monkeypatch):
+    consent.accept()
+    env.values.update({"support/extra": True, "support/vpn": True})
+    assert set(delivery.grants()) == {"essential"}
+    env.values.update({"support/revision": consent.revision(), "support/extra_since": env.clock[0],
+                       "support/vpn_since": env.clock[0]})
+    env.add("extra", "INFO", "service")
+    env.add("vpn", "INFO", "vpn")
+    env.advance()
+    delivery.process()
+    assert [item[0] for item in env.calls[1:]] == ["extra", "vpn"]
+    env.values["support/extra"] = False
+    delivery.process()
+    assert not delivery._path("extra").exists() and not delivery._path("vpn").exists()
+    monkeypatch.setattr(consent, "revision", lambda: "new")
+    assert not delivery.grants()
+    consent.accept()
+    assert set(delivery.grants()) == {"essential"}
+
+
+def test_offline_backoff_retry_same_zip_and_duplicate(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+    attempts = []
+
+    def upload(key, kind, data):
+        attempts.append(data)
+        if len(attempts) == 1:
+            raise transport.DeliveryError(429, 600)
+        return False
+
+    monkeypatch.setattr(transport, "upload", upload)
+    delivery.process()
+    env.advance(599)
+    delivery.process()
+    assert len(attempts) == 1
+    env.advance()
+    delivery.process()
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert "zip" not in delivery._read("essential")
+    assert env.calls == ["register"]
+
+
+def test_revoke_during_registration_stops_upload(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+
+    def register():
+        env.values["privacy/essential_disabled"] = True
+        return "a"*64
+
+    monkeypatch.setattr(transport, "register", register)
+    delivery.process()
+    delivery.process()
+    assert env.calls == ["revoke"]
+    assert not delivery._path("essential").exists()
+
+
+def test_stale_queue_and_denied_token_do_not_register_again(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+
+    def reject(*args):
+        raise transport.DeliveryError(403)
+
+    monkeypatch.setattr(transport, "upload", reject)
+    delivery.process()
+    env.advance(301)
+    delivery.process()
+    assert delivery._read("client") == {"blocked": True}
+    env.advance(delivery.MAX_AGE + 1)
+    delivery.process()
+    assert env.calls == ["register"] and not delivery._path("essential").exists()
+
+
+def test_crash_requires_action_and_excludes_other_sessions(env, monkeypatch):
+    from diag import sourceindex
+    monkeypatch.setattr(sourceindex, "load", lambda: {})
+    with pytest.raises(PermissionError):
+        delivery.queue_crash(12)
+    consent.accept()
+    env.values["privacy/essential_disabled"] = True
+    (env.root / "crash.log").write_text('--- запуск t PID 12 role=gui\nFile "PRIVATE", line 3\n'
+                                       '--- запуск t PID 23 role=gui\nFile "OTHER", line 7\n', encoding="utf-8")
+    delivery.process()
+    assert not env.calls
+    delivery.queue_crash(12)
+    with pytest.raises(FileExistsError):
+        delivery.queue_crash(12)
+    delivery.process()
+    assert env.calls[1][0] == "crash"
+    with zipfile.ZipFile(io.BytesIO(env.calls[1][1])) as z:
+        assert json.loads(z.read("crash.json"))["frames"] == [{"line": 3, "sha256": ""}]
+        assert not z.read("events.jsonl")
+    assert env.calls[-1] == "revoke" and not delivery._path("crash").exists()
+
+
+@pytest.mark.parametrize(("status", "body", "expected"), [
+    (201, b'{"accepted":true,"duplicate":false}', True),
+    (200, b'{"accepted":true,"duplicate":true}', False),
+    (200, b'{"accepted":false}', None),
+    (200, b'{}', None),
+    (302, b'', None),
+    (503, b'', None),
+    (200, b'x'*4100, None),
+])
+def test_transport_https_only_no_redirect(monkeypatch, status, body, expected):
+    calls = []
+
+    class Fake:
+        def __init__(self, host, timeout, context):
+            assert host == "reports.example.org" and timeout <= 15
+            assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+        def request(self, method, path, payload, headers):
+            assert (method, path) == ("POST", "/api/v1/reports/")
+            assert headers["X-StretchBIT-Key"] == "b"*64
+            assert b'extra+vpn' in payload and b'name="report"' in payload
+            calls.append(method)
+
+        def getresponse(self):
+            headers = Message()
+            headers["Content-Type"] = "application/json"
+            return SimpleNamespace(status=status, headers=headers, getheader=lambda *args: "",
+                                   read=lambda limit: body[:limit])
+
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr(transport.http.client, "HTTPSConnection", Fake)
+    if expected is None:
+        with pytest.raises(transport.DeliveryError):
+            transport.upload("b"*64, "vpn", b"ZIP")
+    else:
+        assert transport.upload("b"*64, "vpn", b"ZIP") is expected
+    assert calls == ["POST", "close"]
+
+
+def test_settings_basic_disabled_by_user(app_instance, monkeypatch, env):
+    from ui.pages import SettingsPage
+    consent.accept()
+    page = SettingsPage()
+    page.set_debug(True)
+    monkeypatch.setattr("ui.access.temporary", lambda key: key == "settings")
+    assert page.chk_support_essential.isChecked()
+    page.chk_support_essential.click()
+    assert not delivery.grants() and not page.chk_support_essential.isChecked()
+    page.close()
+
+
+@pytest.fixture
+def app_instance():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])

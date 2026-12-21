@@ -108,6 +108,11 @@ DEFAULTS = {
     "update/pending": "",           # «1»/«0»: было ли окно в трее перед установкой (возврат после)
     "update/target": "",            # версия, для которой запущен установщик
     "privacy/eula_revision": "",    # SHA-256 явно принятого текста, изменение требует нового согласия
+    "privacy/essential_since": 0,
+    "privacy/essential_disabled": False,
+    "support/extra_since": 0,
+    "support/vpn_since": 0,
+    "support/revision": "",
     "support/extra": False,         # добровольная дополнительная диагностика
     "support/vpn": False,           # отдельное согласие на диагностику VPN
 }
@@ -254,6 +259,23 @@ def get(key: str):
     return store().value(key, default, type=type(default))
 
 
+def set_diagnostics(kind: str, enabled: bool, revision: str, since: int) -> None:
+    """Флаг и начало интервала меняются одной записью защищённых настроек."""
+    if kind not in ("extra", "vpn"):
+        raise ValueError("Неизвестная категория")
+    with _secure_lock:
+        data = dict(_secure_data())
+        if data.get("support/revision") != revision:
+            data.update({"support/revision": revision, "support/extra": False, "support/vpn": False})
+        if kind == "vpn" and not data.get("support/extra"):
+            raise ValueError("Сначала включите дополнительные сводки")
+        data["support/" + kind] = enabled
+        data["support/" + kind + "_since"] = since if enabled else 0
+        if kind == "extra":
+            data.update({"support/vpn": False, "support/vpn_since": 0})
+        _write_secure(data)
+
+
 def set_(key: str, value) -> None:
     if secure(key):
         with _secure_lock:
@@ -266,7 +288,7 @@ def set_(key: str, value) -> None:
 
 
 KEEP_ON_RESET = ("stats/last_scan", "db/last_update", "db/partial", "schedule/last_run", "advanced/warned",
-                 "privacy/eula_revision")
+                 "privacy/eula_revision", "privacy/essential_since", "privacy/essential_disabled")
 
 
 def reset() -> None:

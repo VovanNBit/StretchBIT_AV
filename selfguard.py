@@ -232,7 +232,7 @@ def _offer_crash_report(pid: int) -> None:
     if not consent.accepted():
         return
     try:
-        subprocess.Popen(_command("--crash-report"), creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+        subprocess.Popen(_command("--crash-report", str(pid)), creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
                          close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
     except OSError:

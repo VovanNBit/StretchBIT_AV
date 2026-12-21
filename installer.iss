@@ -113,11 +113,15 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=no
-; Тот же комплект, что в GUI: MIT (EN + RU), EULA и политика. Отправки диагностики нет.
+; Тот же комплект, что в GUI: MIT (EN + RU), EULA и политика. Автоматическая отправка указана в общей отметке.
 LicenseFile={#LegalFile}
 
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[Messages]
+LicenseAccepted=Я принимаю условия и разрешаю автоотправку сводок ошибок
+LicenseLabel3=Сводки ошибок без текстов и VPN отправляются на reports.example.org. Отправку можно отключить в настройках. Прежний отказ сохраняется.
 
 [Tasks]
 Name: "desktopicon"; Description: "Ярлык на рабочем столе"; GroupDescription: "Ярлыки:"

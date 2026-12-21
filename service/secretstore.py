@@ -8,7 +8,7 @@ class _Blob(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
 
 
-def crypt(data: bytes, protect: bool) -> bytes:
+def crypt(data: bytes, protect: bool, *, purpose_name=b"StretchBIT administrator access v1") -> bytes:
     if sys.platform != "win32":
         raise OSError("Хранилище администратора требует Windows DPAPI")
     api = ctypes.WinDLL("crypt32", use_last_error=True)
@@ -26,11 +26,11 @@ def crypt(data: bytes, protect: bool) -> bytes:
     buffer = ctypes.create_string_buffer(data)
     source, output = _Blob(len(data), ctypes.addressof(buffer)), _Blob()
     # Несекретная привязка к назначению: не принимать другие DPAPI-объекты приложения.
-    purpose = ctypes.create_string_buffer(b"StretchBIT administrator access v1")
+    purpose = ctypes.create_string_buffer(purpose_name)
     entropy = _Blob(len(purpose.raw), ctypes.addressof(purpose))
     try:
         function = api.CryptProtectData if protect else api.CryptUnprotectData
-        description = "StretchBIT administrator access" if protect else None
+        description = purpose_name.decode("ascii") if protect else None
         if not function(ctypes.byref(source), description, ctypes.byref(entropy),
                         None, None, 1, ctypes.byref(output)):  # UI_FORBIDDEN, не LOCAL_MACHINE
             raise OSError("DPAPI: не удалось обработать защищённые данные администратора")

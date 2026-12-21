@@ -516,15 +516,17 @@ class SettingsPage(_UiPage):
 
     def _build_support_group(self) -> None:
         from diag import support
-        self.group_support, layout, _ = cards.card(
-            "Дополнительная диагностика", "Отправка недоступна" if not support.SENDING_AVAILABLE else None)
-        hint = cards.label("Отправка отключена. Сводки остаются на компьютере."
-                           if not support.SENDING_AVAILABLE else
-                           f"Разрешённые сводки отправляются автоматически на {support.REPORTS_URL}", "hint", True)
+        self.group_support, layout, _ = cards.card("Дополнительная диагностика")
+        hint = cards.label(
+            "Новые события отправляются в фоне на reports.example.org. "
+            "После отключения категории её очередь удаляется. Для отчёта о сбое нужно отдельное подтверждение.",
+            "hint", True)
         layout.addWidget(hint)
+        self.chk_support_essential = QCheckBox("Автоматически отправлять сводки ошибок")
         self.chk_support_extra = QCheckBox("Автоматически отправлять дополнительные технические сводки")
         self.chk_support_vpn = QCheckBox("Включить отдельную диагностику VPN")
         for box, kind, details in (
+            (self.chk_support_essential, "essential", support.ESSENTIAL_DETAILS),
             (self.chk_support_extra, "extra", support.EXTRA_DETAILS),
             (self.chk_support_vpn, "vpn", support.VPN_DETAILS),
         ):
@@ -544,7 +546,11 @@ class SettingsPage(_UiPage):
     def _load_support(self):
         from diag import support
         enabled = self._admin and support.SENDING_AVAILABLE
-        scopes = support.optional_scopes() if enabled else {}
+        from diag import consent
+        scopes = support.optional_scopes() if enabled and cfg.get("support/revision") == consent.revision() else {}
+        self.chk_support_essential.setEnabled(enabled)
+        self.chk_support_essential.setChecked(enabled and bool(cfg.get("privacy/essential_since"))
+                                              and not cfg.get("privacy/essential_disabled"))
         extra = "extra" in scopes
         self.chk_support_extra.setEnabled(enabled)
         self.chk_support_extra.setChecked(extra)
@@ -558,7 +564,8 @@ class SettingsPage(_UiPage):
             if not self._admin or not support.SENDING_AVAILABLE or not access.temporary("settings"):
                 return
             if checked:
-                details = support.VPN_DETAILS if kind == "vpn" else support.EXTRA_DETAILS
+                details = {"essential": support.ESSENTIAL_DETAILS, "extra": support.EXTRA_DETAILS,
+                           "vpn": support.VPN_DETAILS}[kind]
                 if QMessageBox.question(
                         self, "Согласие на автоматическую диагностику",
                         f"Адрес приёма: {support.REPORTS_URL}\n\n{details}",
@@ -569,12 +576,15 @@ class SettingsPage(_UiPage):
                     return
                 if kind == "vpn" and not cfg.get("support/extra"):
                     return
-            if kind == "extra":
-                if not checked or not cfg.get("support/extra"):
-                    cfg.set_("support/vpn", False)
-                cfg.set_("support/extra", checked)
-            elif kind == "vpn":
-                cfg.set_("support/vpn", checked)
+            from diag import consent, delivery
+            since = int(time.time()) + 1
+            if kind == "essential":
+                cfg.set_("privacy/essential_since", since if checked else 0)
+                cfg.set_("privacy/essential_disabled", not checked)
+                cfg.store().sync()
+            else:
+                cfg.set_diagnostics(kind, checked, consent.revision(), since)
+            delivery.changed()
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Дополнительная диагностика", f"Не удалось сохранить выбор. {error}")
         finally:

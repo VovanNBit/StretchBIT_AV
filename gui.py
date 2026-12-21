@@ -777,6 +777,8 @@ if __name__ == "__main__":
     features.begin("app.start")
 
     window = MainWindow()
+    from diag import delivery
+    delivery.start(app)
     window.guard = guard
     if passive:
         window.passive_other = _editions.other_title()

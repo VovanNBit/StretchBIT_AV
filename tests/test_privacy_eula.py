@@ -1,4 +1,4 @@
-"""EULA, диагностические сводки и заглушка: без настоящих крашей/отправки/процессов."""
+"""EULA, диагностические сводки и согласия: без настоящих крашей/отправки/процессов."""
 import hashlib
 import json
 import logging
@@ -78,7 +78,7 @@ def test_eula_requires_an_explicit_checkbox(app):
     assert not dialog.accept_button.isEnabled()
     assert "MIT License" in dialog.body.toPlainText()
     assert "ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ" in dialog.body.toPlainText()
-    assert "обязательную" not in dialog.checkbox.text()
+    assert "автоотправку сводок ошибок" in dialog.checkbox.text()
     dialog.checkbox.setChecked(True)
     assert dialog.accept_button.isEnabled()
 
@@ -117,7 +117,9 @@ def test_eula_guard_precedes_registration_and_main_window():
     assert main.index("if not ensure_accepted():") < main.index("window = MainWindow()")
     spec = (root / "StretchBIT.spec").read_text(encoding="utf-8")
     assert '"EULA.txt"), "docs"' in spec
-    assert "LicenseFile={#LegalFile}" in (root / "installer.iss").read_text(encoding="utf-8")
+    installer = (root / "installer.iss").read_text(encoding="utf-8")
+    assert "LicenseFile={#LegalFile}" in installer
+    assert "LicenseAccepted=Я принимаю условия и разрешаю автоотправку сводок ошибок" in installer
 
 
 def test_known_file_name_replaced_with_content_hash(tmp_path):
@@ -214,16 +216,17 @@ def test_safe_crash_report_can_be_imported_with_repeated_events(tmp_path, monkey
     assert "технических событий: 5000" in info and "crash-report:" in info
 
 
-def test_stub_does_not_queue_or_call_network(tmp_path, monkeypatch):
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen",
-                        lambda *a, **k: pytest.fail("заглушка не должна открывать сеть"))
-    assert not support.SENDING_AVAILABLE
-    assert "Ничего не отправлено" in support.request_send("essential")
+def test_delivery_without_current_agreement_never_registers(tmp_path, monkeypatch):
+    from diag import delivery
+    monkeypatch.setattr(delivery, "_folder", lambda: tmp_path)
+    monkeypatch.setattr(consent, "accepted", lambda: False)
+    monkeypatch.setattr(delivery.transport, "register", lambda: pytest.fail("без согласия нет сети"))
+    delivery.process()
     assert not list(tmp_path.iterdir())
 
 
-def test_support_controls_are_admin_only_and_disabled(app):
+def test_support_controls_are_admin_only_and_disabled(app, monkeypatch):
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", False)
     from ui.pages import SettingsPage
     page = SettingsPage()
     assert page.group_support.isHidden()
@@ -268,6 +271,7 @@ def test_optional_report_needs_consent_and_leaves_no_queue(monkeypatch, tmp_path
     cfg.set_("support/vpn", False)
     monkeypatch.setattr(support.datadirs, "LOGS", tmp_path)
     monkeypatch.setattr(support.datadirs, "APP_CACHE", tmp_path / "cache")
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", False)
     with pytest.raises(PermissionError), support.prepare_optional_report("extra"):
         pytest.fail("транспорт выключен")
     monkeypatch.setattr(support, "SENDING_AVAILABLE", True)

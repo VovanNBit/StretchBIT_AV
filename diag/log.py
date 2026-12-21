@@ -72,7 +72,7 @@ def setup(worker: bool = False) -> None:
     vpn_handler.addFilter(lambda record: record.name == "sbit.vpn" or record.name.startswith("sbit.vpn."))
     vpn_handler.setFormatter(_Formatter(FORMAT))
     log.addHandler(vpn_handler)
-    # Сводки для будущей отправки отделены от сырых локальных логов.
+    # Сводки для отправки отделены от сырых локальных логов.
     from diag import support
     for kind, filename in support.FILES.items():
         summary_handler = logging.handlers.RotatingFileHandler(

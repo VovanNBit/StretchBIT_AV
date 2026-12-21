@@ -15,11 +15,12 @@ class EulaDialog(QDialog):
         self.body = QTextBrowser()
         self.body.setPlainText(consent.text())
         layout.addWidget(self.body, 1)
-        hint = QLabel("Сетевой отправки отчётов пока нет. Перед её включением потребуется "
-                      "новая редакция условий и повторное согласие.")
+        hint = QLabel("На reports.example.org отправляются новые ошибки без текстов, путей и VPN. "
+                      "Отключить можно в настройках диагностики. Прежний отказ сохраняется. "
+                      "Отчёт о сбое, дополнительные события и VPN требуют отдельного согласия.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self.checkbox = QCheckBox("Я ознакомился с лицензией MIT и политикой конфиденциальности")
+        self.checkbox = QCheckBox("Я принимаю условия MIT, EULA, политики и разрешаю автоотправку сводок ошибок")
         layout.addWidget(self.checkbox)
         buttons = QDialogButtonBox()
         self.accept_button = buttons.addButton("Продолжить", QDialogButtonBox.ButtonRole.AcceptRole)

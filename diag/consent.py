@@ -1,5 +1,6 @@
 """Показанная редакция MIT/EULA/политики определяется хэшем всех трёх документов."""
 import hashlib
+import time
 from pathlib import Path
 
 EULA_FILE = Path(__file__).resolve().parent.parent / "docs" / "EULA.txt"
@@ -28,7 +29,11 @@ def accepted() -> bool:
 
 def accept() -> None:
     from ui import settings as cfg
-    cfg.set_("privacy/eula_revision", revision())
+    current = revision()
+    if cfg.get("privacy/eula_revision") != current:
+        # Время в JSONL округлено до секунды. Не захватываем события до согласия.
+        cfg.set_("privacy/essential_since", int(time.time()) + 1)
+    cfg.set_("privacy/eula_revision", current)
     cfg.store().sync()  # сторож/процесс после UAC должен увидеть согласие сразу
 
 
@@ -36,7 +41,7 @@ def accept_from_installer(expected_revision: str) -> bool:
     """Только показанная мастером редакция, в процессе исходного пользователя.
 
     Вызывается мастером после интерактивного принятия, не при тихой установке.
-    Это ознакомление, а не разрешение на отправку диагностики.
+    В общей отметке указана передача минимальных ошибок. Прежний отказ сохраняется.
     """
     if expected_revision != revision():
         return False
