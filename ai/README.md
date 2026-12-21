@@ -25,7 +25,7 @@
 | Проверить обновление профиля и подтверждение через другого администратора | [Восстановление JSON и поведение после UAC](architecture/SECURITY.md#обновление-профиля-и-запрос-прав) |
 | Сравнить оценку ядра и действующий вердикт | [Две очереди YARA, память, поведение, подписи и результаты тестов](audits/THREAT_RISK_SHADOW.md) |
 | Проверить правила и обновление баз | [Политика YARA](architecture/YARA_POLICY.md) · [Подпись баз](operations/FEEDS_SIGNING.md) |
-| Вернуться к отложенной приёмке панели разработчика | [Локальный стенд, тесты, API и перенос через SFTP](operations/DIAGNOSTICS_SERVER.md) |
+| Настроить панель разработчика и подключение к MariaDB | [Обновление через SFTP и коды ошибок](operations/DIAGNOSTICS_SERVER.md#обновление-через-sftp) · [Стенд и API](operations/DIAGNOSTICS_SERVER.md) |
 | Проверить согласия, состав сводки и подготовку ZIP | [Диагностика](architecture/DIAGNOSTICS.md) · [EULA](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/EULA.txt) · [Конфиденциальность](https://github.com/VovanNBit/StretchBIT_AV/blob/main/docs/PRIVACY.txt) · [Лицензия](https://github.com/VovanNBit/StretchBIT_AV/blob/main/LICENSE) |
 | Посмотреть очередь идей и варианты источников | [Будущие реализации](../AI_memory.md#будущие-реализации) · [Репутация по SHA-256](architecture/REPUTATION.md) · [Расширения браузеров](architecture/REPUTATION.md#репутация-расширений-браузеров) |
 | Обновить документы или разобраться в рабочих копиях | [Ветки, каталоги и публикация](operations/DOCUMENTATION_BRANCH.md) |
