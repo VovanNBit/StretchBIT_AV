@@ -11,6 +11,10 @@ PUBLISHER = _distribution.get("publisher", "")
 REPO_URL = _distribution.get("repository", "")
 FEEDS_REPO = _distribution.get("feeds_repository", "")
 FEEDS_PUBLIC_KEY = _distribution.get("feeds_public_key", "")
+# У зеркала свой адрес и ключ. Не смешиваем их с настройками другого издателя.
+if not FEEDS_REPO and not FEEDS_PUBLIC_KEY:
+    FEEDS_REPO = "https://github.com/VovanNBit/StretchBIT_AV"
+    FEEDS_PUBLIC_KEY = "621731fd27c061f818b84574bdd8f2ca833d44d57f15af9658b39b8b19ec5c7a"
 SUPPORT_URL = _distribution.get("support_url", "")
 RELEASES_URL = REPO_URL + "/releases" if REPO_URL else ""
 THESIS = _distribution.get("project_note", "")

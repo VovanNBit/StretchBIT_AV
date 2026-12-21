@@ -78,6 +78,6 @@ StretchBIT проверяет новые файлы, следит за запу�
 
 ---
 
-**VovanNBit** · [Лицензия MIT](LICENSE) · [Сборка из исходников](https://github.com/VovanNBit/StretchBIT_AV/blob/docs/ai-reference/ai/architecture/PROJECT.md#сборка-редакций)
+**VovanNBit** · [Лицензия MIT](LICENSE) · [Сборка из исходников](dev_tools/README.md)
 
 Сторонние компоненты распространяются по собственным лицензиям. Условия и политика конфиденциальности издателя доступны в соответствующей сборке.

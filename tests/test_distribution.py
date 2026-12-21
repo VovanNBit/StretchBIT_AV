@@ -13,6 +13,7 @@ from dev_tools import build_release as build, distribution
 from diag import consent, delivery, support, transport
 
 URL = "https://reports.example.org/api/v1/reports/"
+PUBLIC_FEEDS = "https://github.com/VovanNBit/StretchBIT_AV"
 
 
 def private_profile(root):
@@ -59,8 +60,11 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
             if mode != "fork":
                 assert config["REPO_URL"].endswith("/owner/releases")
                 assert config["FEEDS_REPO"].endswith("/owner/databases")
+                assert config["FEEDS_PUBLIC_KEY"] == "a" * 64
             else:
-                assert not config["RELEASES_URL"] and not config["FEEDS_REPO"]
+                assert not config["RELEASES_URL"]
+                assert config["FEEDS_REPO"] == PUBLIC_FEEDS
+                assert config["FEEDS_PUBLIC_KEY"] == updater.FEEDS_PUBLIC_KEY
             return
         calls.append(cmd)
 
@@ -96,6 +100,7 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
     {"reports_url": "https://user:password@reports.example.org/api/v1/reports/"},
     {"reports_url": URL + "?token=x"}, {"repository": "https://github.com.example.org/user/repo"},
     {"feeds_repository": "https://github.com/owner/db"}, {"feeds_public_key": "a"*64},
+    {"feeds_repository": "https://github.com/owner/db", "feeds_public_key": "z"*64},
     {"secret": "never"}, {"reports_url": URL},
 ])
 def test_invalid_profile_does_not_build(tmp_path, bad):
@@ -115,9 +120,58 @@ def test_fork_never_contacts_previous_recipient(monkeypatch):
     delivery.process()
     with pytest.raises(transport.DeliveryError):
         transport.register()
-    with pytest.raises(updater.MirrorError):
-        updater.mirror_base()
+    assert updater.mirror_base() == "https://raw.githubusercontent.com/VovanNBit/StretchBIT_AV/refs/heads/feeds/"
+    assert len(bytes.fromhex(updater.FEEDS_PUBLIC_KEY)) == 32
     DatabasesMixin.check_release(None)
+
+
+def test_public_mirror_rejects_unsigned_manifest(monkeypatch):
+    requests = []
+
+    def download(url, **kwargs):
+        requests.append(url)
+        return json.dumps({"version": updater.MIRROR_MANIFEST_VERSION, "files": {}}).encode()
+
+    monkeypatch.setattr(updater, "_manifest_cache", {})
+    monkeypatch.setattr(updater, "_download", download)
+    with pytest.raises(updater.MirrorError, match="не подписан"):
+        updater.mirror_file("malwarebazaar")
+    assert requests == [updater.mirror_base() + "manifest.json"]
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_empty_mirror_settings_use_public_pair_even_with_custom_releases(tmp_path, monkeypatch, local):
+    private = private_profile(tmp_path)
+    path = private / "distribution.json"
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg.update(feeds_repository="", feeds_public_key="")
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    profile = distribution.load(tmp_path, local=local)
+    monkeypatch.setattr(sys, "_stretchbit_distribution", profile.settings, raising=False)
+    config = runpy.run_path(appinfo.__file__)
+    assert config["REPO_URL"] == cfg["repository"]
+    assert config["FEEDS_REPO"] == PUBLIC_FEEDS
+    assert config["FEEDS_PUBLIC_KEY"] == updater.FEEDS_PUBLIC_KEY
+    assert config["REPORTS_URL"] == ("" if local else URL)
+
+
+def test_local_api_key_not_packaged(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    source = tmp_path / "signatures"
+    source.mkdir()
+    for name in build.RELEASE_SIGNATURES:
+        (source / name).write_text("{}", encoding="utf-8")
+    key = source / ".abusech_key"
+    key.write_text("file-test-key\n", encoding="utf-8")
+    monkeypatch.setattr(updater, "KEY_FILE", key)
+    monkeypatch.delenv("ABUSECH_AUTH_KEY", raising=False)
+    assert updater._get_key() == "file-test-key"
+    monkeypatch.setenv("ABUSECH_AUTH_KEY", "env-test-key")
+    assert updater._get_key() == "env-test-key"
+    app = tmp_path / "app"
+    build.copy_signatures(app)
+    assert not (app / "signatures" / key.name).exists()
+    assert key.is_file()
 
 
 def test_consent_queue_and_token_are_bound_to_recipient(tmp_path, monkeypatch):
@@ -162,7 +216,7 @@ def test_missing_document_stops_online_build(tmp_path):
         distribution.load(tmp_path)
 
 
-def test_published_template_is_local_until_completed(tmp_path):
+def test_published_template_is_local_until_completed(tmp_path, monkeypatch):
     import shutil
     sample = build.ROOT / "docs" / "templates"
     private = tmp_path / "myav-private"
@@ -170,6 +224,11 @@ def test_published_template_is_local_until_completed(tmp_path):
     assert {p.name for p in private.iterdir()} == {"distribution.json", "EULA.txt", "PRIVACY.txt"}
     profile = distribution.load(tmp_path)
     assert not profile.settings["reports_url"] and not profile.documents
+    monkeypatch.setattr(sys, "_stretchbit_distribution", profile.settings, raising=False)
+    config = runpy.run_path(appinfo.__file__)
+    assert not config["REPORTS_URL"] and not config["RELEASES_URL"]
+    assert config["FEEDS_REPO"] == PUBLIC_FEEDS
+    assert config["FEEDS_PUBLIC_KEY"] == updater.FEEDS_PUBLIC_KEY
     cfg = private / "distribution.json"
     cfg.write_text(json.dumps({"reports_url": URL}), encoding="utf-8")
     for name in distribution.DOCUMENTS:

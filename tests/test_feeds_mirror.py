@@ -239,6 +239,24 @@ def test_with_key_direct_first(mirror, monkeypatch):
     assert "d" * 64 in text and SHA not in text          # зеркало не понадобилось
 
 
+def test_failed_direct_request_does_not_send_auth_key_to_mirror(mirror, monkeypatch):
+    monkeypatch.setattr(updater, "_get_key", lambda: KEY)
+    download = updater._download
+    requests = []
+
+    def record(url, **kwargs):
+        requests.append((url, kwargs))
+        return download(url, **kwargs)
+
+    monkeypatch.setattr(updater, "_download", record)
+    assert updater.update_threatfox()
+    assert requests[0][1]["headers"]["Auth-Key"] == KEY
+    assert len(requests) == 3  # запрос к API, манифест, архив
+    for url, options in requests[1:]:
+        assert url.startswith(updater.mirror_base())
+        assert KEY not in url and not options.get("headers") and not options.get("data")
+
+
 def test_gunzip_limit():
     with pytest.raises(updater.MirrorError):
         updater._gunzip(gzip.compress(b"0" * 5000), limit=1000)
