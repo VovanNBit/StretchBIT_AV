@@ -3,7 +3,7 @@ import sys
 _distribution = getattr(sys, "_stretchbit_distribution", {})
 APP_NAME = "StretchBIT"
 SHORT_NAME = "SBIT"
-VERSION = "2.0.0-rc.4"
+VERSION = "2.0.0-rc.5"
 YEAR = 2026
 AUTHOR = "VovanNBit"
 ORGANIZATION = ""

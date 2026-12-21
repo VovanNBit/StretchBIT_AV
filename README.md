@@ -81,19 +81,3 @@ StretchBIT проверяет новые файлы, следит за запу�
 **VovanNBit** · [Лицензия MIT](LICENSE) · [Сборка из исходников](https://github.com/VovanNBit/StretchBIT_AV/blob/docs/ai-reference/ai/architecture/PROJECT.md#сборка-редакций)
 
 Сторонние компоненты распространяются по собственным лицензиям. Условия и политика конфиденциальности издателя доступны в соответствующей сборке.
-
-<details>
-<summary><b>Как настроить свою сборку?</b></summary>
-
-Без настроек сборка сохраняет отчёты по кнопке на компьютере. Для своего сервера скопируйте [шаблоны из docs/templates](docs/templates/) в `myav-private/` в корне проекта. В PowerShell из корня проекта это можно сделать одной командой.
-
-```powershell
-if (-not (Test-Path .\myav-private)) { Copy-Item .\docs\templates .\myav-private -Recurse }
-```
-
-1. В `myav-private/distribution.json` укажите `reports_url` вида `https://reports.example.org/api/v1/reports/`.
-2. В копиях `EULA.txt` и `PRIVACY.txt` замените текст заготовок своими условиями. Впишите полный адрес получателя в оба документа. Сборщик отклонит оставшиеся поля `[[...]]`.
-3. Для принудительного локального режима используйте `--telemetry`. Документы для этого режима при необходимости положите в `myav-private/local/`. Без них показывается MIT.
-
-`repository` определяет источник выпусков GitHub. Зеркало баз требует отдельной пары `feeds_repository` и `feeds_public_key`. Оставьте ненужные поля пустыми. Параметры входят в сборку, не помещайте туда секреты. Идентификаторы установки общие со StretchBIT. Проверяйте форк на отдельной системе.
-</details>
