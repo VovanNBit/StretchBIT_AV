@@ -113,15 +113,20 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=no
-; Тот же комплект, что в GUI: MIT (EN + RU), EULA и политика. Автоматическая отправка указана в общей отметке.
+; Документы и адрес получателя определяет профиль сборки.
 LicenseFile={#LegalFile}
 
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Messages]
+#ifdef ReportsHost
 LicenseAccepted=Я принимаю условия и разрешаю автоотправку сводок ошибок
-LicenseLabel3=Сводки ошибок без текстов и VPN отправляются на reports.example.org. Отправку можно отключить в настройках. Прежний отказ сохраняется.
+LicenseLabel3=Сводки ошибок без текстов и VPN отправляются на {#ReportsHost}. Отправку можно отключить в настройках. Прежний отказ сохраняется.
+#else
+LicenseAccepted=Я ознакомился с документами
+LicenseLabel3=Диагностический архив сохраняется на компьютере по вашему запросу.
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "Ярлык на рабочем столе"; GroupDescription: "Ярлыки:"

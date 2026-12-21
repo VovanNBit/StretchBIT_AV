@@ -1,5 +1,6 @@
 """Отправка из GUI исходного пользователя. Один неизменный пакет на категорию."""
 import base64
+import hashlib
 import json
 import threading
 import time
@@ -22,7 +23,8 @@ def changed():
 
 
 def _profile():
-    return "test" if edition.is_test() else "release"
+    destination = hashlib.sha256(support.REPORTS_URL.encode("utf-8")).hexdigest()[:32]
+    return ("test-" if edition.is_test() else "release-") + destination
 
 
 def _folder():
@@ -173,6 +175,8 @@ def _deliver(kind, packet, now, stopped):
 
 
 def process(stopped=lambda: False):
+    if not support.SENDING_AVAILABLE:
+        return
     now = int(time.time())
     active = grants()
     if not active and not _folder().exists():
@@ -208,6 +212,8 @@ def process(stopped=lambda: False):
 
 
 def start(app):
+    if not support.SENDING_AVAILABLE:
+        return
     stop = threading.Event()
 
     def shutdown():

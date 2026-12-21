@@ -5,7 +5,7 @@
 Выводит:
   FEEDS_SIGN_KEY — закрытый ключ (hex): в Secrets GitHub Actions (workflow feeds-mirror.yml),
                   НИКОГДА не в репозиторий и не в программу;
-  FEEDS_PUBLIC_KEY — публичный (hex): в updater.FEEDS_PUBLIC_KEY (вшивается в программу).
+  FEEDS_PUBLIC_KEY — публичный (hex): в feeds_public_key файла myav-private/distribution.json.
 """
 import secrets
 import sys
@@ -21,5 +21,5 @@ if __name__ == "__main__":
     print("FEEDS_SIGN_KEY (Secrets GitHub Actions, не в репозиторий):")
     print(secret.hex())
     print()
-    print("FEEDS_PUBLIC_KEY (updater.py):")
+    print("FEEDS_PUBLIC_KEY (myav-private/distribution.json):")
     print(public.hex())

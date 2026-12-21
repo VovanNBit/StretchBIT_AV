@@ -100,7 +100,8 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         (target / "app").mkdir(parents=True)
         (target / "StretchBIT.exe").write_bytes(b"app")
 
-    def installer(folder, edition):
+    def installer(folder, edition, reports_url):
+        assert not reports_url
         assert folder.name == build.EDITIONS[edition]
         assert not (folder / build.DIST_MARKER).exists()
         installers.append(edition)

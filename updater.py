@@ -31,6 +31,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import appinfo
+
 BASE_DIR = Path(__file__).resolve().parent
 SIG_DIR = BASE_DIR / "signatures"
 
@@ -99,7 +101,7 @@ MIRROR_BRANCH = "feeds"
 MIRROR_MAX_AGE = 3 * 86400      # старше — задание зеркала сломано: не берём, идём напрямую
 MIRROR_MAX_SIZE = 512 * 2**20   # распакованный файл зеркала — не больше (защита от gzip-бомбы)
 MIRROR_MANIFEST_VERSION = 1
-FEEDS_PUBLIC_KEY = "621731fd27c061f818b84574bdd8f2ca833d44d57f15af9658b39b8b19ec5c7a"
+FEEDS_PUBLIC_KEY = appinfo.FEEDS_PUBLIC_KEY
 
 
 # ---------- общее ----------
@@ -135,11 +137,10 @@ _manifest_cache: dict = {}
 
 
 def mirror_base() -> str:
-    """Адрес файлов ветки «feeds»: https://raw.githubusercontent.com/<владелец>/<репозиторий>/
-    refs/heads/feeds/ (репозиторий — appinfo.REPO_URL; refs/heads/ — чтобы не спутать с
-    меткой того же имени)."""
-    import appinfo
-    repo = appinfo.REPO_URL.rstrip("/").removesuffix(".git").split("github.com/", 1)[-1]
+    """Отдельный от обновлений программы репозиторий подписанных баз."""
+    if not appinfo.FEEDS_REPO or not FEEDS_PUBLIC_KEY:
+        raise MirrorError("Зеркало баз не настроено для этой сборки")
+    repo = appinfo.FEEDS_REPO.removeprefix("https://github.com/").removesuffix(".git")
     return f"https://raw.githubusercontent.com/{repo}/refs/heads/{MIRROR_BRANCH}/"
 
 

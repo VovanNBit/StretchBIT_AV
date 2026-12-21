@@ -17,8 +17,6 @@ import appinfo  # noqa: E402
 datas = [
     (str(ROOT / "archive_stage.ps1"), "."),
     (str(ROOT / "LICENSE"), "."),
-    (str(ROOT / "docs" / "EULA.txt"), "docs"),
-    (str(ROOT / "docs" / "PRIVACY.txt"), "docs"),
     (str(ROOT / "ui" / "designer"), "ui/designer"),
     (str(ROOT / "ui" / "assets"), "ui/assets"),
     (str(ROOT / "signatures" / "release_exclusions.json"), "signatures"),
@@ -33,6 +31,7 @@ a = Analysis(
     [str(ROOT / "gui.py")],
     pathex=[str(ROOT)],
     datas=datas,
+    runtime_hooks=[sys.argv[sys.argv.index("--distribution-hook") + 1]] if "--distribution-hook" in sys.argv else [],
     hiddenimports=[
         "scanner._native",   # importlib.import_module в processmanager/memscan.py
         "scanner.worker",

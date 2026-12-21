@@ -81,7 +81,8 @@ class DatabasesMixin:
         self.refresh_dashboard()
 
     def check_updates(self):
-        QDesktopServices.openUrl(QUrl(appinfo.RELEASES_URL))
+        if appinfo.RELEASES_URL:
+            QDesktopServices.openUrl(QUrl(appinfo.RELEASES_URL))
 
     def update_databases_manual(self):
         """Кнопка «Обновить» на главной: обновить базы сейчас. Со службой просим её (окно без
@@ -107,6 +108,8 @@ class DatabasesMixin:
         новый выпуск программы (updatecheck.py)."""
         self.auto_update_timer.start()
         QTimer.singleShot(5000, self.auto_update_check)  # окно успевает открыться
+        if not appinfo.REPO_URL:
+            return
         QTimer.singleShot(20000, self.check_release)
         self._release_timer = QTimer(self)
         self._release_timer.timeout.connect(self.check_release)
@@ -114,7 +117,7 @@ class DatabasesMixin:
 
     # ---------- обновление программы ----------
     def check_release(self):
-        if time.time() - cfg.get("update/last_check") < 5 * 60:
+        if not appinfo.REPO_URL or time.time() - cfg.get("update/last_check") < 5 * 60:
             return
 
         def job():

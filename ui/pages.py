@@ -136,6 +136,8 @@ class DashboardPage(_UiPage):
             self._button(name, picture, name == "btnQuickScan").clicked.connect(
                 lambda checked=False, s=signal: s.emit())
 
+        if not appinfo.RELEASES_URL:
+            child(self.ui, QPushButton, "btnCheckUpdates").hide()
         self.events = child(self.ui, QTableWidget, "tableEvents")
         self.events.setColumnCount(3)
         self.events.setHorizontalHeaderLabels(["Время", "Уровень", "Событие"])
@@ -516,9 +518,20 @@ class SettingsPage(_UiPage):
 
     def _build_support_group(self) -> None:
         from diag import support
+        if not support.SENDING_AVAILABLE:
+            self.group_support, layout, _ = cards.card("Сведения для разработчика", "ZIP")
+            layout.addWidget(cards.label(
+                "Сохраните минимальную сводку или расширенный архив с журналами. "
+                "Файл останется на компьютере. Перед передачей проверьте его содержимое.", "hint", True))
+            self.btn_collect = QPushButton("Собрать сведения о программе")
+            self.btn_collect.setMinimumHeight(34)
+            self.btn_collect.clicked.connect(self._collect_report)
+            layout.addWidget(self.btn_collect, 0, Qt.AlignmentFlag.AlignLeft)
+            self.diagnostics_panel.layout().addWidget(self.group_support)
+            return
         self.group_support, layout, _ = cards.card("Дополнительная диагностика")
         hint = cards.label(
-            "Новые события отправляются в фоне на reports.example.org. "
+            f"Новые события отправляются в фоне на {appinfo.REPORTS_HOST}. "
             "После отключения категории её очередь удаляется. Для отчёта о сбое нужно отдельное подтверждение.",
             "hint", True)
         layout.addWidget(hint)
@@ -543,7 +556,14 @@ class SettingsPage(_UiPage):
             box.clicked.connect(lambda checked, k=kind: self._support_toggle(checked, k))
         self.diagnostics_panel.layout().addWidget(self.group_support)
 
+    def _collect_report(self):
+        from ui import access, diagnostic_report
+        if self._admin and access.temporary("settings"):
+            diagnostic_report.save_local(self, lambda: self._admin and access.temporary("settings"))
+
     def _load_support(self):
+        if hasattr(self, "btn_collect"):
+            return
         from diag import support
         enabled = self._admin and support.SENDING_AVAILABLE
         from diag import consent
@@ -759,9 +779,13 @@ class AboutPage(_UiPage):
         import platform
         arch = platform.machine().replace("AMD64", "x64")
         self._label("hintVersion").setText(f"Версия {appinfo.VERSION}   ·   Windows {arch}")
-        self._button("btnRepo", "open").clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl(appinfo.REPO_URL)))
+        repo_button = self._button("btnRepo", "open")
+        if appinfo.REPO_URL:
+            repo_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(appinfo.REPO_URL)))
+        else:
+            repo_button.hide()
         self.support = self._button("btnSupport")
+        self.support.setVisible(bool(appinfo.SUPPORT_URL or appinfo.PUBLISHER))
         self.support.setIcon(icon("heart", "#f06e98"))
         self.support.setToolTip("Открыть страницу поддержки автора в браузере" if appinfo.SUPPORT_URL.strip()
                                 else "Ссылка для поддержки автора пока не добавлена.")
@@ -776,8 +800,15 @@ class AboutPage(_UiPage):
             row.addWidget(cards.glyph(picture, 19))
             row.addWidget(cards.label(text, "body", True), 1)
             features.addLayout(row)
-        self._label("hintThesis").setText(appinfo.THESIS + ".")
-        author = f"<b>Автор:</b> {appinfo.AUTHOR}"
+        from html import escape
+        if not appinfo.THESIS:
+            self._label("titlecardWork").setText("Об этой сборке")
+        self._label("hintThesis").setTextFormat(Qt.TextFormat.PlainText)
+        self._label("hintThesis").setText(appinfo.THESIS.rstrip(".") + "." if appinfo.THESIS else "")
+        self._label("hintThesis").setVisible(bool(appinfo.THESIS))
+        author = f"<b>Автор исходного кода:</b> {appinfo.AUTHOR}"
+        if appinfo.PUBLISHER and appinfo.PUBLISHER != appinfo.AUTHOR:
+            author += f"<br><b>Издатель:</b> {escape(appinfo.PUBLISHER)}"
         if appinfo.ORGANIZATION:
             author += f"<br>{appinfo.ORGANIZATION}"
         author += f"<br><b>Год:</b> {appinfo.YEAR}"

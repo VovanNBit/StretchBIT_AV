@@ -15,6 +15,14 @@ from ui import settings as cfg
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    url = "https://reports.example.org/api/v1/reports/"
+    monkeypatch.setattr("appinfo.REPORTS_URL", url)
+    monkeypatch.setattr(support, "REPORTS_URL", url)
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
+    for attr in ("EULA_FILE", "PRIVACY_FILE"):
+        path = tmp_path / attr
+        path.write_text(url, encoding="utf-8")
+        monkeypatch.setattr(consent, attr, path)
     values = dict(cfg.DEFAULTS)
     monkeypatch.setattr(cfg, "get", values.get)
     monkeypatch.setattr(cfg, "set_", values.__setitem__)
@@ -203,6 +211,8 @@ def test_crash_requires_action_and_excludes_other_sessions(env, monkeypatch):
 ])
 def test_transport_https_only_no_redirect(monkeypatch, status, body, expected):
     calls = []
+
+    monkeypatch.setattr(transport, "REPORTS_URL", "https://reports.example.org/api/v1/reports/")
 
     class Fake:
         def __init__(self, host, timeout, context):

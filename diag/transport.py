@@ -21,7 +21,8 @@ class DeliveryError(Exception):
 
 def _post(payload: bytes, content_type: str, token=""):
     target = urlsplit(REPORTS_URL)
-    if target.scheme != "https" or target.netloc != "reports.example.org" or target.path != "/api/v1/reports/":
+    if (not target.hostname or target.scheme != "https" or target.netloc != target.hostname
+            or target.path != "/api/v1/reports/" or target.query or target.fragment):
         raise DeliveryError()
     headers = {"Content-Type": content_type, "Accept": "application/json"}
     if token:

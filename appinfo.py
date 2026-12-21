@@ -1,15 +1,22 @@
+import sys
+
+_distribution = getattr(sys, "_stretchbit_distribution", {})
 APP_NAME = "StretchBIT"
 SHORT_NAME = "SBIT"
 VERSION = "2.0.0-rc.4"
 YEAR = 2026
 AUTHOR = "VovanNBit"
 ORGANIZATION = ""
-REPO_URL = "https://github.com/VovanNBit/StretchBIT_AV"
-SUPPORT_URL = ""  # Ссылка на страницу поддержки автора (https://…)
-RELEASES_URL = REPO_URL + "/releases"
-
-THESIS = ("Разработка и исследование системы обнаружения вредоносного программного "
-          "обеспечения для обеспечения кибербезопасности")
+PUBLISHER = _distribution.get("publisher", "")
+REPO_URL = _distribution.get("repository", "")
+FEEDS_REPO = _distribution.get("feeds_repository", "")
+FEEDS_PUBLIC_KEY = _distribution.get("feeds_public_key", "")
+SUPPORT_URL = _distribution.get("support_url", "")
+RELEASES_URL = REPO_URL + "/releases" if REPO_URL else ""
+THESIS = _distribution.get("project_note", "")
+REPORTS_URL = _distribution.get("reports_url", "")
+REPORTS_HOST = REPORTS_URL.split("/")[2] if REPORTS_URL else ""
+CUSTOM_LEGAL = _distribution.get("custom_legal", False)
 
 DESCRIPTION = (
     "Учебная программа-«мультитул» для обнаружения вредоносного ПО и защиты компьютера. "

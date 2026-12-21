@@ -5,7 +5,8 @@ from pathlib import Path
 
 def main() -> int:
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
-    from diag import consent
+    import appinfo
+    from diag import consent, support
     from ui import diagnostic_report
     if not consent.accepted():
         return 0
@@ -20,15 +21,19 @@ def main() -> int:
     box.setIcon(QMessageBox.Icon.Warning)
     box.setText("Сторож не обнаружил отметку штатного выхода GUI. "
                 "Хотите подготовить диагностический отчёт?")
-    box.setInformativeText(
+    allow_send = pid > 0 and support.SENDING_AVAILABLE
+    info = (
         "Можно выбрать расширенный архив с журналами и стеками либо минимальную сводку. "
         "Расширенный архив может содержать личные сведения: проверьте его перед передачей.\n\n"
         "Это не доказательство краша: возможны принудительное завершение, сбой при выходе "
-        "или потеря питания. Потеря связи со службой сама по себе не означает падение GUI.\n\n"
-        "По кнопке «Отправить сводку» на reports.example.org при работе программы уйдут версии "
-        "StretchBIT и Windows, ошибки за 10 минут без VPN, время, раздел, типы и коды ошибок, "
-        "номера строк и известные SHA-256. Без текстов и путей. Повторы возможны в течение 7 дней.")
-    send = box.addButton("Отправить сводку", QMessageBox.ButtonRole.ActionRole) if pid > 0 else None
+        "или потеря питания. Потеря связи со службой сама по себе не означает падение GUI.")
+    if allow_send:
+        info += (
+            f"\n\nПо кнопке «Отправить сводку» на {appinfo.REPORTS_HOST} при работе программы уйдут версии "
+            "StretchBIT и Windows, ошибки за 10 минут без VPN, время, раздел, типы и коды ошибок, "
+            "номера строк и известные SHA-256. Без текстов и путей. Повторы возможны в течение 7 дней.")
+    box.setInformativeText(info)
+    send = box.addButton("Отправить сводку", QMessageBox.ButtonRole.ActionRole) if allow_send else None
     save = box.addButton("Сохранить отчёт…", QMessageBox.ButtonRole.AcceptRole)
     cancel = box.addButton("Не сейчас", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(cancel)

@@ -163,7 +163,11 @@ def test_update_check_helpers(tmp_path, monkeypatch):
     import updatecheck
     assert updatecheck.newer("1.0.1", "1.0.0") and not updatecheck.newer("1.0.0", "1.0.0")
     assert updatecheck.newer("v1.10.0".lstrip("v"), "1.9.9")
-    assert updatecheck.repo().count("/") == 1
+    assert updatecheck.repo() == ""
+    with pytest.raises(ValueError, match="REPO_URL"):
+        updatecheck.latest()
+    monkeypatch.setattr("appinfo.REPO_URL", "https://github.com/owner/fork")
+    assert updatecheck.repo() == "owner/fork"
     installer = tmp_path / "setup.exe"
     installer.write_bytes(b"MZ installer")
     digest = hashlib.sha256(installer.read_bytes()).hexdigest()

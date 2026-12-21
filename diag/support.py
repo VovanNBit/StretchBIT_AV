@@ -13,8 +13,8 @@ from pathlib import Path
 import appinfo
 import datadirs
 
-REPORTS_URL = "https://reports.example.org/api/v1/reports/"
-SENDING_AVAILABLE = True
+REPORTS_URL = appinfo.REPORTS_URL
+SENDING_AVAILABLE = bool(REPORTS_URL)
 MAX_BYTES = 2 * 2**20
 MAX_RECORDS = 5000
 FILES = {"essential": "important.jsonl", "extra": "technical.jsonl", "vpn": "vpn-events.jsonl"}

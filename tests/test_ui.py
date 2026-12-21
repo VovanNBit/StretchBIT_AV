@@ -32,10 +32,13 @@ def test_about_author_metadata_without_retired_supervisor(app, monkeypatch, orga
     """Удалённое поле не требуется; актуальные сведения отображаются полностью."""
     monkeypatch.delattr(appinfo, "SUPERVISOR", raising=False)
     monkeypatch.setattr(appinfo, "AUTHOR", "Тестовый автор")
+    monkeypatch.setattr(appinfo, "PUBLISHER", "Издатель <A>" if organization else "")
     monkeypatch.setattr(appinfo, "ORGANIZATION", organization)
     monkeypatch.setattr(appinfo, "YEAR", 2026)
     page = AboutPage()
-    expected = "<b>Автор:</b> Тестовый автор"
+    expected = "<b>Автор исходного кода:</b> Тестовый автор"
+    if organization:
+        expected += "<br><b>Издатель:</b> Издатель &lt;A&gt;"
     if organization:
         expected += f"<br>{organization}"
     expected += "<br><b>Год:</b> 2026"

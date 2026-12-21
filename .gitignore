@@ -87,3 +87,6 @@ native/amsi/bin/
 native/windivert/*.dll
 native/windivert/*.sys
 native/windivert/*.lib
+
+# Локальные параметры издателя и тексты для сборки
+/myav-private/

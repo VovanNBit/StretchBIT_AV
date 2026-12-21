@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
+import appinfo
 from diag import anon, consent, support
 from ui import settings as cfg
 
@@ -19,6 +20,10 @@ def app():
 
 
 def test_eula_acceptance_is_bound_to_full_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(appinfo, "CUSTOM_LEGAL", True)
+    privacy = tmp_path / "PRIVACY.txt"
+    privacy.write_text("privacy", encoding="utf-8")
+    monkeypatch.setattr(consent, "PRIVACY_FILE", privacy)
     path = tmp_path / "EULA.txt"
     path.write_text("first", encoding="utf-8")
     monkeypatch.setattr(consent, "EULA_FILE", path)
@@ -31,6 +36,7 @@ def test_eula_acceptance_is_bound_to_full_text(tmp_path, monkeypatch):
 
 
 def test_license_and_privacy_changes_require_new_acknowledgment(tmp_path, monkeypatch):
+    monkeypatch.setattr(appinfo, "CUSTOM_LEGAL", True)
     for name, attr in (("LICENSE", "LICENSE_FILE"), ("EULA.txt", "EULA_FILE"),
                        ("PRIVACY.txt", "PRIVACY_FILE")):
         path = tmp_path / name
@@ -45,28 +51,23 @@ def test_license_and_privacy_changes_require_new_acknowledgment(tmp_path, monkey
     assert not consent.accepted()
 
 
-def test_mit_notice_and_permissions_are_not_overridden_by_eula():
+def test_public_build_includes_original_mit_only():
     root = Path(__file__).resolve().parent.parent
     license_text = (root / "LICENSE").read_text(encoding="utf-8")
-    eula = (root / "docs" / "EULA.txt").read_text(encoding="utf-8")
     assert "Copyright (c) 2026 VovanNBit" in license_text
-    assert "sublicense, and/or sell" in license_text
-    assert "included in all" in license_text
-    assert "не требуется" in eula
-    assert "При расхождении действует MIT" in eula
-    assert "не являются дополнительными" in eula
-    assert "Принятие этого соглашения включает согласие на передачу" not in eula
+    assert "sublicense, and/or sell" in license_text and "included in all" in license_text
+    assert consent.text() == license_text
+    assert not any((root / "docs" / name).exists() for name in ("EULA.txt", "PRIVACY.txt"))
     spec = (root / "StretchBIT.spec").read_text(encoding="utf-8")
-    assert 'ROOT / "LICENSE"' in spec and 'ROOT / "docs" / "PRIVACY.txt"' in spec
+    assert 'ROOT / "LICENSE"' in spec and "myav-private" not in spec
 
 
 def test_public_author_is_consistent_and_documents_have_no_email():
     import re
-    import appinfo
     root = Path(__file__).resolve().parent.parent
     assert appinfo.AUTHOR == "VovanNBit"
     assert f"Copyright (c) 2026 {appinfo.AUTHOR}" in (root / "LICENSE").read_text(encoding="utf-8")
-    for name in ("README.md", "docs/EULA.txt", "docs/PRIVACY.txt"):
+    for name in ("README.md", "LICENSE"):
         text = (root / name).read_text(encoding="utf-8")
         assert appinfo.AUTHOR in text
         assert re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", text) is None
@@ -77,8 +78,8 @@ def test_eula_requires_an_explicit_checkbox(app):
     dialog = EulaDialog()
     assert not dialog.accept_button.isEnabled()
     assert "MIT License" in dialog.body.toPlainText()
-    assert "ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ" in dialog.body.toPlainText()
-    assert "автоотправку сводок ошибок" in dialog.checkbox.text()
+    assert "ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ" not in dialog.body.toPlainText()
+    assert "автоотправку" not in dialog.checkbox.text()
     dialog.checkbox.setChecked(True)
     assert dialog.accept_button.isEnabled()
 
@@ -95,6 +96,7 @@ def test_eula_refusal_does_not_save_consent(app, monkeypatch):
 
 def test_missing_eula_blocks_start_with_a_message(app, tmp_path, monkeypatch):
     from ui import eula
+    monkeypatch.setattr(appinfo, "CUSTOM_LEGAL", True)
     monkeypatch.setattr(consent, "EULA_FILE", tmp_path / "missing.txt")
     shown = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *args: shown.append(args))
@@ -116,7 +118,7 @@ def test_eula_guard_precedes_registration_and_main_window():
     assert main.index("if not ensure_accepted():") < main.index("service_client =")
     assert main.index("if not ensure_accepted():") < main.index("window = MainWindow()")
     spec = (root / "StretchBIT.spec").read_text(encoding="utf-8")
-    assert '"EULA.txt"), "docs"' in spec
+    assert "runtime_hooks=" in spec and "EULA.txt" not in spec
     installer = (root / "installer.iss").read_text(encoding="utf-8")
     assert "LicenseFile={#LegalFile}" in installer
     assert "LicenseAccepted=Я принимаю условия и разрешаю автоотправку сводок ошибок" in installer
@@ -218,6 +220,7 @@ def test_safe_crash_report_can_be_imported_with_repeated_events(tmp_path, monkey
 
 def test_delivery_without_current_agreement_never_registers(tmp_path, monkeypatch):
     from diag import delivery
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
     monkeypatch.setattr(delivery, "_folder", lambda: tmp_path)
     monkeypatch.setattr(consent, "accepted", lambda: False)
     monkeypatch.setattr(delivery.transport, "register", lambda: pytest.fail("без согласия нет сети"))
@@ -232,8 +235,8 @@ def test_support_controls_are_admin_only_and_disabled(app, monkeypatch):
     assert page.group_support.isHidden()
     page.set_debug(True)
     assert not page.group_support.isHidden()
-    assert not page.chk_support_extra.isEnabled()
-    assert not page.chk_support_vpn.isEnabled()
+    assert page.btn_collect.isEnabled() and not hasattr(page, "chk_support_extra")
+    assert not hasattr(page, "chk_support_vpn")
     assert not hasattr(page, "btn_support_send") and not hasattr(page, "btn_support_vpn")
     assert support.optional_scopes() == {}
     assert cfg.secure("support/extra") and cfg.secure("support/vpn")
@@ -269,6 +272,7 @@ def test_extra_consent_explained_before_enabling(app, monkeypatch):
 def test_optional_report_needs_consent_and_leaves_no_queue(monkeypatch, tmp_path):
     cfg.set_("support/extra", True)
     cfg.set_("support/vpn", False)
+    monkeypatch.setattr(support, "REPORTS_URL", "https://reports.example.org/api/v1/reports/")
     monkeypatch.setattr(support.datadirs, "LOGS", tmp_path)
     monkeypatch.setattr(support.datadirs, "APP_CACHE", tmp_path / "cache")
     monkeypatch.setattr(support, "SENDING_AVAILABLE", False)
@@ -414,7 +418,9 @@ def test_zip_contains_readable_eula_next_to_exe(tmp_path, monkeypatch):
     folder = root / "dist" / "StretchBIT"
     folder.mkdir(parents=True)
     (folder / "StretchBIT.exe").write_bytes(b"not executable")
-    (folder / "app").mkdir()
+    (folder / "app" / "docs").mkdir(parents=True)
+    for name in ("EULA.txt", "PRIVACY.txt"):
+        (folder / "app/docs" / name).write_bytes((root / "docs" / name).read_bytes())
     (folder / "app" / "edition.txt").write_text("release", encoding="utf-8")
     monkeypatch.setattr(build_release, "ROOT", root)
     archive = build_release.make_zip(folder)

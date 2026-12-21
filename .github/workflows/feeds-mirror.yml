@@ -6,7 +6,7 @@
 # Настройка (один раз): Settings → Secrets and variables → Actions → New repository secret,
 # имя ABUSECH_AUTH_KEY, значение — ключ abuse.ch. Сменить ключ — поменять этот секрет.
 # Для подписи манифеста (updater.FEEDS_PUBLIC_KEY): секрет FEEDS_SIGN_KEY — закрытый ключ
-# Ed25519 из dev_tools/feeds/feeds_keygen.py; публичный вшить в updater.py.
+# Ed25519 из dev_tools/feeds/feeds_keygen.py; публичный указать в myav-private/distribution.json (feeds_public_key).
 # Запустить вручную: Actions → «Зеркало баз» → Run workflow.
 # Ветка «feeds» каждый раз записывается заново одним коммитом (история не копится).
 name: Зеркало баз

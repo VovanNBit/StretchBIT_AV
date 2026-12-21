@@ -30,6 +30,7 @@ JA3_RAW = b"# ja3_md5,firstseen,lastseen,Listingreason\n" + b"c" * 32 + b",a,b,E
 def _virusshare_offline(monkeypatch):
     """VirusShare в тестах не трогает сеть: пробу последнего номера глушим (None — сайт не
     отвечает). Отдельный тест ниже проверяет само зеркалирование с подменой загрузки."""
+    monkeypatch.setattr("appinfo.FEEDS_REPO", "https://github.com/fixture/feeds")
     monkeypatch.setattr(feeds_mirror, "_virusshare_last", lambda hint: None)
     import ed25519
     secret = bytes(range(32))  # только тестовый ключ, не используется в выпуске
@@ -273,5 +274,5 @@ def test_workflow_uses_secret_and_branch():
 
 def test_mirror_base_is_branch(monkeypatch):
     import appinfo
-    monkeypatch.setattr(appinfo, "REPO_URL", "https://github.com/Owner/repo")
+    monkeypatch.setattr(appinfo, "FEEDS_REPO", "https://github.com/Owner/repo")
     assert updater.mirror_base() ==         "https://raw.githubusercontent.com/Owner/repo/refs/heads/feeds/"

@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QLabel, QMessageBox, QTextBrowser, QVBoxLayout,
 )
 
+import appinfo
 from diag import consent
 
 
@@ -15,12 +16,18 @@ class EulaDialog(QDialog):
         self.body = QTextBrowser()
         self.body.setPlainText(consent.text())
         layout.addWidget(self.body, 1)
-        hint = QLabel("На reports.example.org отправляются новые ошибки без текстов, путей и VPN. "
-                      "Отключить можно в настройках диагностики. Прежний отказ сохраняется. "
-                      "Отчёт о сбое, дополнительные события и VPN требуют отдельного согласия.")
+        if appinfo.REPORTS_URL:
+            hint = QLabel(f"Новые ошибки без текстов, путей и VPN отправляются на {appinfo.REPORTS_HOST}. "
+                          "Отключить можно в настройках диагностики. Прежний отказ сохраняется. "
+                          "Отчёт о сбое, дополнительные события и VPN требуют отдельного согласия.")
+            label = "Я принимаю условия MIT, EULA, политики и разрешаю автоотправку сводок ошибок"
+        else:
+            hint = QLabel("Диагностический архив можно сохранить на компьютере в настройках программы. "
+                          "Эта сборка не отправляет отчёты по сети.")
+            label = "Я ознакомился с документами" if appinfo.CUSTOM_LEGAL else "Я ознакомился с лицензией MIT"
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self.checkbox = QCheckBox("Я принимаю условия MIT, EULA, политики и разрешаю автоотправку сводок ошибок")
+        self.checkbox = QCheckBox(label)
         layout.addWidget(self.checkbox)
         buttons = QDialogButtonBox()
         self.accept_button = buttons.addButton("Продолжить", QDialogButtonBox.ButtonRole.AcceptRole)

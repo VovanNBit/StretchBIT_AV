@@ -1,6 +1,8 @@
 """Сборка: python dev_tools/build_release.py [--test | --release] [--zip] [--installer] [--sha_R] [--sha_T]
-          [--sign] [--no-windivert] [--isolated] [--no-open]
+          [--sign] [--no-windivert] [--isolated] [--no-open] [--telemetry]
 
+--telemetry оставляет только локальный сбор по кнопке. Без флага адрес и документы
+берутся из myav-private. Чистая копия без профиля не отправляет диагностику.
 --test собирает только тестовую редакцию, --release только релизную. Без них
 обе редакции используют один запуск PyInstaller.
 --sha_R и --sha_T выбирают хэши Release и Test в SHA256SUMS независимо от сборки.
@@ -53,6 +55,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +88,8 @@ def parse_args() -> argparse.Namespace:
                        help="только тестовая редакция")
     group.add_argument("--release", dest="edition", action="store_const", const="release",
                        help="только релизная редакция")
+    parser.add_argument("--telemetry", action="store_true",
+                        help="только локальный сбор ZIP по кнопке, без сетевой диагностики")
     parser.add_argument("--zip", action="store_true", help="создать ZIP")
     parser.add_argument("--installer", action="store_true", help="создать установщик Inno Setup")
     parser.add_argument("--sha_R", dest="sha_editions", action="append_const", const="release",
@@ -97,7 +102,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-windivert", action="store_true", help="собрать без WinDivert")
     parser.add_argument("--riz_source", action="store_true", help="только архив исходников Rizin и rz-ghidra")
     args = parser.parse_args()
-    build_requested = args.edition or args.zip or args.installer or args.sign or args.no_windivert
+    build_requested = args.edition or args.zip or args.installer or args.sign or args.no_windivert or args.telemetry
     if args.riz_source and (build_requested or args.sha_editions):
         parser.error("--riz_source запускается отдельно от сборки приложения и выбора редакций SHA256SUMS")
     args.sums_only = bool(args.sha_editions and not build_requested)
@@ -121,12 +126,18 @@ def build_amsi() -> None:
                    cwd=ROOT)
 
 
-def run_pyinstaller(edition: str) -> Path:
+def run_pyinstaller(edition: str, profile) -> Path:
     # Аргументы после -- получает сам spec. Имя EXE у обеих редакций одинаковое.
-    spec_args = ["--", "--test"] if edition == "test" else []
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-                    "--distpath", str(DIST.parent), "--workpath", str(ROOT / "build" / "pyinstaller"),
-                    str(ROOT / "StretchBIT.spec"), *spec_args], check=True, cwd=ROOT)
+    spec_args = ["--test"] if edition == "test" else []
+    with tempfile.TemporaryDirectory(prefix="sbit-build-") as folder:
+        if profile.settings:
+            hook = Path(folder) / "stretchbit_distribution.py"
+            profile.write_hook(hook)
+            spec_args.extend(["--distribution-hook", str(hook)])
+        subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+                        "--distpath", str(DIST.parent), "--workpath", str(ROOT / "build" / "pyinstaller"),
+                        str(ROOT / "StretchBIT.spec"), *(["--", *spec_args] if spec_args else [])],
+                       check=True, cwd=ROOT)
     return DIST.parent / EDITIONS[edition]
 
 
@@ -284,9 +295,11 @@ def make_editions(source: Path, editions: tuple[str, ...]) -> dict[str, Path]:
 
 def prepare_archive(folder: Path) -> None:
     # Текст виден рядом с EXE ещё до запуска; рабочая копия для диалога лежит в app/docs.
-    shutil.copy2(ROOT / "docs" / "EULA.txt", folder / "EULA.txt")
     shutil.copy2(ROOT / "LICENSE", folder / "LICENSE")
-    shutil.copy2(ROOT / "docs" / "PRIVACY.txt", folder / "PRIVACY.txt")
+    for name in ("EULA.txt", "PRIVACY.txt"):
+        document = folder / "app" / "docs" / name
+        if document.is_file():
+            shutil.copy2(document, folder / name)
     from deployment import MANIFEST
     if (folder / DIST_MARKER).exists():
         raise ValueError("Нельзя упаковать рабочую Test с маркером разработки")
@@ -343,14 +356,15 @@ def installer_numeric_version(version: str) -> str:
     return ".".join(str(part) for part in parts + [0] * (4 - len(parts)))
 
 
-def make_installer(folder: Path, edition: str) -> Path:
+def make_installer(folder: Path, edition: str, reports_url: str = "") -> Path:
     """Установщик Inno Setup из готовой папки dist/<версия> (installer.iss)."""
     iscc = find_iscc()
     if iscc is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     from diag import consent
+    from urllib.parse import urlsplit
     # Показать именно документы готовой сборки, а не другую редакцию из исходников.
-    legal_text = consent.text(folder / "app")
+    legal_text = consent.text(folder / "app", reports_url=reports_url)
     legal_file = ROOT / "build" / f"installer-legal-{edition}.txt"
     legal_file.parent.mkdir(parents=True, exist_ok=True)
     legal_file.write_text(legal_text, encoding="utf-8-sig")
@@ -360,6 +374,7 @@ def make_installer(folder: Path, edition: str) -> Path:
     subprocess.run([str(iscc), "/Q", f"/DEdition={edition}", f"/DAppVersion={appinfo.VERSION}",
                     f"/DAppNumericVersion={installer_numeric_version(appinfo.VERSION)}",
                     f"/DLegalFile={legal_file}", f"/DLegalRevision={legal_revision}",
+                    *([f"/DReportsHost={urlsplit(reports_url).hostname}"] if reports_url else []),
                     f"/DInstallModeFile={mode_file}",
                     f"/DSourceDir={folder}", f"/DOutputDir={output_dir()}",
                     str(ROOT / "installer.iss")], check=True, cwd=ROOT)
@@ -379,6 +394,13 @@ def main() -> None:
         print("Исходники:", archive)
         print("Хэши:", package_sums())
         return
+    from dev_tools import distribution
+    try:
+        profile = distribution.load(ROOT, local=args.telemetry)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Проверьте myav-private: {error}") from error
+    reports_url = profile.settings.get("reports_url", "")
+    print("Диагностика:", reports_url or "локальный ZIP по кнопке")
     editions = (args.edition,) if args.edition else tuple(EDITIONS)
     if args.installer and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
@@ -386,8 +408,9 @@ def main() -> None:
     package_decompiler.prepare()
     output_dir().mkdir(exist_ok=True, parents=True)
     build_amsi()
-    source = run_pyinstaller(editions[0])
+    source = run_pyinstaller(editions[0], profile)
     app = source / "app"
+    profile.install_documents(app)
     copy_vpn_cores(app)
     copy_decompilers(app)
     copy_signatures(app)
@@ -403,7 +426,7 @@ def main() -> None:
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
         print(f"Готово ({edition}): {folder} ({size:.0f} МБ)")
         if args.installer:
-            installer = make_installer(folder, edition)
+            installer = make_installer(folder, edition, reports_url)
             sign([installer])
             print("Установщик:", installer)
     if args.zip or args.installer or args.sha_editions:

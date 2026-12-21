@@ -17,6 +17,7 @@ SID = "S-1-5-21-111-222-333-1001"
 def test_installer_acknowledgment_is_bound_to_displayed_documents(tmp_path, monkeypatch):
     import userdata
     calls = []
+    monkeypatch.setattr("appinfo.CUSTOM_LEGAL", True)
     for attr, name in (("LICENSE_FILE", "LICENSE"), ("EULA_FILE", "EULA.txt"),
                        ("PRIVACY_FILE", "PRIVACY.txt")):
         path = tmp_path / name
@@ -73,8 +74,7 @@ def test_english_mit_is_first_and_russian_translation_is_below():
     assert "применяется приведённый выше оригинальный английский текст" in text
     shown = consent.text()
     assert shown.index("MIT License") < shown.index("РУССКИЙ ПЕРЕВОД ЛИЦЕНЗИИ MIT")
-    assert shown.index("РУССКИЙ ПЕРЕВОД ЛИЦЕНЗИИ MIT") < shown.index(
-        "STRETCHBIT: ЛИЦЕНЗИЯ MIT И УСЛОВИЯ ДИАГНОСТИКИ")
+    assert shown == text
 
 
 def test_user_task_has_interactive_token_and_no_elevation(monkeypatch):
