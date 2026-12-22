@@ -21,7 +21,7 @@
    компьютера (белый список, исключения, своя база хэшей, ключ abuse.ch) — тоже нет.
 3. Две версии (diag/edition.py): dist/StretchBIT — релизная, dist/StretchBIT-test — тестовая
    (кнопки «✓ Исправно», «✎ Комментарий», страница «Тестирование», подробный журнал).
-   Отличаются только файлом app/edition.txt.
+   Редакция задаётся в app/edition.txt и входит в подписанный паспорт сетевой сборки.
 4. Исключения и эталон diag/baseline.json берутся только из проекта. С ними работают
    gui.py, dev_tools/dev_gui.py и запущенная прямо из dist/StretchBIT-test локальная Test.
    Установщик и ZIP получают снимок без маркера разработки.
@@ -316,7 +316,7 @@ def make_editions(source: Path, editions: tuple[str, ...]) -> dict[str, Path]:
     return folders
 
 
-def prepare_archive(folder: Path, *, scanner: Scanner | None = None) -> None:
+def prepare_archive(folder: Path, *, scanner: Scanner | None = None, signer=None) -> None:
     # Текст виден рядом с EXE ещё до запуска; рабочая копия для диалога лежит в app/docs.
     shutil.copy2(ROOT / "LICENSE", folder / "LICENSE")
     for name in ("EULA.txt", "PRIVACY.txt"):
@@ -338,21 +338,30 @@ def prepare_archive(folder: Path, *, scanner: Scanner | None = None) -> None:
         raise ValueError("Неизвестная редакция архивной сборки")
     (folder / "app" / "install-mode.json").write_text(
         '{"installed_with_service": false}\n', encoding="utf-8")
-    (scanner or Scanner(ROOT)).directory(folder)
+    scanner = scanner or Scanner(ROOT)
+    scanner.directory(folder)
+    if (folder / "release.json").exists() and signer is None:
+        raise ValueError("Посторонний паспорт выпуска. Пересоберите каталог.")
     files = {}
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise ValueError("Ссылки не включаются в архив программы")
-        if path.is_file() and path.name not in (MANIFEST, "archive-ready.json"):
+        if path.is_file() and path.relative_to(folder).as_posix() not in (
+                MANIFEST, "archive-ready.json", "release.json"):
             with path.open("rb") as stream:
                 files[path.relative_to(folder).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if signer:
+        passport = signer(files, edition)
+        scanner.check_bytes(passport, "паспорте выпуска")
+        (folder / "release.json").write_bytes(passport)
+        files["release.json"] = hashlib.sha256(passport).hexdigest()
     (folder / MANIFEST).write_text(json.dumps(
         {"format": 1, "edition": edition, "version": appinfo.VERSION, "files": files},
         ensure_ascii=False, sort_keys=True), encoding="utf-8")
 
 
-def make_zip(folder: Path, *, destination: Path | None = None, scanner: Scanner | None = None) -> Path:
-    prepare_archive(folder, scanner=scanner)
+def make_zip(folder: Path, *, destination: Path | None = None, scanner: Scanner | None = None, signer=None) -> Path:
+    prepare_archive(folder, scanner=scanner, signer=signer)
     out = (destination or output_dir()) / f"{folder.name}-{appinfo.VERSION}"
     out.parent.mkdir(exist_ok=True)
     return Path(shutil.make_archive(str(out), "zip", folder.parent, folder.name))
@@ -449,6 +458,10 @@ def build_packages(args, stage: Path, scanner: Scanner) -> list[Path]:
         profile = distribution.load(ROOT, local=args.telemetry)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Проверьте myav-private: {error}") from error
+    signer = None
+    if profile.settings.get("reports_url"):
+        from dev_tools import report_signing
+        signer = report_signing.prepare(ROOT, profile.settings, scanner)
     for value in profile.settings.values():
         if isinstance(value, str):
             scanner.check_bytes(value.encode(), "профиле издателя")
@@ -477,9 +490,9 @@ def build_packages(args, stage: Path, scanner: Scanner) -> list[Path]:
     for edition, folder in folders.items():
         package_decompiler.verify(folder / "app")
         if args.zip:
-            staged.append(make_zip(folder, destination=stage, scanner=scanner))
+            staged.append(make_zip(folder, destination=stage, scanner=scanner, signer=signer))
         else:
-            prepare_archive(folder, scanner=scanner)  # dist тоже пригоден для первого архивного запуска
+            prepare_archive(folder, scanner=scanner, signer=signer)
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
         print(f"Проверено ({edition}): {folder} ({size:.0f} МБ)")
         if args.installer:

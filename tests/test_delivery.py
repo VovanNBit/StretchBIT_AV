@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diag import consent, delivery, support, transport
+from diag import consent, delivery, install_key, release, support, transport
 from ui import settings as cfg
 
 
@@ -34,9 +34,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(consent, "time", delivery.time)
     monkeypatch.setattr(support, "time", delivery.time)
     calls = []
-    monkeypatch.setattr(transport, "register", lambda: calls.append("register") or "b"*64)
+    monkeypatch.setattr(release, "current", lambda stopped: {"id": "c"*64})
+    monkeypatch.setattr(install_key, "generate", lambda: {"seed": "1"*64, "public": "2"*64})
+    monkeypatch.setattr(transport, "register", lambda *args: calls.append("register") or "b"*64)
     monkeypatch.setattr(transport, "revoke", lambda key: calls.append("revoke"))
-    monkeypatch.setattr(transport, "upload", lambda key, kind, data: calls.append((kind, data)) or True)
+    monkeypatch.setattr(transport, "upload", lambda key, kind, data, allowed: calls.append((kind, data)) or True)
 
     def add(kind="essential", level="ERROR", component="app", **fields):
         row = dict(time=clock[0], component=component, level=level, **fields)
@@ -124,7 +126,7 @@ def test_offline_backoff_retry_same_zip_and_duplicate(env, monkeypatch):
     env.advance()
     attempts = []
 
-    def upload(key, kind, data):
+    def upload(key, kind, data, allowed):
         attempts.append(data)
         if len(attempts) == 1:
             raise transport.DeliveryError(429, 600)
@@ -148,7 +150,7 @@ def test_revoke_during_registration_stops_upload(env, monkeypatch):
     env.add()
     env.advance()
 
-    def register():
+    def register(*args):
         env.values["privacy/essential_disabled"] = True
         return "a"*64
 
@@ -166,13 +168,13 @@ def test_stale_queue_and_denied_token_do_not_register_again(env, monkeypatch):
     env.advance()
 
     def reject(*args):
-        raise transport.DeliveryError(403)
+        raise transport.DeliveryError(401)
 
     monkeypatch.setattr(transport, "upload", reject)
     delivery.process()
     env.advance(301)
     delivery.process()
-    assert delivery._read("client") == {"blocked": True}
+    assert delivery._read("client")["blocked"] is True
     env.advance(delivery.MAX_AGE + 1)
     delivery.process()
     assert env.calls == ["register"] and not delivery._path("essential").exists()
@@ -235,11 +237,12 @@ def test_transport_https_only_no_redirect(monkeypatch, status, body, expected):
             calls.append("close")
 
     monkeypatch.setattr(transport.http.client, "HTTPSConnection", Fake)
+    monkeypatch.setattr(transport, "_proof", lambda *args: {})
     if expected is None:
         with pytest.raises(transport.DeliveryError):
-            transport.upload("b"*64, "vpn", b"ZIP")
+            transport.upload({"token": "b"*64}, "vpn", b"ZIP", lambda: True)
     else:
-        assert transport.upload("b"*64, "vpn", b"ZIP") is expected
+        assert transport.upload({"token": "b"*64}, "vpn", b"ZIP", lambda: True) is expected
     assert calls == ["POST", "close"]
 
 
@@ -259,3 +262,105 @@ def test_settings_basic_disabled_by_user(app_instance, monkeypatch, env):
 def app_instance():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
+
+def test_tamper_revokes_and_retries_without_upload(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+    delivery.process()
+    env.advance(3600)
+    env.add()
+    env.advance()
+
+    def tampered(stopped):
+        raise ValueError
+
+    def offline(client):
+        raise transport.DeliveryError(503, 600)
+
+    monkeypatch.setattr(release, "current", tampered)
+    monkeypatch.setattr(transport, "revoke", offline)
+    delivery.process()
+    assert delivery._read("client")["revoking"]
+    monkeypatch.setattr(transport, "revoke", lambda client: env.calls.append("retry revoke"))
+    delivery.process()
+    assert len(env.calls) == 2
+    env.advance(601)
+    delivery.process()
+    delivery.process()
+    assert env.calls[2:] == ["retry revoke"]
+    assert not delivery._read("client")
+
+
+def test_upgrade_keeps_install_key_and_replaces_legacy_token(env, monkeypatch):
+    consent.accept()
+    delivery._save("client", {"token": "a"*64, "expires": env.clock[0]+9000})
+    env.advance()
+    env.add()
+    env.advance()
+    delivery.process()
+    old = delivery._read("client")
+    assert old["token"] != "a"*64 and old["identity"]
+    monkeypatch.setattr(release, "current", lambda stopped: {"id": "d"*64})
+    monkeypatch.setattr(install_key, "generate", lambda: pytest.fail("смена ключа"))
+    env.advance(3600)
+    env.add()
+    env.advance()
+    delivery.process()
+    assert env.calls.count("register") == 2
+    new = delivery._read("client")
+    assert new["identity"] == old["identity"] and new["release_id"] == "d"*64
+
+
+def test_no_key_or_integrity_read_before_consent_or_without_events(env, monkeypatch):
+    monkeypatch.setattr(release, "current", lambda stopped: pytest.fail("лишняя проверка"))
+    monkeypatch.setattr(install_key, "generate", lambda: pytest.fail("создан ключ"))
+    delivery.process()
+    consent.accept()
+    env.advance()
+    delivery.process()
+    assert not delivery._read("client")
+
+
+def test_temporary_block_retries_same_identity_and_same_token(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+    attempts = []
+
+    def upload(client, kind, data, allowed):
+        attempts.append((client["identity"], client["token"], data))
+        if len(attempts) == 1:
+            raise transport.DeliveryError(403)
+        return True
+
+    monkeypatch.setattr(transport, "upload", upload)
+    delivery.process()
+    env.advance(119)
+    delivery.process()
+    assert len(attempts) == 1
+    env.advance()
+    delivery.process()
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert env.calls == ["register"]
+
+
+def test_interrupted_verification_never_revokes(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+    delivery.process()
+    before = delivery._read("client")
+
+    def interrupt(stopped):
+        raise InterruptedError
+
+    monkeypatch.setattr(release, "current", interrupt)
+    env.advance(3600)
+    env.add()
+    env.advance()
+    delivery.process()
+    assert len(env.calls) == 2 and delivery._read("client") == before

@@ -136,7 +136,7 @@ def test_fork_never_contacts_previous_recipient(monkeypatch):
     delivery.start(None)
     delivery.process()
     with pytest.raises(transport.DeliveryError):
-        transport.register()
+        transport.register({}, {}, lambda: True)
     assert updater.mirror_base() == "https://raw.githubusercontent.com/VovanNBit/StretchBIT_AV/refs/heads/feeds/"
     assert len(bytes.fromhex(updater.FEEDS_PUBLIC_KEY)) == 32
     DatabasesMixin.check_release(None)

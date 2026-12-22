@@ -13,7 +13,7 @@ class UnsafePackage(SystemExit):
 
 
 _BLOCK = 256 * 1024
-_PRIVATE = {".abusech_key", ".db_credentials", "myav-private", "distribution.json",
+_PRIVATE = {".abusech_key", ".db_credentials", "myav-private", "distribution.json", "report-signing.bin",
             "hosting-access.txt", "hosting-panel.html", "instance.token", "id_rsa", "id_ed25519",
             ".env", ".netrc", ".git-credentials"}
 # TLS-библиотеки содержат заголовки PEM как константы парсера. Ищем также тело ключа.
@@ -51,6 +51,12 @@ class Scanner:
             if re.fullmatch("[0-9a-fA-F]{64}", value):
                 self.patterns.update((bytes.fromhex(value), raw.lower(), raw.upper()))
         self.overlap = max(512, max(map(len, self.patterns), default=0))
+
+    def protect_signer(self, key: bytes):
+        for value in (key.hex(), key.hex().upper(), base64.b64encode(key).decode(),
+                      base64.urlsafe_b64encode(key).decode().rstrip("=")):
+            self.patterns.update((value.encode(), value.encode("utf-16le")))
+        self.patterns.add(key)
 
     @contextmanager
     def checking(self, label):

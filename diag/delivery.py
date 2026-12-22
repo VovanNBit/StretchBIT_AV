@@ -1,14 +1,16 @@
 """Отправка из GUI исходного пользователя. Один неизменный пакет на категорию."""
 import base64
+from functools import cache
 import hashlib
 import json
 import threading
 import time
 
+import appinfo
 import datadirs
 import privatefiles
 import userdata
-from diag import consent, edition, support, transport
+from diag import consent, edition, install_key, release, support, transport
 from service.secretstore import crypt
 from ui import settings as cfg
 
@@ -86,7 +88,7 @@ def _packet(kind, rows, grant, now, frames=()):
     payload, _ = support.archive(kind, rows, frames)
     if len(payload) > MAX_PACKET:
         raise ValueError("Сводка слишком велика")
-    return {"grant": list(grant), "created": now, "until": now, "attempt": 0, "next": now,
+    return {"version": appinfo.VERSION, "grant": list(grant), "created": now, "until": now, "attempt": 0, "next": now,
             "zip": base64.b64encode(payload).decode("ascii")}
 
 
@@ -124,44 +126,71 @@ def _resume(later, now, error):
 def _revoke(client, now):
     if not client:
         return
-    if client.get("token") and now < client["expires"]:
-        if now < client.get("next", 0):
+    identity = client.get("identity")
+    if identity and client.get("token") and now < client["expires"]:
+        if client.get("revoking") and now < client.get("next", 0):
             return
         try:
-            transport.revoke(client["token"])
+            transport.revoke(client)
         except transport.DeliveryError as error:
-            if error.status not in (401, 403):
+            if error.status not in (401, 403, 410):
                 _resume(client, now, error)
+                client["revoking"] = True
                 _save("client", client)
                 return
+    if identity:
+        install_key.remove(identity)
     _drop("client")
 
 
-def _deliver(kind, packet, now, stopped):
+def _deliver(kind, packet, now, stopped, verified):
+    def allowed():
+        return not stopped() and _eligible(kind, packet)
+
     client = _read("client")
-    if stopped() or not _eligible(kind, packet):
+    if not allowed() or client.get("blocked"):
         return
-    if client.get("blocked"):
+    if client.get("revoking"):
         return
     if now < client.get("next", 0):
         return
-    if not client or now >= client.get("expires", 0):
+    passport = verified()
+    if not passport:
+        if not stopped():
+            _resume(packet, now, transport.DeliveryError())
+            _save(kind, packet)
+        return
+    if not allowed():
+        return
+    if not client.get("identity"):
+        # Старые токены без привязки к ключу больше не отправляем.
+        client = {"identity": install_key.generate()}
         try:
-            token = transport.register()
+            _save("client", client)
+        except Exception:
+            install_key.remove(client["identity"])
+            raise
+    if not allowed():
+        return
+    if client.get("release_id") != passport["id"] or now >= client.get("expires", 0):
+        pending = {"identity": client["identity"], "release_id": passport["id"]}
+        try:
+            token = transport.register(pending, passport, allowed)
         except transport.DeliveryError as error:
             _resume(client, now, error)
             _save("client", client)
             return
-        client = {"token": token, "expires": now + transport.LIFETIME - 60}
+        client = {**pending, "token": token, "expires": now + transport.LIFETIME - 60}
         _save("client", client)
-    if stopped() or not _eligible(kind, packet):
+    if not allowed():
         return
     try:
-        transport.upload(client["token"], kind, base64.b64decode(packet["zip"], validate=True))
+        transport.upload(client, kind, base64.b64decode(packet["zip"], validate=True), allowed)
     except transport.DeliveryError as error:
-        if error.status in (401, 403):
-            # Отзыв нельзя молча обходить повторной регистрацией.
-            _save("client", {"blocked": True})
+        if error.status == 401:
+            # Отклонённый токен не заменяем новой регистрацией.
+            client["blocked"] = True
+            _save("client", client)
             return
         if error.status not in (400, 413, 415, 422):
             _resume(packet, now, error)
@@ -181,6 +210,22 @@ def process(stopped=lambda: False):
     active = grants()
     if not active and not _folder().exists():
         return
+    if not stopped() and _path("client").exists():
+        client = _read("client")
+        if client.get("revoking"):
+            _revoke(client, now)
+
+    @cache
+    def verified():
+        # Один проход по поставке на непустую партию. При остановке не отзываем ключ.
+        try:
+            return release.current(stopped)
+        except InterruptedError:
+            return None
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            _revoke(_read("client"), now)
+            return None
+
     for kind in ("crash", *support.FILES):
         if stopped():
             return
@@ -189,7 +234,8 @@ def process(stopped=lambda: False):
             if packet and not _eligible(kind, packet):
                 _drop(kind)
                 packet = {}
-            if packet.get("zip") and now - packet["created"] >= MAX_AGE:
+            if packet.get("zip") and (now - packet["created"] >= MAX_AGE
+                                      or packet.get("version") != appinfo.VERSION):
                 _drop(kind)
                 packet = {}
             if now < packet.get("next", 0):
@@ -203,7 +249,7 @@ def process(stopped=lambda: False):
                 if not packet or not _eligible(kind, packet):
                     continue
                 _save(kind, packet)
-            _deliver(kind, packet, now, stopped)
+            _deliver(kind, packet, now, stopped, verified)
         except (OSError, ValueError, KeyError, TypeError):
             # Не добавлять собственные ошибки доставки в отправляемый журнал.
             continue
