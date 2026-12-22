@@ -14,6 +14,7 @@ sbit-proc/sbit-files/sbit-dns, канал AMSI, правила брандмау�
                                           служба другой — остановлена, ручной запуск
 """
 import sys
+from collections.abc import Callable
 
 from diag import edition
 
@@ -78,7 +79,7 @@ def revive_own() -> bool:
         return False
 
 
-def activate(log=print) -> int:
+def activate(log: Callable[[str], None] = print) -> int:
     """Сделать эту версию основной (нужны права администратора): служба другой версии —
     остановить и в ручной запуск, своя — автозапуск и запустить. 0 — успех."""
     from service import scm

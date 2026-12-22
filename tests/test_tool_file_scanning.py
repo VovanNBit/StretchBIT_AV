@@ -84,7 +84,12 @@ def test_file_scan_reads_locked_handle_but_returns_only_diagnostic_fields(monkey
     monkeypatch.setattr(winapi, "final_path", lambda handle: str(path))
     monkeypatch.setattr(winapi, "open_file", lambda *args: os.open(path, os.O_RDONLY | os.O_BINARY))
     monkeypatch.setattr(winapi, "fd_from_handle", lambda handle, write: handle)
-    monkeypatch.setattr(winapi, "close", lambda handle: os.close(handle) if handle else None)
+
+    def close(handle):
+        if handle:
+            os.close(handle)
+
+    monkeypatch.setattr(winapi, "close", close)
     monkeypatch.setattr(toolscanfiles, "analyze", lambda data, target: {
         "reason": "hash match", "sha256": hashlib.sha256(data).hexdigest()})
     result = operations.run(job("files.scan", ref=ref))
@@ -121,6 +126,7 @@ def test_gui_sends_attribute_handle_not_path_to_backend(monkeypatch):
     calls = []
     monkeypatch.setattr(winapi, "open_file", lambda path, access, *args: calls.append((path, access)) or 123)
     monkeypatch.setattr(winapi, "close", lambda handle: calls.append(("close", handle)))
+
     def run(action, **kwargs):
         calls.append((action, kwargs))
         return {"ref": "a" * 64} if action == "files.inspect" else {

@@ -15,7 +15,7 @@
 import os
 import sys
 
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QScreen
 from PySide6.QtWidgets import QWidget
 
 REFERENCE = (1920, 1080)
@@ -68,7 +68,7 @@ def apply_scale() -> float:
 
 def fit_window(widget: QWidget) -> bool:
     """Окно не больше рабочей области экрана и целиком на нём. True — что-то изменено."""
-    screen = widget.screen() or QGuiApplication.primaryScreen()
+    screen: QScreen | None = widget.screen() or QGuiApplication.primaryScreen()
     if screen is None:
         return False
     area = screen.availableGeometry()

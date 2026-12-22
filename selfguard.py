@@ -200,6 +200,12 @@ def recover_network(budget: float = NETWORK_BUDGET, steps=None) -> list[str]:
                  ("kill switch", killswitch.recover),
                  ("DNS адаптеров", dnsguard.recover),
                  ("системный прокси", xray.recover_proxy)]
+    def run(step, result):
+        try:
+            result["value"] = step()
+        except Exception as e:  # noqa: BLE001 — остальные шаги всё равно выполняются
+            result["error"] = e
+
     deadline = time.monotonic() + budget
     report = []
     for title, step in steps:
@@ -208,13 +214,7 @@ def recover_network(budget: float = NETWORK_BUDGET, steps=None) -> list[str]:
             report.append(f"{title}: не хватило времени")
             continue
         result: dict = {}
-
-        def run(step=step, result=result):
-            try:
-                result["value"] = step()
-            except Exception as e:  # noqa: BLE001 — остальные шаги всё равно выполняются
-                result["error"] = e
-        thread = threading.Thread(target=run, daemon=True)
+        thread = threading.Thread(target=run, args=(step, result), daemon=True)
         thread.start()
         thread.join(left)
         if thread.is_alive():

@@ -16,10 +16,11 @@ def test_tool_constants_are_owned_by_tools_mixin():
 
 def test_recovery_center_uses_inherited_tab_permissions(monkeypatch):
     monkeypatch.setattr("mainwindow.tools.access.allowed", lambda name: name == "btnSfcDism")
+
     class Window(ToolsMixin):
         def __init__(self):
             self.opened = []
-        def open_recovery(self, tab):
+        def open_recovery(self, tab=0, action=None):
             self.opened.append(tab)
     window = Window()
     window.open_recovery_center()

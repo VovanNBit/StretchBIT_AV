@@ -4,6 +4,7 @@
 Один вызов PowerShell (CIM) → JSON, результат кэшируется в logs/specs.json на сутки: сбор
 занимает 1–3 с и при каждом запуске не нужен.
 """
+from contextlib import suppress
 import json
 import platform
 import subprocess
@@ -55,11 +56,9 @@ def collect(timeout: int = 40) -> dict:
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
     data["python"] = platform.python_version()
-    try:
+    with suppress(ImportError):
         import PySide6
         data["pyside6"] = PySide6.__version__
-    except ImportError:
-        pass
     try:
         from scanner import cpucores
         data["cpu_cores"] = cpucores.describe()
@@ -95,8 +94,9 @@ def get(max_age: int = MAX_AGE) -> dict:
 
 def _gb(value) -> str:
     try:
-        return f"{int(value) / 2 ** 30:.1f} ГБ"
-    except (TypeError, ValueError):
+        gib: float = int(value) / 1_073_741_824
+        return f"{gib:.1f} ГБ"
+    except (TypeError, ValueError, OverflowError):
         return "?"
 
 

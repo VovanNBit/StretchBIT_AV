@@ -102,7 +102,8 @@ def test_wrap_method_drops_extra_qt_args(feats):
     features.wrap_method(Window, "remove", "journal.whitelist")
     features.wrap_method(Window, "toggle", "protect.realtime")
     w = Window()
-    assert w.remove(False) == "removed"  # clicked(bool) передал бы checked
+    # После wrap_method сигнал Qt вызывает обёртку с аргументом checked.
+    assert vars(Window)["remove"](w, False) == "removed"
     assert w.toggle(True) is True
     assert features.runs()["journal.whitelist"]["ok"] is True
 
@@ -135,6 +136,35 @@ def test_proc_logs_commands(caplog):
         assert any(level == "WARNING" and "Код 3" in text for level, text in _records(caplog))
     finally:
         logger.propagate = False
+
+
+def test_crash_handler_uses_portable_enable_signature(tmp_path, monkeypatch):
+    import threading
+    from diag import crash, sourceindex
+
+    calls = []
+
+    def enable(file, *, all_threads):
+        calls.append((file.name, all_threads))
+
+    monkeypatch.setattr(sourceindex, "load", lambda: {})
+    monkeypatch.setattr(crash.faulthandler, "enable", enable)
+    monkeypatch.setattr(crash, "_crash_file", None)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    path = tmp_path / "crash.log"
+    try:
+        crash.install(log_path=path)
+        assert calls == [(str(path), True)]
+    finally:
+        if crash._crash_file is not None:
+            crash._crash_file.close()
+
+
+def test_memory_size_handles_missing_and_oversized_values():
+    assert specs._gb(str(3 * 2 ** 29)) == "1.5 ГБ"
+    for value in (None, "bad", float("inf"), 10 ** 500):
+        assert specs._gb(value) == "?"
 
 
 def test_specs_describe_sample():

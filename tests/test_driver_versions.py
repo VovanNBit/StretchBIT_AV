@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -122,7 +123,7 @@ def test_unknown_vendor_unsupported_ranges_and_failures_keep_warning(check, monk
     record = _record()
     record["containers"]["cna"]["affected"][0]["versions"][0]["versionType"] = "custom"
     for data in ({}, _record("CVE-2026-99999"), record, {"cveMetadata": []}):
-        monkeypatch.setattr(review, "_fetch", lambda *args, data=data: data)
+        monkeypatch.setattr(review, "_fetch", Mock(return_value=data))
         d = check()
         review.ReviewBatch().review(d)
         assert d.level == "warning"
@@ -276,7 +277,7 @@ def test_updater_keeps_previous_db_on_invalid_feed(tmp_path, monkeypatch):
     path = tmp_path / "loldrivers.tsv"
     path.write_bytes(b"old")
     for value in ([], {"error": 404}, [{"KnownVulnerableSamples": [{"SHA256": "bad"}]}]):
-        monkeypatch.setattr(updater, "_download", lambda *args, data=value, **kwargs: json.dumps(data))
+        monkeypatch.setattr(updater, "_download", Mock(return_value=json.dumps(value)))
         assert not updater.update_drivers()
         assert path.read_bytes() == b"old"
     feed = [{"Category": "vulnerable driver", "CVE": CVE, "KnownVulnerableSamples": [
@@ -441,7 +442,6 @@ def migration(tmp_path, monkeypatch):
 
 
 def test_service_migrates_drivers_only_and_retries(migration):
-    from unittest.mock import Mock
     from service.core import ServiceCore
     import updater
     path, old, calls = migration
@@ -467,7 +467,6 @@ def test_service_migrates_drivers_only_and_retries(migration):
 
 
 def test_gui_migrates_only_without_service(migration, monkeypatch):
-    from unittest.mock import Mock
     from mainwindow import databases
     import updater
     path, old, calls = migration

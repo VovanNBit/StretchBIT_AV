@@ -3,6 +3,7 @@
 своих защит не запускает."""
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -35,7 +36,7 @@ def test_other_active_by_state(monkeypatch):
     for state, active in ((scm.RUNNING, True), (scm.START_PENDING, True),
                           (scm.STOPPED, False), (None, False)):
         info = None if state is None else {"state": state, "pid": 1, "exit_code": 0}
-        monkeypatch.setattr(scm, "query", lambda name, i=info: i)
+        monkeypatch.setattr(scm, "query", Mock(return_value=info))
         assert editions.other_active() is active
 
 

@@ -1,5 +1,6 @@
 python-nmap~=0.7.1
 PySide6~=6.12.0
+shiboken6~=6.12.0  # isValid для проверки времени жизни объектов Qt
 psutil~=7.2.2
 yara-python~=4.5.4
 watchdog~=7.1.1
@@ -8,4 +9,4 @@ pefile~=2024.8.26
 capstone~=5.0.9
 pytest~=9.2.0
 pybind11~=3.1.0  # сборка нативного модуля (setup.py)
-windows-toasts~=1.3.1  # уведомления Windows с кнопками (ui/notify.py)
+windows-toasts>=1.3.1,<1.5  # уведомления Windows с кнопками (ui/notify.py)

@@ -336,8 +336,7 @@ def test_revocation_is_asked_once_per_certificate(tmp_path, monkeypatch):
     other = replace(info, cert="dd")
     signature.trusted_fast(b, other)
     assert asked == [a, b]
-    with pytest.raises(TypeError):
-        signature.trusted_fast(a, info, False)
+    pytest.raises(TypeError, signature.trusted_fast, a, info, False)
 
 
 def test_check_stream_matches_check_files(tmp_path):

@@ -214,9 +214,9 @@ class EtwTrace:
                 self._last_error = now
                 _log.exception("ETW %s: ошибка обработки события", self.name)
 
-    def _stop_session(self):
+    def _stop_session(self) -> int | None:
         if sys.platform != "win32":
-            return
+            return None
         advapi = ctypes.WinDLL("advapi32")
         props = _properties()
         # По имени останавливаем только оставшийся от старого запуска сеанс.

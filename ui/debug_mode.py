@@ -5,10 +5,12 @@ from pathlib import Path
 
 import userdata
 
+from service import passwordpolicy
 from service.passwordpolicy import (
-    ACCESS_VERSION, DEFAULT_HASH, DEFAULT_HINT as DEFAULT_HINT, DEFAULT_SALT, MAX_LEN, MIN_LEN,
+    ACCESS_VERSION, DEFAULT_HASH, DEFAULT_SALT, MAX_LEN, MIN_LEN,
 )
 
+DEFAULT_HINT = passwordpolicy.DEFAULT_HINT  # совместимость с PasswordGate
 PASSWORDS_FILE = userdata.ADMIN_DIR / "passwords.txt"  # папка конфигурации пользователя
 PBKDF2_PREFIX = "pbkdf2:"
 PBKDF2_ROUNDS = 200_000

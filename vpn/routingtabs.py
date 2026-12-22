@@ -543,7 +543,7 @@ class AdvancedTab(QWidget):
         try:
             for key in list(self.rows):
                 self._drop_row(key)
-            self.editor.setEnabled(row >= 0 and row < len(self.rules))
+            self.editor.setEnabled(0 <= row < len(self.rules))
             if not self.editor.isEnabled():
                 self.name.clear()
                 self.preview.clear()

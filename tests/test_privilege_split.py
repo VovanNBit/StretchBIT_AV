@@ -71,7 +71,7 @@ def registry(monkeypatch, values):
             return values[(key.path, name)], 1
         except KeyError:
             raise FileNotFoundError(name) from None
-    fake = SimpleNamespace(HKEY_LOCAL_MACHINE=1, KEY_READ=1, KEY_WOW64_64KEY=2,
+    fake = SimpleNamespace(HKEY_LOCAL_MACHINE=1, KEY_READ=1, KEY_SET_VALUE=4, KEY_WOW64_64KEY=2,
                            OpenKey=lambda root, path, *args: Key(path),
                            QueryValueEx=query)
     monkeypatch.setattr(cfg, "winreg", fake)
@@ -115,7 +115,6 @@ def test_custom_uninstall_removes_only_matching_machine_launcher(monkeypatch):
     values = {(cfg.RUN_KEY, "StretchBIT-test"): cfg.machine_startup_command()}
     registry(monkeypatch, values)
     deleted = []
-    cfg.winreg.KEY_SET_VALUE = 4
     cfg.winreg.DeleteValue = lambda key, name: deleted.append((key.path, name))
     monkeypatch.setattr(cfg, "_schtasks", lambda *args: SimpleNamespace(returncode=0, stdout=""))
     cfg.remove_install_autostart()
@@ -127,7 +126,7 @@ def test_custom_uninstall_removes_only_matching_machine_launcher(monkeypatch):
 
 
 @pytest.mark.parametrize(("kind", "mode"), [("vless", "tun"), ("wireguard", ""),
-                                          ("openvpn", ""), ("vless", "tun-xray")])
+                                            ("openvpn", ""), ("vless", "tun-xray")])
 def test_non_admin_vpn_never_falls_back_to_privileged_local_backend(monkeypatch, kind, mode):
     monkeypatch.setattr(backends, "REMOTE", None)
     monkeypatch.setattr("trustseal.is_admin", lambda: False)
@@ -182,7 +181,7 @@ def test_service_refreshes_other_user_profiles_from_machine_not_request(monkeypa
                            _monitor=SimpleNamespace(update_system_folders=lambda value: calls.append(value)))
     monkeypatch.setattr(svc_core, "service_system_folders", lambda: proposed)
     reply = svc_core.ServiceCore.op_hello(core, Client(pid=1, image="", sid="S-1-5-21-user"),
-                                         {"folders": [str(tmp_path / "admin")]})
+                                          {"folders": [str(tmp_path / "admin")]})
     assert calls == [proposed] and reply["sid"] == "S-1-5-21-user"
 
 
@@ -209,6 +208,7 @@ def test_profile_refresh_runs_without_gui_and_keeps_old_roots_on_provider_failur
     import monitor
     calls = []
     proposed = [(tmp_path / "new-user", True, True)]
+
     def provider():
         calls.append(True)
         return proposed
@@ -221,6 +221,7 @@ def test_profile_refresh_runs_without_gui_and_keeps_old_roots_on_provider_failur
     assert calls == [True] and mon._system_request == proposed
     mon._refresh_system_folders(deadline + 1)
     assert calls == [True]
+
     def fail():
         raise OSError("registry")
     mon._system_provider = fail

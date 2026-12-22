@@ -116,12 +116,14 @@ def _measure_case(build: Path, variant: dict, symbols: str, out: Path, oracle: d
             raise
         try:
             import psutil
+        except ImportError:
+            return response.text
+
+        try:
             memory = psutil.Process(session.proc.pid).memory_info()
             peak = getattr(memory, "peak_wset", None)
             if peak is not None:
                 case["peak_working_set_bytes"] = max(case["peak_working_set_bytes"] or 0, peak)
-        except ImportError:
-            pass  # необязательная метрика; отсутствие остаётся null
         except psutil.Error:
             pass  # процесс мог завершиться между ответом и чтением необязательной метрики
         return response.text
@@ -152,7 +154,8 @@ def _measure_case(build: Path, variant: dict, symbols: str, out: Path, oracle: d
         capture_json("Lcj", "core-plugins")
         case["decoder"] = capture("e asm.arch", "decoder").strip()
         for item in case["functions"]:
-            name, address = item["name"], item["address"]
+            name = item["name"]
+            address = entries.get(name)
             if address is None:
                 case["errors"].append(f"В эталонной DLL нет экспорта {name}")
                 continue

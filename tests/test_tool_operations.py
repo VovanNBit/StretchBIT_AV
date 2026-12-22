@@ -132,11 +132,15 @@ def test_recovery_uses_fresh_server_findings_captures_undo_and_checks_cas(monkey
     monkeypatch.setattr(checks, "CHECKS", {"proxy": lambda: [finding]})
     monkeypatch.setattr(toolops, "_state", lambda fix: current[0])
     original_log = journal.log_action
+
     def log(title, op, data):
         if journal._captured.get() is not None:
             return original_log(title, op, data)
         saved.append((title, op, copy.deepcopy(data)))
+        return None
+
     monkeypatch.setattr(journal, "log_action", log)
+
     def change(value):
         assert value.fix["path"] == "fixed"
         current[0] = "after"
@@ -229,6 +233,7 @@ def process(monkeypatch):
     monkeypatch.setattr(system, "take_snapshot", lambda: [copy.deepcopy(item)])
     monkeypatch.setattr(toolprocesses, "identity", lambda value: {"pid": value.pid, "created": value.created,
                         "name": value.name, "exe": value.exe, "birth": 10})
+
     @contextmanager
     def pinned(value):
         assert value["created"] == 10.0
@@ -339,9 +344,11 @@ def test_legacy_story_requires_native_admin_before_reading_history(monkeypatch, 
 def test_new_operation_results_can_be_released_without_bypassing_running_limit(monkeypatch):
     from service.pipeserver import Client
     waiting = []
+
     class Thread:
         def __init__(self, target, args, **kwargs):
             self.run = lambda: target(*args)
+
         def start(self):
             waiting.append(self.run)
     monkeypatch.setattr(toolbroker.threading, "Thread", Thread)

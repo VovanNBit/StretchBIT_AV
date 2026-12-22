@@ -29,6 +29,8 @@
 kind — found | status | error.
 """
 import ctypes
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 import hashlib
 import os
 import queue
@@ -68,6 +70,10 @@ def is_jit_name(name: str) -> bool:
     return any(hint in low for hint in JIT_HINTS)
 
 
+if TYPE_CHECKING:
+    from processmanager.memscan import MemResult
+
+_native_exec_map: Callable[[int], tuple | None] | None
 try:  # нативный модуль (native/src/module.cpp): обход всех процессов в десятки раз быстрее
     from scanner._native import exec_map as _native_exec_map
 except (ImportError, AttributeError):  # модуль не собран или старой сборки
@@ -123,14 +129,14 @@ class _Seen:
 
 class MemWatch:
     def __init__(self, on_event, interval: float = INTERVAL, use_etw: bool = True,
-                 rules=None, lister=None, mapper=None, scanner=None):
+                 rules=None, lister=None, mapper=None, scanner: Callable[[int], "MemResult | None"] | None = None):
         self.on_event = on_event
         self.interval = interval
         self.use_etw = use_etw
         self._rules = rules
         self._list = lister or self._list_processes        # тесты подменяют
         self._map = mapper or exec_map
-        self._scan = scanner or self._scan_memory
+        self._scan = self._scan_memory if scanner is None else scanner
         self._stop = threading.Event()
         self._queue: queue.Queue = queue.Queue(maxsize=256)
         self._seen: dict[int, _Seen] = {}
@@ -159,8 +165,8 @@ class MemWatch:
     def describe(self) -> str:
         how = ("потоки, созданные в чужих процессах, — сразу; новая исполняемая память — раз "
                "в минуту") if self.etw else ("новая исполняемая память — раз в минуту (потоки "
-                                            "в чужих процессах видны только с правами "
-                                            "администратора)")
+                                             "в чужих процессах видны только с правами "
+                                             "администратора)")
         return f"Память запущенных программ проверяется при внедрении кода: {how}."
 
     def stop(self) -> None:

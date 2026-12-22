@@ -838,8 +838,9 @@ class VpnWindow(QDialog):
         self.profile_table.blockSignals(True)
         self.profile_table.setRowCount(len(self.profiles))
         for i, p in enumerate(self.profiles):
-            ms = self._pings.get(f"{p.name}|{p.server}", "")
-            ping = "" if ms == "" else ("нет ответа" if ms is None else f"{ms:.0f} мс")
+            key = f"{p.name}|{p.server}"
+            ms = self._pings.get(key)
+            ping = f"{ms:.0f} мс" if ms is not None else ("нет ответа" if key in self._pings else "")
             self.cmb_profile.addItem(p.title)
             for col, value in enumerate((p.server or "—", p.title, ping or "—")):
                 item = QTableWidgetItem(value)
@@ -1408,7 +1409,7 @@ class VpnWindow(QDialog):
 
         threading.Thread(target=job, daemon=True, name="vpn-ping").start()
 
-    def _on_pings(self, results) -> None:
+    def _on_pings(self, results: list[tuple[str, float | None]]) -> None:
         self.ping_btn.setEnabled(True)
         self._sync_progress()
         self.ping_btn.setText("Проверить серверы")

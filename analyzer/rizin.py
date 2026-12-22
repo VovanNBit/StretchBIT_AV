@@ -90,7 +90,7 @@ class RizinError(RuntimeError):
         self.message = message
         self.command = command
         self.partial = partial
-        self.stderr = b""
+        self.stderr: bytes = b""
         self.stderr_truncated = False
         self.stderr_error = ""
 
@@ -450,7 +450,7 @@ def clean(text: str) -> tuple[str, int]:
 def _rank(name: str, f: dict, entry: int) -> int:
     low = name.lower()
     if f.get("offset") == entry or low in ("entry0", "main", "sym.main", "winmain",
-                                         "sym.winmain", "dllmain", "sym.dllmain"):
+                                           "sym.winmain", "dllmain", "sym.dllmain"):
         return 0
     if low.startswith(("sym.", "exp.")):
         return 1

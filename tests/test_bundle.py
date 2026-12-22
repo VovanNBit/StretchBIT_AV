@@ -182,6 +182,7 @@ def test_limits_and_failure_preserve_old_archive(sandbox, monkeypatch):
     out = tmp / "info.zip"
     assert bundle.collect(out, developer=True)["limited"]
     original = out.read_bytes()
+
     def fail():
         raise RuntimeError("fixture")
     monkeypatch.setattr(bundle, "_snapshot", fail)
@@ -194,10 +195,11 @@ def test_reparse_log_refused(sandbox, monkeypatch):
     tmp, _ = sandbox
     import privatefiles
     check = privatefiles._check_path
+
     def refuse(path):
         if path.name == "crash.log":
             raise OSError("reparse fixture")
-        return check(path)
+        check(path)
     monkeypatch.setattr(privatefiles, "_check_path", refuse)
     out = tmp / "info.zip"
     bundle.collect(out, developer=True)

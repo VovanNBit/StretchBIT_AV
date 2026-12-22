@@ -44,10 +44,8 @@ def install(*, log_path=None, role="gui") -> None:
                           f"role={role} build={index.get('build_id', 'unknown')} "
                           f"Python={sys.version.split()[0]} frozen={bool(getattr(sys, 'frozen', False))}\n")
         _crash_file.flush()
-        try:
-            faulthandler.enable(_crash_file, all_threads=True, c_stack=True)
-        except TypeError:  # Python до 3.14: доступен Python stack, не нативный C stack.
-            faulthandler.enable(_crash_file, all_threads=True)
+        # С Python 3.14 faulthandler включает C-стек по умолчанию.
+        faulthandler.enable(_crash_file, all_threads=True)
     except OSError:
         pass
 

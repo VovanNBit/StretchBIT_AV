@@ -62,6 +62,7 @@ def test_modes_cache_hash_invalidation_and_lru(node, monkeypatch):
 def test_fallback(node, monkeypatch, reason):
     c = controller.NativeController()
     monkeypatch.setattr(c, "_baseline", lambda *a: ("base", "c", "standard"))
+
     def run(*a, **k):
         if reason == "crash":
             raise OSError("worker missing")
@@ -77,6 +78,7 @@ def test_cancel_after_preview_preserves_only_standard_cache(node, monkeypatch):
     token = Cancellation()
     c = controller.NativeController()
     shown = []
+
     def run(*a):
         assert shown == ["base"]
         token.cancel()
@@ -94,6 +96,7 @@ def test_byte_budget_and_clear_during_inflight(node, monkeypatch):
     c.render(node, controller.STANDARD, Cancellation())
     assert not c._cache
     c = controller.NativeController()
+
     def cleared(*a):
         c.clear()
         return "base", "c", "note"
@@ -105,20 +108,26 @@ def test_byte_budget_and_clear_during_inflight(node, monkeypatch):
 def test_baseline_owned_session_reused_not_cancelled_when_idle(node, monkeypatch):
     instances = []
     closed = threading.Event()
+
     class Engine:
         def __init__(self, *a, **k):
             instances.append(self)
             self.proc = SimpleNamespace(poll=lambda: None)
             self.analyzed = False
             self.aborted = False
+
         def detach_cancellation(self):
             pass
+
         def abort(self):
             self.aborted = True
+
         def close(self):
             closed.set()
+
         def functions(self):
             return [{"name": "f", "addr": 4096, "size": 1}]
+
         def gui_code(self, address):
             return "C", ()
     monkeypatch.setattr(controller.rizin, "RizinSession", Engine)
@@ -142,6 +151,7 @@ def test_real_rizin_startup_cancellation_reaps_process():
     if not rizin.available():
         pytest.skip("Rizin input unavailable")
     bound = threading.Event()
+
     class Token(Cancellation):
         @contextmanager
         def bind(self, callback):
@@ -151,6 +161,7 @@ def test_real_rizin_startup_cancellation_reaps_process():
     token = Token()
     previous = {p.pid for p in psutil.Process().children(recursive=True)}
     outcome = []
+
     def run():
         try:
             with rizin.RizinSession(Path(sys.executable), cancel=token) as engine:
@@ -231,6 +242,7 @@ def test_partial_ghidra_not_passed_to_refinement(node, monkeypatch, reason):
 def test_preview_is_usable_while_work_is_pending(tab, node, monkeypatch):
     from PySide6.QtWidgets import QApplication
     ready = threading.Event()
+
     def render(n, mode, token, preview):
         preview("before", "c", "pending")
         ready.set()
@@ -255,6 +267,7 @@ def test_export_captures_visible_version_when_dialog_opens(tab, tmp_path, monkey
     from analyzer.decompview import QFileDialog
     destination = tmp_path / "out.c"
     tab._on_preview(tab._request, "before", "c", "pending")
+
     def choose(*args):
         tab._on_code(tab._request, "after", "c", "verified")
         return str(destination), ""
@@ -285,6 +298,7 @@ def test_terminal_control_is_not_a_diagnostic():
 
 def test_flow_fallback_then_partial_c_keeps_only_local_warning(node, monkeypatch):
     c = controller.NativeController()
+
     def gui_code(address):
         if address == 4096:
             return "", ("Ghidra Decompiler Error: Flow exceeded maximum allowable instructions",)
@@ -385,7 +399,7 @@ def test_only_unused_home_declaration_and_its_warning_can_disappear(change):
         result = worker.request("gui_home_slots", candidate=candidate, **args)
     assert result["accepted"] is (change == "valid")
     assert bool(plan["names"]) is (change in {"valid", "return", "store", "signature",
-                                             "new-warning", "lost-warning"})
+                                              "new-warning", "lost-warning"})
 
 
 @pytest.mark.parametrize("size,signature,enabled", [
@@ -446,8 +460,9 @@ def test_rejected_stack_args_preserve_code_and_all_other_diagnostics(bits, offse
     with api.NativeWorker(exe) as worker:
         op = api._gui_begin(worker, ctx)
         assert op == "gui_stack_bindings"
-        def verify(before=code, after=candidate, variables=None, context=ctx):
-            return worker.request(op, code=before, candidate=after, engine_context=context,
+
+        def verify(before=code, after=candidate, variables=None, context=None):
+            return worker.request(op, code=before, candidate=after, engine_context=ctx if context is None else context,
                                   bindings={"stack": variables or [v]})
         assert verify() == {"accepted": True, "names": [name]}
         assert verify("\n" + warning + body, body)["accepted"]

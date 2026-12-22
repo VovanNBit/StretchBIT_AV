@@ -87,10 +87,11 @@ def test_clean_marker_survives_failed_unlink(tmp_path, monkeypatch):
     monkeypatch.setattr(selfguard, "SESSION", session)
     crash._write_session()
     original = Path.unlink
+
     def unlink(path, *args, **kwargs):
         if path == session:
             raise PermissionError("fixture")
-        return original(path, *args, **kwargs)
+        original(path, *args, **kwargs)
     monkeypatch.setattr(Path, "unlink", unlink)
     crash.mark_clean_exit()
     assert json.loads(session.read_text())["phase"] == "clean"

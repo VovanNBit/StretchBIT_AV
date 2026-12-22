@@ -264,7 +264,12 @@ def test_extra_consent_explained_before_enabling(app, monkeypatch):
     page.chk_support_extra.click()
     assert not cfg.get("support/extra") and not cfg.get("support/vpn")
     assert not page.chk_support_vpn.isEnabled() and not support.optional_scopes()
-    monkeypatch.setattr(QMessageBox, "question", lambda *a: page.set_debug(False) or QMessageBox.StandardButton.Yes)
+
+    def confirm_after_expiry(*_args):
+        page.set_debug(False)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm_after_expiry)
     page.chk_support_extra.click()
     assert not cfg.get("support/extra")
 

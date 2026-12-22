@@ -177,7 +177,7 @@ def _pe():
     return bytes(data)
 
 
-@pytest.mark.parametrize("format,data", [
+@pytest.mark.parametrize("file_format,data", [
     ("pe", _pe()),
     ("python", b"import sys\nprint('harmless')\n"),
     ("powershell", b"poWeRshell -NoProfile -Command Write-Output 'harmless'\n"),
@@ -185,11 +185,11 @@ def _pe():
     ("rtf", b"{\\rtf1\\ansi harmless}"),
     ("citrix_payload", b"#!/usr/bin/perl\nuse strict;\nprint 'harmless';\n"),
 ])
-def test_file_format_is_content_not_extension(format, data):
-    assert policy.format_matches(format, data)
-    assert not policy.format_matches(format, b"Documentation mentioning this file format\n")
-    if format == "pe":
-        assert not policy.format_matches(format, b"MZ" + b"\0" * 1022)
+def test_file_format_is_content_not_extension(file_format, data):
+    assert policy.format_matches(file_format, data)
+    assert not policy.format_matches(file_format, b"Documentation mentioning this file format\n")
+    if file_format == "pe":
+        assert not policy.format_matches(file_format, b"MZ" + b"\0" * 1022)
 
 
 def test_context_mismatch_is_visible_not_skipped(tmp_path, monkeypatch):

@@ -117,4 +117,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path)
     parser.add_argument("--repeats", type=int)
     args = parser.parse_args()
-    child(args) if args.child else measure(args.out, args.repeats)
+    if args.child:
+        child(args)
+    else:
+        measure(args.out, args.repeats)

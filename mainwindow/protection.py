@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QBrush, QColor, QDesktopServices
@@ -32,8 +33,14 @@ def _protection_status(text: str) -> str:
     return "" if text.startswith("Защита включена.") else text
 
 
+if TYPE_CHECKING:
+    from service.client import RemoteMonitor
+
+
 class ProtectionMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
+
+    monitor: "RealtimeMonitor | RemoteMonitor | None"
 
     def apply_decoys(self):
         """Ловушки работают вместе с защитой файлов (настройка protect/decoys)."""
@@ -133,6 +140,7 @@ class ProtectionMixin:
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
+
         def restore():
             try:
                 done, missing = shadow.restore(have, known)

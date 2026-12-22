@@ -161,7 +161,12 @@ def test_decoy_overflow_only_verifies_affected_files(tmp_path, monkeypatch):
     monkeypatch.setattr(decoys, "changed_files", lambda subset: list(subset))
     done = threading.Event()
     alarms = []
-    watcher = decoys.DecoyWatcher(lambda *args: (alarms.append(args), done.set()))
+
+    def alarm(*args):
+        alarms.append(args)
+        done.set()
+
+    watcher = decoys.DecoyWatcher(alarm)
     monkeypatch.setattr(watcher, "_snapshot", lambda: {})
     monkeypatch.setattr(watcher, "find_culprit", lambda: pytest.fail("нет времени записи"))
     watcher.start()
@@ -211,6 +216,7 @@ def test_random_name_collision_and_manifest_failure_leave_existing_data(tmp_path
     numbers = iter(range(10))
     monkeypatch.setattr(decoys.secrets, "randbelow", lambda n: next(numbers))
     monkeypatch.setattr(decoys.secrets, "choice", lambda options: options[0])
+
     def failed(data):
         assert all(Path(p).parent != occupied for p in data)
         raise OSError("нет места")
@@ -240,6 +246,7 @@ def test_recovery_limit_also_counts_jobs_waiting_for_worker(tmp_path, monkeypatc
     path.touch()
     mon._recovered.update(tmp_path / str(i) for i in range(512))
     waiting = threading.Event()
+
     def wait(timeout):
         waiting.set()
         mon._stop.set()

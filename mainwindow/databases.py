@@ -43,6 +43,8 @@ def consume_pending_update() -> str:
 class DatabasesMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
 
+    _db_stats: dict | None
+
     def start_activity(self):
         """Событие о запуске и очистка событий старше 90 дней (recovery/activity.py)."""
         activity.record("program", f"Программа запущена ({appinfo.VERSION})")

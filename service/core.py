@@ -21,7 +21,9 @@ import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from service import protocol
 from service.pipeserver import Client
@@ -181,14 +183,15 @@ class ServiceCore:
     автообновление баз раз в сутки; по умолчанию только у настоящего монитора (тесты с
     подставным монитором не должны качать базы в папку проекта)."""
 
-    def __init__(self, folder: Path | None = None, monitor_factory=None,
+    def __init__(self, folder: Path | None = None,
+                 monitor_factory: Callable[[list[str], Callable], Any] | None = None,
                  auto_update: bool | None = None, guard_factories: dict | None = None,
                  vpn_factory=None):
         self.folder = Path(folder or data_dir())
         self.folder.mkdir(parents=True, exist_ok=True)
         self.config_file = self.folder / "config.json"
         self.auto_update = monitor_factory is None if auto_update is None else auto_update
-        self.monitor_factory = monitor_factory or self._default_monitor
+        self.monitor_factory = self._default_monitor if monitor_factory is None else monitor_factory
         self.boot = uuid.uuid4().hex[:8]
         self.config = self._load_config()
         from service.passwordauth import PasswordAuth

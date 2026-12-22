@@ -91,7 +91,10 @@ def test_does_not_follow_directory_junction(tmp_path):
         assert not (outside / "xray.json").exists()
         assert secret.read_bytes() == b"unchanged"
     finally:
-        link.rmdir() if sys.platform == "win32" else link.unlink()
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows DPAPI и DACL")

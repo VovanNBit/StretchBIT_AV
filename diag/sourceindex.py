@@ -13,6 +13,16 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_INDEX = 8 * 2**20
 
 
+def _visit_symbols(node, symbols, prefix=""):
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = prefix + child.name
+            symbols.append([child.lineno, child.end_lineno, name])
+            _visit_symbols(child, symbols, name + ".")
+        else:
+            _visit_symbols(child, symbols, prefix)
+
+
 def build(root, paths):
     """Вызывается сборщиком только для модулей Analysis, не собирает локальные данные."""
     root = Path(root).resolve()
@@ -27,16 +37,7 @@ def build(root, paths):
         data = path.read_bytes()
         symbols = []
         try:
-            tree = ast.parse(data)
-            def visit(node, prefix="", symbols=symbols):
-                for child in ast.iter_child_nodes(node):
-                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                        name = prefix + child.name
-                        symbols.append([child.lineno, child.end_lineno, name])
-                        visit(child, name + ".")
-                    else:
-                        visit(child, prefix)
-            visit(tree)
+            _visit_symbols(ast.parse(data), symbols)
         except (SyntaxError, ValueError):
             pass
         modules[relative] = {"sha256": hashlib.sha256(data).hexdigest(), "symbols": symbols}
@@ -122,5 +123,5 @@ def frames(text, index):
                 own["sha256"] = ""
                 own["match"] = "unverified_build"
         yield row, own or {"module": "external_or_unknown", "line": line, "sha256": "",
-                          "function": (function or "")[:256], "match": "unresolved",
-                          "build_id": build_id}
+                           "function": (function or "")[:256], "match": "unresolved",
+                           "build_id": build_id}

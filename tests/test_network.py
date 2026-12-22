@@ -164,8 +164,7 @@ def test_engine_revoked_signature_keeps_detection(tmp_path, monkeypatch):
                         lambda p, sig: SignatureInfo(REVOKED, "X", revocation="revoked"))
     assert engine.analyze(target, object(), heuristics=False) == \
         "YARA: R [сертификат отозван]"
-    with pytest.raises(TypeError):
-        engine.analyze(target, object(), heuristics=False, revocation=False)
+    pytest.raises(TypeError, engine.analyze, target, object(), heuristics=False, revocation=False)
 
 
 def test_pool_modes():

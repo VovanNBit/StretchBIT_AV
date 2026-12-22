@@ -23,6 +23,46 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+def test_only_current_schedule_notice_can_trigger_action(monkeypatch):
+    from mainwindow import scans
+
+    monkeypatch.setattr(scans.activity, "record", Mock())
+    window = SimpleNamespace(notifier=Mock(), _show_schedule_bar=Mock(), _on_schedule_toast=Mock())
+    scans.ScansMixin._remind(window, "Полная проверка")
+    old_action = window.notifier.show.call_args.args[-1]
+    scans.ScansMixin._remind(window, "Быстрая проверка")
+    old_action("skip")
+    window._on_schedule_toast.assert_not_called()
+    window.notifier.show.call_args.args[-1]("now")
+    window._on_schedule_toast.assert_called_once_with("now")
+
+
+def test_folder_refresh_requires_selected_path(app, tmp_path):
+    from analyzer.folderview import FolderView
+
+    view = FolderView()
+    refresh = next(button for button in view.findChildren(QPushButton) if button.text() == "Обновить")
+    requests = QSignalSpy(view.scan_folder)
+    refresh.click()
+    assert requests.count() == 0
+    view.folder = str(tmp_path)
+    refresh.click()
+    assert requests.count() == 1 and requests.at(0) == [str(tmp_path)]
+    view.close()
+
+
+def test_vpn_distinguishes_missing_failed_and_zero_ping(app):
+    from PySide6.QtWidgets import QComboBox, QTableWidget
+    from vpn.window import VpnWindow
+
+    profiles = [SimpleNamespace(name=s, title=s, server=s) for s in ("one", "two", "three", "four")]
+    window = SimpleNamespace(
+        profiles=profiles, profile_table=QTableWidget(0, 3), cmb_profile=QComboBox(),
+        _pings={"two|two": None, "three|three": 0.0, "four|four": 32.6}, _on_select=Mock())
+    VpnWindow._fill_profiles(window, 0)
+    assert [window.profile_table.item(i, 2).text() for i in range(4)] == ["—", "нет ответа", "0 мс", "33 мс"]
+
+
 @pytest.fixture
 def preferences(app, monkeypatch):
     monkeypatch.setattr(settings, "autostart_gui_enabled", lambda: False)
@@ -359,7 +399,7 @@ def test_network_search_levels_and_reset(app, monkeypatch):
     window.setCentralWidget(window._build_network_tab())
     for i, level in enumerate(("warning", "critical")):
         window.on_net_event("alert", SimpleNamespace(level=level, name=f"app{i}", detail="проверка", pid=i + 1,
-                                                    remote="example.org", exe="", time="10:00", rule="BEACON"))
+                                                     remote="example.org", exe="", time="10:00", rule="BEACON"))
     window.net_table.selectRow(0)
     assert window.kill_btn.isEnabled()
     window.net_level.setCurrentIndex(window.net_level.findData("critical"))
@@ -430,7 +470,7 @@ def test_dismiss_from_button_and_menu(app, monkeypatch, tmp_path):
     page.tree.topLevelItem(0).setSelected(True)
 
     class TestMenu(QMenu):
-        def exec(self, pos):
+        def exec(self, *args, **kwargs):
             next(a for a in self.actions() if a.text() == "Убрать из списка").trigger()
 
     monkeypatch.setattr("ui.protect_journal.QMenu", TestMenu)

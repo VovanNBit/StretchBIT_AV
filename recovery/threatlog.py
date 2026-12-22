@@ -99,7 +99,8 @@ def add(path: str, level: str, text: str, source: str = "", story: str = "",
 
 def set_status(record_id: str, status: str, qid: str = "") -> None:
     if _remote is not None:
-        return _remote.set_status(record_id, status, qid)
+        _remote.set_status(record_id, status, qid)
+        return
     with _lock:
         records = _read()
         for r in records:
@@ -122,6 +123,7 @@ def merged(include_done: bool = False, sid: str | None = None) -> list[dict]:
     metas = {m["id"]: m for m in list_quarantine(include_history=True)}
     with _lock:
         records = _read()
+
     def visible(record):
         return (sid is None or (bool(sid) and record.get("sid") == sid)
                 or (not record.get("sid") and record.get("scope") == "machine"))
@@ -165,7 +167,8 @@ def get(record_id: str, sid: str | None = None) -> dict | None:
 def mark_path(path: str, status: str, qid: str = "") -> None:
     """Файл из найденного обработан в другом месте (карантин с вкладки «Защита»)."""
     if _remote is not None:
-        return _remote.mark_path(path, status, qid)
+        _remote.mark_path(path, status, qid)
+        return
     key = os.path.normcase(path)
     with _lock:
         records = _read()
@@ -180,7 +183,8 @@ def mark_path(path: str, status: str, qid: str = "") -> None:
 def dismiss(record_id: str, sid: str | None = None) -> None:
     """Общую находку обычный клиент скрывает только для своего SID."""
     if _remote is not None:
-        return _remote.dismiss(record_id)
+        _remote.dismiss(record_id)
+        return
     with _lock:
         records = _read()
         for record in records:

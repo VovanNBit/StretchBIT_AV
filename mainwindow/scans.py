@@ -17,6 +17,8 @@ from mainwindow.common import ID_ROLE
 class ScansMixin:
     """Атрибуты и сигналы — у MainWindow (gui.py)."""
 
+    _full_cancel: threading.Event | None
+
     def _on_folder_scanned(self):
         cfg.set_("stats/last_scan", time.strftime("%Y-%m-%d %H:%M"))
         self.refresh_dashboard()
@@ -73,13 +75,18 @@ class ScansMixin:
         (ui/notify.py). Если оно недоступно — обычное уведомление через трей, щелчок по нему
         открывает «Защиту». Те же кнопки — в полосе на странице «Защита»."""
         token = self._schedule_notice = object()
+
+        def on_click(action):
+            if token is self._schedule_notice:
+                self._on_schedule_toast(action)
+
         shown = self.notifier.show(
             "Плановая проверка через 10 минут",
             f"Скоро начнётся {title.lower()}: она нагружает процессор и диск. Если вы играете "
             "или работаете в тяжёлой программе, сохраните работу.",
             [("Начать сейчас", "now"), ("Отложить на час", "postpone"),
              ("Пропустить", "skip")],
-            lambda action: self._on_schedule_toast(action) if token is self._schedule_notice else None)
+            on_click)
         if not shown and self.tray is not None:
             self._tray_target = "schedule"
             self._usb_pending = None

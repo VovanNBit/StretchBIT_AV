@@ -174,7 +174,12 @@ class FolderView(QWidget):
         self.search = cards.search("Поиск по имени файла или результату")
         self.hits_only = QCheckBox("Только срабатывания")
         refresh = cards.button("Обновить", "refresh")
-        refresh.clicked.connect(lambda: self.folder and self.scan_folder.emit(self.folder))
+
+        def refresh_folder():
+            if self.folder:
+                self.scan_folder.emit(self.folder)
+
+        refresh.clicked.connect(refresh_folder)
         row.addWidget(self.search, 1)
         row.addWidget(self.hits_only)
         row.addWidget(refresh)

@@ -115,7 +115,9 @@ def _pe(data: bytes) -> bool:
     sections = int.from_bytes(data[offset + 6:offset + 8], "little")
     optional = int.from_bytes(data[offset + 20:offset + 22], "little")
     magic = int.from_bytes(data[offset + 24:offset + 26], "little")
-    return (0 < sections <= 96 and optional >= 96 and magic in (0x10b, 0x20b)
+    if not 0 < sections <= 96 or optional < 96:
+        return False
+    return (magic in (0x10b, 0x20b)
             and offset + 24 + optional + sections * 40 <= len(data))
 
 

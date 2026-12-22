@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from service import scopedfs as fs, winapi
@@ -242,7 +243,7 @@ def run(operations, job):
             if prepare(node["row"]) != node["state"]:
                 raise ValueError("Системный объект изменился перед старым откатом")
             messages.append(execute(node["row"]))
-            changed = getattr(operations, "legacy_changed", None)
+            changed: Callable[[str], None] | None = getattr(operations, "legacy_changed", None)
             if changed is not None:
                 changed(node["row"]["op"])
             done.append(node["row"]["id"])
