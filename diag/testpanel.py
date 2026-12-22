@@ -10,10 +10,11 @@
 """
 from collections import Counter
 import json
+import math
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
@@ -33,6 +34,7 @@ KINDS = ["Не работает", "Работает не так, как надо
 class _Bridge(QObject):
     """Запуски завершаются и в фоновых потоках: в интерфейс — сигналом (очередь Qt)."""
     finished = Signal(str)
+    delivery_finished = Signal(object)
 
 
 _bridge: _Bridge | None = None
@@ -318,11 +320,98 @@ class TestingPage(QWidget):
         feedback.clicked.connect(self._open_feedback)
         row.addWidget(feedback)
         box.addLayout(row)
+        self._delivery_controls(row, box)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.search.textChanged.connect(self._filter)
         self.state_filter.currentIndexChanged.connect(self._filter)
         bridge().finished.connect(self.refresh)
         self.refresh()
+
+    def _delivery_controls(self, row, box):
+        from diag import delivery, edition, support
+        from ui import cards
+
+        if not edition.is_test():
+            return
+        self.send_status = cards.label("", "hint", True)
+        self.send_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.send_status.hide()
+        box.addWidget(self.send_status)
+        self.send_button = cards.button("Отправить сводки сейчас", "up", primary=True)
+        row.addWidget(self.send_button)
+        self.send_button.ensurePolished()
+        self.send_button.setMinimumWidth(self.send_button.sizeHint().width())
+        if support.SENDING_AVAILABLE:
+            self.send_button.setStyleSheet(
+                "QPushButton:disabled { background:rgba(35,128,240,0.24); color:palette(text); }")
+            self.send_button.setToolTip(
+                "Отправить новые события разрешённых категорий без ожидания суток. Повтор через 15 минут. "
+                "Отчёты о сбоях и полные журналы не отправляются этой кнопкой.")
+            self._sending = False
+            self._send_timer = QTimer(self)
+            self._send_timer.setInterval(1000)
+            self._send_timer.setTimerType(Qt.TimerType.PreciseTimer)
+            self._send_timer.timeout.connect(self._update_send_button)
+            self._start_cooldown(delivery.manual_remaining())
+            self.send_button.clicked.connect(self._send_now)
+            bridge().delivery_finished.connect(self._sent)
+        else:
+            self.send_button.setEnabled(False)
+            self.send_button.setToolTip("Для этой сборки не настроена отправка на сервер.")
+
+    def _start_cooldown(self, seconds):
+        self._send_deadline = time.monotonic() + seconds
+        if seconds > 0:
+            self._send_timer.start()
+        self._update_send_button()
+
+    def _update_send_button(self):
+        remaining = math.ceil(self._send_deadline - time.monotonic())
+        if remaining > 0:
+            minutes, seconds = divmod(remaining, 60)
+            self.send_button.setText(f"Повтор через {minutes:02d}:{seconds:02d}")
+        else:
+            self._send_timer.stop()
+            self.send_button.setText("Отправляем…" if self._sending else "Отправить сводки сейчас")
+        self.send_button.setEnabled(remaining <= 0 and not self._sending)
+
+    def _send_now(self):
+        from diag import delivery
+        from ui import cards
+
+        self.send_button.setEnabled(False)
+        self._sending = True
+        self.send_status.setText("Проверяем очередь…")
+        self.send_status.show()
+        cards.tone(self.send_status, "info")
+        if not delivery.request_now(bridge().delivery_finished.emit):
+            self._sending = False
+            self.send_status.setText("Отправка сейчас недоступна")
+            cards.tone(self.send_status, "warn")
+        self._start_cooldown(delivery.manual_remaining())
+
+    @Slot(object)
+    def _sent(self, results):
+        from ui import cards
+
+        self._sending = False
+        self._update_send_button()
+        messages = {
+            "disabled": "Отправка отключена",
+            "integrity": "Не удалось проверить сборку",
+            "denied": "Сервер отказал в доступе",
+            "rejected": "Сервер отклонил сводку",
+            "error": "Ошибка отправки",
+            "waiting": "Повторим позже",
+        }
+        parts = []
+        if results.get("sent"):
+            parts.append(f"Отправлено сводок — {results['sent']}")
+        if results.get("duplicate"):
+            parts.append("Уже получено сервером")
+        issues = [message for key, message in messages.items() if results.get(key)]
+        self.send_status.setText(" · ".join(parts + issues) or "Нет новых событий")
+        cards.tone(self.send_status, "warn" if issues else "good" if parts else "")
 
     def _selected(self) -> str | None:
         selected = self.table.selectionModel().selectedRows()

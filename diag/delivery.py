@@ -1,10 +1,12 @@
 """Отправка из GUI исходного пользователя. Один неизменный пакет на категорию."""
 import base64
+from collections import Counter
 from functools import cache
 import hashlib
 import json
 import threading
 import time
+from time import monotonic
 
 import appinfo
 import datadirs
@@ -14,14 +16,35 @@ from diag import consent, edition, install_key, release, support, transport
 from service.secretstore import crypt
 from ui import settings as cfg
 
-INTERVAL = 1800
+INTERVAL = 24 * 60 * 60
+MANUAL_INTERVAL = 15 * 60
 MAX_AGE = 7 * 86400
 MAX_PACKET = 1024 * 1024
-_wake = threading.Event()
+_sender = None
 
 
 def changed():
-    _wake.set()
+    if _sender:
+        _sender.notify()
+
+
+def request_now(finished) -> bool:
+    """В Test передать запрос тому же потоку, который обслуживает таймер."""
+    if not edition.is_test() or not support.SENDING_AVAILABLE or _sender is None:
+        return False
+    try:
+        return _sender.notify(finished)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def manual_remaining():
+    """Пауза Test хранится отдельно от суточных отметок каждой категории."""
+    try:
+        until = _read("manual").get("next", 0)
+        return max(0, min(MANUAL_INTERVAL, until - time.time()))
+    except (OSError, ValueError, TypeError):
+        return 0
 
 
 def _profile():
@@ -148,20 +171,20 @@ def _deliver(kind, packet, now, stopped, verified):
         return not stopped() and _eligible(kind, packet)
 
     client = _read("client")
-    if not allowed() or client.get("blocked"):
-        return
-    if client.get("revoking"):
-        return
-    if now < client.get("next", 0):
-        return
+    if not allowed():
+        return "disabled"
+    if client.get("blocked"):
+        return "denied"
+    if client.get("revoking") or now < client.get("next", 0):
+        return "waiting"
     passport = verified()
     if not passport:
         if not stopped():
             _resume(packet, now, transport.DeliveryError())
             _save(kind, packet)
-        return
+        return "integrity"
     if not allowed():
-        return
+        return "disabled"
     if not client.get("identity"):
         # Старые токены без привязки к ключу больше не отправляем.
         client = {"identity": install_key.generate()}
@@ -171,7 +194,7 @@ def _deliver(kind, packet, now, stopped, verified):
             install_key.remove(client["identity"])
             raise
     if not allowed():
-        return
+        return "disabled"
     if client.get("release_id") != passport["id"] or now >= client.get("expires", 0):
         pending = {"identity": client["identity"], "release_id": passport["id"]}
         try:
@@ -179,37 +202,43 @@ def _deliver(kind, packet, now, stopped, verified):
         except transport.DeliveryError as error:
             _resume(client, now, error)
             _save("client", client)
-            return
+            return "denied" if error.status in (401, 403) else "waiting"
         client = {**pending, "token": token, "expires": now + transport.LIFETIME - 60}
         _save("client", client)
     if not allowed():
-        return
+        return "disabled"
     try:
-        transport.upload(client, kind, base64.b64decode(packet["zip"], validate=True), allowed)
+        created = transport.upload(client, kind, base64.b64decode(packet["zip"], validate=True), allowed)
+        outcome = "sent" if created else "duplicate"
     except transport.DeliveryError as error:
         if error.status == 401:
             # Отклонённый токен не заменяем новой регистрацией.
             client["blocked"] = True
             _save("client", client)
-            return
+            return "denied"
         if error.status not in (400, 413, 415, 422):
             _resume(packet, now, error)
             _save(kind, packet)
-            return
+            return "denied" if error.status == 403 else "waiting"
         # Невалидный пакет не блокирует более новые события.
+        outcome = "rejected"
     if kind == "crash":
         _drop(kind)
     else:
-        _save(kind, {"grant": packet["grant"], "until": packet["until"], "next": now + INTERVAL})
+        _save(kind, {"grant": packet["grant"], "until": packet["until"], "next": int(time.time()) + INTERVAL})
+    return outcome
 
 
-def process(stopped=lambda: False):
-    if not support.SENDING_AVAILABLE:
-        return
+def process(stopped=lambda: False, *, manual=False):
+    results = Counter()
+    if not support.SENDING_AVAILABLE or (manual and not edition.is_test()):
+        return Counter(disabled=1)
     now = int(time.time())
     active = grants()
+    if manual and not active:
+        return Counter(disabled=1)
     if not active and not _folder().exists():
-        return
+        return results
     if not stopped() and _path("client").exists():
         client = _read("client")
         if client.get("revoking"):
@@ -226,9 +255,10 @@ def process(stopped=lambda: False):
             _revoke(_read("client"), now)
             return None
 
-    for kind in ("crash", *support.FILES):
+    kinds = support.FILES if manual else ("crash", *support.FILES)
+    for kind in kinds:
         if stopped():
-            return
+            return results
         try:
             packet = _read(kind)
             if packet and not _eligible(kind, packet):
@@ -238,10 +268,16 @@ def process(stopped=lambda: False):
                                       or packet.get("version") != appinfo.VERSION):
                 _drop(kind)
                 packet = {}
-            if now < packet.get("next", 0):
-                continue
-            if not packet.get("zip"):
+            if packet.get("zip"):
+                # Повторы и Retry-After действуют и для кнопки.
+                if now < packet.get("next", 0):
+                    results["waiting"] += 1
+                    continue
+            else:
                 if kind not in active:
+                    continue
+                # Учитываем также отметки прежней версии с получасовой паузой.
+                if packet and not manual and now < max(packet.get("next", 0), packet["until"] + INTERVAL):
                     continue
                 grant = active[kind]
                 since = max(grant[1], packet.get("until", 0), now - MAX_AGE)
@@ -249,33 +285,78 @@ def process(stopped=lambda: False):
                 if not packet or not _eligible(kind, packet):
                     continue
                 _save(kind, packet)
-            _deliver(kind, packet, now, stopped, verified)
+            results[_deliver(kind, packet, now, stopped, verified)] += 1
         except (OSError, ValueError, KeyError, TypeError):
             # Не добавлять собственные ошибки доставки в отправляемый журнал.
-            continue
+            results["error"] += 1
     if not stopped() and not grants() and not _path("crash").exists():
         _revoke(_read("client"), now)
+    return results
+
+
+class _Sender(threading.Thread):
+    """Один владелец очереди. Кнопка не сбивает автоматический опрос и отзыв согласия."""
+
+    def __init__(self):
+        super().__init__(name="report-delivery", daemon=True)
+        self.condition = threading.Condition()
+        self.stopped = threading.Event()
+        self.settings_changed = False
+        self.finished = None
+
+    def notify(self, finished=None):
+        with self.condition:
+            if self.stopped.is_set():
+                return False
+            if finished is None:
+                self.settings_changed = True
+            elif self.finished is not None or manual_remaining():
+                return False
+            else:
+                _save("manual", {"next": time.time() + MANUAL_INTERVAL})
+                self.finished = finished
+            self.condition.notify()
+            return True
+
+    def shutdown(self):
+        with self.condition:
+            self.stopped.set()
+            self.condition.notify()
+
+    def run(self):
+        deadline = monotonic() + 60
+        while True:
+            with self.condition:
+                self.condition.wait_for(
+                    lambda: self.stopped.is_set() or self.settings_changed or self.finished is not None,
+                    timeout=max(0, deadline - monotonic()))
+                if self.stopped.is_set():
+                    return
+                finished = self.finished
+                if finished is None:
+                    self.settings_changed = False
+            # Метки журнала целочисленные. Дождаться конца секунды нажатия,
+            # чтобы учесть только что записанное событие без пропуска следующих.
+            if finished is not None and self.stopped.wait(1 - time.time() % 1):
+                return
+            try:
+                result = process(self.stopped.is_set, manual=finished is not None)
+            except Exception:
+                # Не писать сбои доставки в тот же журнал.
+                result = Counter(error=1)
+            if finished is None:
+                deadline = monotonic() + 60
+                continue
+            with self.condition:
+                self.finished = None
+            if not self.stopped.is_set():
+                finished(result)
 
 
 def start(app):
-    if not support.SENDING_AVAILABLE:
+    global _sender
+    if not support.SENDING_AVAILABLE or (_sender is not None and _sender.is_alive()):
         return
-    stop = threading.Event()
-
-    def shutdown():
-        stop.set()
-        changed()
-
-    def work():
-        while not stop.is_set():
-            _wake.wait(60)
-            _wake.clear()
-            if stop.is_set():
-                return
-            try:
-                process(stop.is_set)
-            except Exception:  # noqa: S110 — диагностика не должна влиять на защиту или порождать новые отчёты
-                pass
-
-    app.aboutToQuit.connect(shutdown)
-    threading.Thread(target=work, name="report-delivery", daemon=True).start()
+    _sender = _Sender()
+    app.aboutToQuit.connect(_sender.shutdown)
+    _sender.start()

@@ -2,6 +2,7 @@
 import io
 import json
 import ssl
+import threading
 import time
 import zipfile
 from email.message import Message
@@ -135,6 +136,7 @@ def test_offline_backoff_retry_same_zip_and_duplicate(env, monkeypatch):
     monkeypatch.setattr(transport, "upload", upload)
     delivery.process()
     env.advance(599)
+    assert delivery.process(manual=True) == {"waiting": 1}
     delivery.process()
     assert len(attempts) == 1
     env.advance()
@@ -263,13 +265,14 @@ def app_instance():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
 
+
 def test_tamper_revokes_and_retries_without_upload(env, monkeypatch):
     consent.accept()
     env.advance()
     env.add()
     env.advance()
     delivery.process()
-    env.advance(3600)
+    env.advance(delivery.INTERVAL)
     env.add()
     env.advance()
 
@@ -304,7 +307,7 @@ def test_upgrade_keeps_install_key_and_replaces_legacy_token(env, monkeypatch):
     assert old["token"] != "a"*64 and old["identity"]
     monkeypatch.setattr(release, "current", lambda stopped: {"id": "d"*64})
     monkeypatch.setattr(install_key, "generate", lambda: pytest.fail("смена ключа"))
-    env.advance(3600)
+    env.advance(delivery.INTERVAL)
     env.add()
     env.advance()
     delivery.process()
@@ -359,8 +362,146 @@ def test_interrupted_verification_never_revokes(env, monkeypatch):
         raise InterruptedError
 
     monkeypatch.setattr(release, "current", interrupt)
-    env.advance(3600)
+    env.advance(delivery.INTERVAL)
     env.add()
     env.advance()
     delivery.process()
     assert len(env.calls) == 2 and delivery._read("client") == before
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_daily_interval_survives_restart_and_old_checkpoint(env, legacy):
+    consent.accept()
+    env.advance()
+    env.add(code=1)
+    env.advance()
+    assert delivery.process() == {"sent": 1}
+    checkpoint = delivery._read("essential")
+    assert checkpoint["next"] == env.clock[0] + 86400
+    if legacy:
+        checkpoint["next"] = checkpoint["until"] + 1800
+        delivery._save("essential", checkpoint)
+    env.add(code=2)
+    env.advance(86399)
+    assert not delivery.process()
+    assert len(env.calls) == 2
+    env.advance(1)
+    assert delivery.process() == {"sent": 1}
+    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
+        assert json.loads(z.read("events.jsonl"))["code"] == 2
+
+
+def test_manual_only_new_permitted_summaries_and_separate_crash(env, monkeypatch):
+    assert delivery.process(manual=True) == {"disabled": 1}
+    consent.accept()
+    env.advance()
+    env.add(code=1)
+    env.advance()
+    delivery.process()
+    env.advance(60)
+    env.add(code=2)
+    env.add("vpn", "INFO", "vpn")
+    env.add("extra", "INFO", "service")
+    monkeypatch.setattr(support, "crash_frames", lambda *a, **kw: [])
+    delivery.queue_crash(123)
+    env.advance()
+    assert delivery.process(manual=True) == {"sent": 1}
+    assert delivery._read("essential")["next"] == env.clock[0] + 86400
+    assert not delivery.process(manual=True)
+    assert [row[0] for row in env.calls[1:]] == ["essential", "essential"]
+    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
+        assert json.loads(z.read("events.jsonl"))["code"] == 2
+    assert delivery._path("crash").is_file()
+    assert delivery.process() == {"sent": 1}
+    assert env.calls[-1][0] == "crash"
+
+
+def test_manual_never_forces_release_or_disabled_scopes(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+    monkeypatch.setattr(delivery.edition, "is_test", lambda: False)
+    assert not delivery.request_now(lambda result: None)
+    assert delivery.process(manual=True) == {"disabled": 1}
+    monkeypatch.setattr(delivery.edition, "is_test", lambda: True)
+    env.values["privacy/essential_disabled"] = True
+    assert delivery.process(manual=True) == {"disabled": 1}
+    assert not env.calls
+
+
+def test_manual_button_uses_delivery_thread_and_reports_result(app_instance, env, monkeypatch):
+    from diag import testpanel
+    consent.accept()
+    env.advance()
+    env.add()
+    env.advance()
+    worker = delivery._Sender()
+    monkeypatch.setattr(delivery, "_sender", worker)
+    calls = []
+
+    def upload(*args):
+        calls.append(threading.current_thread())
+        return True
+
+    monkeypatch.setattr(transport, "upload", upload)
+    page = testpanel.TestingPage()
+    worker.start()
+    try:
+        page.send_button.click()
+        assert not page.send_button.isEnabled()
+        assert "15:00" in page.send_button.text()
+        assert not delivery.request_now(lambda result: None)
+        limit = time.monotonic() + 5
+        while "Отправлено" not in page.send_status.text() and time.monotonic() < limit:
+            app_instance.processEvents()
+            time.sleep(0.01)
+        assert calls == [worker]
+        assert not page.send_button.isEnabled()
+        assert "Отправлено" in page.send_status.text()
+        assert not delivery.request_now(lambda result: None)
+        env.advance(899)
+        restored = testpanel.TestingPage()
+        assert not restored.send_button.isEnabled() and "00:01" in restored.send_button.text()
+        assert not delivery.request_now(lambda result: None)
+        env.advance(1)
+        monkeypatch.setattr(testpanel, "time", SimpleNamespace(monotonic=lambda: restored._send_deadline))
+        restored._update_send_button()
+        assert restored.send_button.isEnabled() and not restored._send_timer.isActive()
+        assert delivery.manual_remaining() == 0
+        restored.deleteLater()
+    finally:
+        worker.shutdown()
+        worker.join(2)
+        page.deleteLater()
+    assert not worker.is_alive()
+
+
+def test_manual_cooldown_starts_even_without_events_and_survives_restart(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    worker = delivery._Sender()
+    monkeypatch.setattr(delivery, "_sender", worker)
+    assert delivery.request_now(lambda result: None)
+    assert delivery.manual_remaining() == 900
+    worker.shutdown()
+    monkeypatch.setattr(delivery, "_sender", delivery._Sender())
+    env.advance(899)
+    assert not delivery.request_now(lambda result: None)
+    env.add()
+    env.advance(1)
+    assert delivery.process() == {"sent": 1}
+    assert delivery.request_now(lambda result: None)
+
+
+def test_manual_button_only_for_network_test_build(app_instance, env, monkeypatch):
+    from diag import testpanel
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", False)
+    local = testpanel.TestingPage()
+    assert not local.send_button.isEnabled()
+    local.deleteLater()
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
+    monkeypatch.setattr(delivery.edition, "is_test", lambda: False)
+    page = testpanel.TestingPage()
+    assert not hasattr(page, "send_button")
+    page.deleteLater()
