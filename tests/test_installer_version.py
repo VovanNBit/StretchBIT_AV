@@ -32,6 +32,9 @@ def test_installer_receives_both_versions(tmp_path, monkeypatch, edition):
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append((args, kw)))
     folder = tmp_path / ("StretchBIT" if edition == "release" else "StretchBIT-test")
     monkeypatch.setattr(build_release, "ROOT", tmp_path)
+    (tmp_path / "installer.iss").write_bytes(b"test")
+    (tmp_path / "ui/assets").mkdir(parents=True)
+    (tmp_path / "ui/assets/icon.ico").write_bytes(b"icon")
     (folder / "app" / "docs").mkdir(parents=True)
     for name in ("LICENSE", "docs/EULA.txt", "docs/PRIVACY.txt"):
         (folder / "app" / name).write_text(name, encoding="utf-8")

@@ -74,6 +74,10 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
     app = folder / "app"
     app.mkdir(parents=True)
     (folder / "StretchBIT.exe").write_bytes(b"test")
+    monkeypatch.setattr(build.Scanner, "_pyinstaller", lambda self, path: None)
+    (tmp_path / "installer.iss").write_bytes(b"test")
+    (tmp_path / "ui/assets").mkdir(parents=True)
+    (tmp_path / "ui/assets/icon.ico").write_bytes(b"icon")
     (app / "LICENSE").write_text("MIT", encoding="utf-8")
     profile.install_documents(app)
     build.make_editions(folder, ("test",))
@@ -102,6 +106,7 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
     {"feeds_repository": "https://github.com/owner/db"}, {"feeds_public_key": "a"*64},
     {"feeds_repository": "https://github.com/owner/db", "feeds_public_key": "z"*64},
     {"secret": "never"}, {"reports_url": URL},
+    {"restrict_self_decompile": "false"}, {"restrict_self_decompile": 1},
 ])
 def test_invalid_profile_does_not_build(tmp_path, bad):
     private = private_profile(tmp_path)
@@ -109,6 +114,18 @@ def test_invalid_profile_does_not_build(tmp_path, bad):
     (private / "PRIVACY.txt").write_text("other server", encoding="utf-8")
     with pytest.raises(ValueError):
         distribution.load(tmp_path)
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_self_restriction_is_private_opt_in(tmp_path, monkeypatch, local):
+    private = private_profile(tmp_path)
+    path = private / "distribution.json"
+    for enabled in (False, True):
+        path.write_text(json.dumps({"restrict_self_decompile": True} if enabled else {}), encoding="utf-8")
+        profile = distribution.load(tmp_path, local=local)
+        monkeypatch.setattr(sys, "_stretchbit_distribution", profile.settings, raising=False)
+        assert runpy.run_path(appinfo.__file__)["RESTRICT_SELF_DECOMPILE"] is enabled
+    assert not appinfo.RESTRICT_SELF_DECOMPILE
 
 
 def test_fork_never_contacts_previous_recipient(monkeypatch):

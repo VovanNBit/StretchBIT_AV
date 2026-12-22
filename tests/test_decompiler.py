@@ -19,6 +19,48 @@ def _workdir(tmp_path, monkeypatch):
     monkeypatch.setattr(unpack, "UNPACK_DIR", tmp_path / "unpack")
 
 
+def test_private_decompiler_matches_only_running_binary(tmp_path, monkeypatch):
+    exe = tmp_path / "current.exe"
+    exe.write_bytes(b"MZ-original")
+    other = tmp_path / "StretchBIT.exe"
+    other.write_bytes(b"MZ-modified")
+    copy = tmp_path / "renamed.bin"
+    copy.write_bytes(exe.read_bytes())
+    monkeypatch.setattr(unpack.sys, "executable", str(exe))
+    monkeypatch.setattr(unpack.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(unpack.appinfo, "RESTRICT_SELF_DECOMPILE", True)
+    analyzed = []
+    monkeypatch.setattr(unpack, "_explore_pe", lambda node, *args: analyzed.append(node.name))
+    for path in (exe, copy):
+        assert unpack.unpack(path).kind == "self"
+    assert not unpack.UNPACK_DIR.exists()
+    unpack.unpack(other)
+    monkeypatch.setattr(unpack.appinfo, "RESTRICT_SELF_DECOMPILE", False)
+    unpack.unpack(exe)
+    monkeypatch.setattr(unpack.appinfo, "RESTRICT_SELF_DECOMPILE", True)
+    monkeypatch.setattr(unpack.sys, "frozen", False)
+    unpack.unpack(copy)
+    assert analyzed == [other.name, exe.name, copy.name]
+
+
+def test_nested_copy_remains_available_for_antivirus_scan(tmp_path, monkeypatch):
+    exe = tmp_path / "app.exe"
+    exe.write_bytes(b"MZ-test")
+    monkeypatch.setattr(unpack.sys, "executable", str(exe))
+    monkeypatch.setattr(unpack.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(unpack.appinfo, "RESTRICT_SELF_DECOMPILE", True)
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.write(exe, "renamed.exe")
+        z.writestr("other.txt", b"sample")
+    root = unpack.unpack(archive)
+    nodes = {n.name: n for n in root.files()}
+    assert set(nodes) == {"renamed.exe", "other.txt"}
+    copy = nodes["renamed.exe"]
+    assert copy.kind == "self" and not copy.lang and not copy.children
+    assert Path(copy.path).read_bytes() == exe.read_bytes()
+
+
 def _pyinstaller_blob() -> bytes:
     """CArchive как в PyInstaller 6: скрипт (s) и PYZ с одним модулем."""
     script = marshal.dumps(compile("print('привет из main')\nSECRET = 'c2.example.org'\n",

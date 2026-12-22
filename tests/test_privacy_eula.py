@@ -423,6 +423,7 @@ def test_zip_contains_readable_eula_next_to_exe(tmp_path, monkeypatch):
         (folder / "app/docs" / name).write_bytes((root / "docs" / name).read_bytes())
     (folder / "app" / "edition.txt").write_text("release", encoding="utf-8")
     monkeypatch.setattr(build_release, "ROOT", root)
+    monkeypatch.setattr(build_release.Scanner, "_pyinstaller", lambda self, path: None)
     archive = build_release.make_zip(folder)
     with zipfile.ZipFile(archive) as z:
         assert z.read("StretchBIT/EULA.txt").decode("utf-8") == "TEST EULA"

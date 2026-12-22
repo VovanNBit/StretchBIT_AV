@@ -12,6 +12,15 @@ import updatecheck
 from dev_tools.decompiler import package_decompiler
 
 
+def write_artifact(path, data):
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("data.txt", data)
+    else:
+        path.write_bytes(data)
+    return path.read_bytes()
+
+
 @pytest.fixture(autouse=True)
 def opened(monkeypatch):
     calls = []
@@ -77,8 +86,8 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
     monkeypatch.setattr(build, "DIST", dist / build.NAME)
     out = build.output_dir()
     out.mkdir(parents=True)
-    for path in ("LICENSE", "docs/EULA.txt", "docs/PRIVACY.txt"):
-        (tmp_path / path).parent.mkdir(exist_ok=True)
+    for path in ("LICENSE", "docs/EULA.txt", "docs/PRIVACY.txt", "installer.iss", "ui/assets/icon.ico"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("legal", encoding="utf-8")
     preserved = []
     for edition, name in build.EDITIONS.items():
@@ -86,8 +95,7 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
             (dist / name).mkdir(parents=True)
             preserved.extend([dist / name / "keep", out / f"{name}-{build.appinfo.VERSION}.zip",
                               out / f"{name}-{build.appinfo.VERSION}-setup.exe"])
-    for path in preserved:
-        path.write_bytes(b"previous")
+    original = {path: write_artifact(path, b"previous") for path in preserved}
     build.write_sums(preserved[1:])
     compiles, installers, verified = [], [], []
 
@@ -100,12 +108,13 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         (target / "app").mkdir(parents=True)
         (target / "StretchBIT.exe").write_bytes(b"app")
 
-    def installer(folder, edition, reports_url):
+    def installer(folder, edition, reports_url, *, destination, scanner):
+        assert isinstance(scanner, build.Scanner)
         assert not reports_url
         assert folder.name == build.EDITIONS[edition]
         assert not (folder / build.DIST_MARKER).exists()
         installers.append(edition)
-        target = out / f"{folder.name}-{build.appinfo.VERSION}-setup.exe"
+        target = destination / f"{folder.name}-{build.appinfo.VERSION}-setup.exe"
         target.write_bytes(b"setup")
         return target
 
@@ -113,6 +122,8 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         pytest.fail("Обычная сборка не должна создавать архив исходников")
 
     monkeypatch.setattr(build.subprocess, "run", compile_app)
+    # compile_app создаёт трёхбайтовую заглушку. Настоящий формат проверяет test_secret_scan.
+    monkeypatch.setattr(build.Scanner, "_pyinstaller", lambda self, path: None)
     monkeypatch.setattr(build, "find_iscc", lambda: "ISCC.exe")
     monkeypatch.setattr(build, "make_installer", installer)
     for name in ("check_windivert", "build_amsi", "copy_vpn_cores", "copy_decompilers",
@@ -128,7 +139,7 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
     assert verified == [build.EDITIONS[e] for e in editions]
     assert installers == (list(editions) if "--installer" in formats else [])
     for path in preserved:
-        assert path.read_bytes() == b"previous"
+        assert path.read_bytes() == original[path]
     for edition in editions:
         name = build.EDITIONS[edition]
         folder = dist / name
@@ -165,7 +176,7 @@ def test_sums_only_switch_editions_and_recompute_from_disk(tmp_path, monkeypatch
     source = out / f"{build.NAME}-{version}-rizin-source.zip"
     other = out / f"{build.NAME}-0.0.1.zip"
     for path in [*release, *test, source, other]:
-        path.write_bytes(path.name.encode())
+        write_artifact(path, path.name.encode())
     sums = out / "SHA256SUMS"
     sums.write_text(f"{'0' * 64}  {other.name}\n", encoding="utf-8")
 
@@ -182,7 +193,7 @@ def test_sums_only_switch_editions_and_recompute_from_disk(tmp_path, monkeypatch
         build.main()
         check(files)
     assert not opened
-    release[0].write_bytes(b"rebuilt")
+    write_artifact(release[0], b"rebuilt")
     test[1].unlink()
     build.package_sums()
     check([*release, test[0], source])
@@ -217,24 +228,26 @@ def test_open_release_directory_and_handle_explorer_error(tmp_path, monkeypatch,
 
 def test_riz_source_only_produces_source_and_updates_hashes(tmp_path, monkeypatch, opened):
     monkeypatch.setattr(sys, "argv", ["dev_tools/build_release.py", "--riz_source"])
+    monkeypatch.setattr(build, "ROOT", tmp_path)
     monkeypatch.setattr(build, "output_dir", lambda: tmp_path)
     checked = []
     monkeypatch.setattr(package_decompiler, "prepare_sources", lambda: checked.append(True))
     monkeypatch.setattr(package_decompiler, "prepare", lambda: pytest.fail("Запущена компиляция"))
     old = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}.zip"
-    old.write_bytes(b"app")
+    original = write_artifact(old, b"app")
     build.write_sums([old])
 
     def sources(path):
-        path.write_bytes(b"source")
+        write_artifact(path, b"source")
         return path
 
     monkeypatch.setattr(package_decompiler, "source_archive", sources)
     build.main()
     assert not opened
     archive = tmp_path / f"{build.NAME}-{build.appinfo.VERSION}-rizin-source.zip"
-    assert checked == [True] and old.read_bytes() == b"app"
-    assert archive.read_bytes() == b"source"
+    assert checked == [True] and old.read_bytes() == original
+    with zipfile.ZipFile(archive) as z:
+        assert z.read("data.txt") == b"source"
     assert sorted((tmp_path / "SHA256SUMS").read_text().splitlines()) == sorted(
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in (old, archive))
 

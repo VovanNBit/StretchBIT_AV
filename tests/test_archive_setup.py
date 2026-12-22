@@ -251,6 +251,7 @@ def test_archive_metadata_is_not_created_in_installer_source(tmp_path, monkeypat
     folder = root / "dist" / "StretchBIT"
     package(folder)
     monkeypatch.setattr(build_release, "ROOT", root)
+    monkeypatch.setattr(build_release.Scanner, "_pyinstaller", lambda self, path: None)
     build_release.prepare_archive(folder)
     assert not deployment.installed_with_service(folder)
     assert deployment.read_manifest(folder)["files"]["StretchBIT.exe"]
@@ -265,6 +266,7 @@ def test_archive_is_zip_without_rar_dependency(tmp_path, monkeypatch):
     folder = root / "dist" / "StretchBIT"
     package(folder)
     monkeypatch.setattr(build_release, "ROOT", root)
+    monkeypatch.setattr(build_release.Scanner, "_pyinstaller", lambda self, path: None)
     result = build_release.make_zip(folder)
     assert result.suffix == ".zip" and result.is_file()
     assert not hasattr(build_release, "make_rar")

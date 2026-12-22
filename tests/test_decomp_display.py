@@ -1,5 +1,6 @@
 """Регрессии отображения на синтетических данных, без чтения памяти процессов."""
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +27,20 @@ def tab(app):
     yield widget
     widget.dispose()
     widget.close()
+
+
+def test_self_notice_clears_code_and_does_not_block_next_file(tab):
+    from analyzer import unpack
+    tab._show("previous", "c", "")
+    tab._on_unpacked(tab._run, Node("StretchBIT.exe", "self", note=unpack.SELF_NOTICE), {"files": 0})
+    assert tab.self_notice.isVisible() and not tab.code.toPlainText()
+    assert not tab.btn_run.isEnabled() and not tab.btn_export.isVisible()
+    assert not tab.btn_export_all.isVisible() and not tab._export_text
+    tab.start(force=True)
+    assert tab.self_notice.isVisible()
+    tab.hide()
+    tab.set_file(Path("other.exe"))
+    assert not tab.code.isHidden() and tab.self_notice.isHidden() and tab.btn_run.isEnabled()
 
 
 def test_single_column_and_independent_properties(tab, app):

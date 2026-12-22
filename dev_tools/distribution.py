@@ -35,6 +35,9 @@ def load(root: Path, *, local: bool = False) -> Distribution:
     if not path.is_file():
         raise ValueError("Нет myav-private/distribution.json. Скопируйте distribution.json из docs/templates/.")
     cfg = json.loads(path.read_text(encoding="utf-8-sig"))
+    restrict_self = cfg.pop("restrict_self_decompile", False) if isinstance(cfg, dict) else False
+    if not isinstance(restrict_self, bool):
+        raise ValueError("Для restrict_self_decompile укажите true или false.")
     if not isinstance(cfg, dict) or set(cfg) - FIELDS or any(
             not isinstance(v, str) or len(v) > 512 or (v != "" and not v.isprintable()) for v in cfg.values()):
         raise ValueError("Неверные поля distribution.json. Не добавляйте секреты.")
@@ -69,4 +72,4 @@ def load(root: Path, *, local: bool = False) -> Distribution:
             if not text.strip() or (url and url not in text):
                 raise ValueError(f"{name}: нужен непустой документ с актуальным адресом получателя")
             docs[name] = data
-    return Distribution({**cfg, "custom_legal": bool(docs)}, docs)
+    return Distribution({**cfg, "custom_legal": bool(docs), "restrict_self_decompile": restrict_self}, docs)

@@ -22,10 +22,12 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
+import appinfo
 import datadirs
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +59,7 @@ ARCHIVE_HEADS = (b"MZ", b"PK\x03\x04", b"7z\xbc\xaf\x27\x1c", b"Rar!", b"\xca\xf
                  b"\x1f\x8b")
 
 KIND_TEXT = {
+    "self": "Запущенная программа StretchBIT",
     "root": "Файл", "pe": "Программа (PE)", "dotnet": "Сборка .NET", "pyinstaller": "PyInstaller",
     "pyz": "Архив PYZ", "pyc": "Python (.pyc)", "zip": "Архив ZIP", "class": "Java (.class)",
     "namespace": "Пространство имён", "type": ".NET тип", "resource": "Ресурс", "overlay":
@@ -314,12 +317,26 @@ def workdir_for(path: Path) -> Path:
 
 
 # ---------------------------------------------------------------- разбор
+def _own_executable(path: Path, size: int) -> bool:
+    """Только для встроенного декомпилятора. Имя файла не даёт исключения."""
+    if not appinfo.RESTRICT_SELF_DECOMPILE or not getattr(sys, "frozen", False):
+        return False
+    exe = Path(sys.executable)
+    return size == exe.stat().st_size and (path.samefile(exe) or _sha256(path) == _sha256(exe))
+
+
+SELF_NOTICE = "Файл совпадает с запущенной версией StretchBIT. Встроенный декомпилятор не показывает её код."
+
+
 def unpack(path: Path, cancel=None, progress=None) -> Node:
     """Главная функция: дерево частей файла. Медленная — не из GUI-потока."""
     path = Path(path)
+    root = Node(path.name, "root", str(path), path.stat().st_size)
+    if _own_executable(path, root.size):
+        root.kind, root.note = "self", SELF_NOTICE
+        return root
     budget = Budget(cancel, progress)
     work = workdir_for(path)
-    root = Node(path.name, "root", str(path), path.stat().st_size)
     _explore(root, path, work, budget, 0)
     for text in budget.notes:
         root.add(Node(text, "note"))
@@ -340,6 +357,10 @@ def _explore(node: Node, path: Path, work: Path, budget: Budget, depth: int) -> 
     suffix = path.suffix.lower()
     try:
         if head.startswith(b"MZ"):
+            if depth and _own_executable(path, node.size):
+                # Оставляем путь для антивирусной проверки вложенного файла.
+                node.kind, node.note, node.lang = "self", SELF_NOTICE, ""
+                return
             _explore_pe(node, path, work, budget, depth)
         elif head.startswith(b"PK\x03\x04") or head.startswith(b"PK\x05\x06"):
             _explore_zip(node, path, work, budget, depth)

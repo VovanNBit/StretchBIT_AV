@@ -21,6 +21,7 @@ THESIS = _distribution.get("project_note", "")
 REPORTS_URL = _distribution.get("reports_url", "")
 REPORTS_HOST = REPORTS_URL.split("/")[2] if REPORTS_URL else ""
 CUSTOM_LEGAL = _distribution.get("custom_legal", False)
+RESTRICT_SELF_DECOMPILE = _distribution.get("restrict_self_decompile") is True
 
 DESCRIPTION = (
     "Учебная программа-«мультитул» для обнаружения вредоносного ПО и защиты компьютера. "

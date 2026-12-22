@@ -31,14 +31,15 @@ def _run(cwd, script, *args):
 def test_release_sums_from_another_directory(tmp_path):
     project = tmp_path / "Копия проекта"
     script = "dev_tools/build_release.py"
-    _copy(project, [script, "appinfo.py", "diag/__init__.py", "diag/edition.py"])
+    _copy(project, [script, "dev_tools/secret_scan.py", "appinfo.py", "diag/__init__.py", "diag/edition.py"])
     release = project / "release"
     release.mkdir()
     package = release / f"{build_release.NAME}-{build_release.appinfo.VERSION}.zip"
-    package.write_bytes(b"sample")
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("sample.txt", b"sample")
     result = _run(tmp_path, project / script, "--sha_R")
     assert result.returncode == 0, result.stderr
-    expected = f"{hashlib.sha256(b'sample').hexdigest()}  {package.name}\n"
+    expected = f"{hashlib.sha256(package.read_bytes()).hexdigest()}  {package.name}\n"
     assert (release / "SHA256SUMS").read_text(encoding="utf-8") == expected
     assert not (tmp_path / "release").exists()
 

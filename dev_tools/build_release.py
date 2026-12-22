@@ -64,6 +64,7 @@ if __name__ == "__main__":
 
 import appinfo
 from diag.edition import DIST_MARKER
+from dev_tools.secret_scan import Scanner
 
 NAME = appinfo.APP_NAME
 ISOLATED = "--isolated" in sys.argv
@@ -233,13 +234,17 @@ def sign(files: list[Path]) -> None:
         args += ["/sha1", os.environ["SBIT_SIGN_THUMBPRINT"]]
     else:
         raise SystemExit("--sign: задайте SBIT_SIGN_PFX или SBIT_SIGN_THUMBPRINT")
-    subprocess.run(args + [str(f) for f in files], check=True)
+    try:
+        subprocess.run(args + [str(f) for f in files], check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        # В аргументах /p может находиться пароль сертификата.
+        raise SystemExit("SignTool не смог подписать файлы. Проверьте сертификат и метку времени.") from None
     print("Подписано:", ", ".join(f.name for f in files))
 
 
-def write_sums(files: list[Path]) -> Path:
+def write_sums(files: list[Path], *, destination: Path | None = None) -> Path:
     """release/SHA256SUMS: «хэш  имя» (как sha256sum) — для проверки обновления."""
-    out = output_dir() / "SHA256SUMS"
+    out = (destination or output_dir()) / "SHA256SUMS"
     lines = []
     for path in sorted(files, key=lambda p: p.name):
         with path.open("rb") as stream:
@@ -249,23 +254,41 @@ def write_sums(files: list[Path]) -> Path:
     return out
 
 
-def package_sums(editions: list[str] | None = None) -> Path:
-    """Восстановить список по готовым файлам, даже если прошлый запуск исключил редакцию."""
+def _staging(prefix: str):
+    # Временные пакеты не должны попадать в Git или в папку готовых выпусков.
+    folder = ROOT / "build"
+    folder.mkdir(exist_ok=True, parents=True)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=folder)
+
+
+def package_sums(editions: list[str] | None = None, *, staged=(), scanner=None) -> Path:
+    """Проверить все новые пакеты и старые файлы, которые войдут в SHA256SUMS."""
     folder = output_dir()
+    scanner = scanner or Scanner(ROOT)
+    pending = {path.name: path for path in staged}
     files = []
     for edition, name in EDITIONS.items():
         if editions and edition not in editions:
             continue
         for suffix in (".zip", "-setup.exe"):
-            path = folder / f"{name}-{appinfo.VERSION}{suffix}"
+            filename = f"{name}-{appinfo.VERSION}{suffix}"
+            path = pending.get(filename, folder / filename)
             if path.is_file():
                 files.append(path)
-    source = folder / f"{NAME}-{appinfo.VERSION}-rizin-source.zip"
+    filename = f"{NAME}-{appinfo.VERSION}-rizin-source.zip"
+    source = pending.get(filename, folder / filename)
     if not editions and source.is_file():
         files.append(source)
     if not files:
         raise SystemExit(f"Нет подходящих пакетов версии {appinfo.VERSION} в {folder}. SHA256SUMS не изменён.")
-    return write_sums(files)
+    # --sha_R/--sha_T ограничивают только список хэшей, а не проверки безопасности.
+    for path in dict.fromkeys([*staged, *files]):
+        scanner.file(path)
+    with _staging("sbit-sums-") as tmp:
+        sums = write_sums(files, destination=Path(tmp))
+        for path in staged:
+            path.replace(folder / path.name)
+        return sums.replace(folder / sums.name)
 
 
 def open_output_dir() -> None:
@@ -293,7 +316,7 @@ def make_editions(source: Path, editions: tuple[str, ...]) -> dict[str, Path]:
     return folders
 
 
-def prepare_archive(folder: Path) -> None:
+def prepare_archive(folder: Path, *, scanner: Scanner | None = None) -> None:
     # Текст виден рядом с EXE ещё до запуска; рабочая копия для диалога лежит в app/docs.
     shutil.copy2(ROOT / "LICENSE", folder / "LICENSE")
     for name in ("EULA.txt", "PRIVACY.txt"):
@@ -315,20 +338,22 @@ def prepare_archive(folder: Path) -> None:
         raise ValueError("Неизвестная редакция архивной сборки")
     (folder / "app" / "install-mode.json").write_text(
         '{"installed_with_service": false}\n', encoding="utf-8")
+    (scanner or Scanner(ROOT)).directory(folder)
     files = {}
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise ValueError("Ссылки не включаются в архив программы")
         if path.is_file() and path.name not in (MANIFEST, "archive-ready.json"):
-            files[path.relative_to(folder).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+            with path.open("rb") as stream:
+                files[path.relative_to(folder).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
     (folder / MANIFEST).write_text(json.dumps(
         {"format": 1, "edition": edition, "version": appinfo.VERSION, "files": files},
         ensure_ascii=False, sort_keys=True), encoding="utf-8")
 
 
-def make_zip(folder: Path) -> Path:
-    prepare_archive(folder)
-    out = output_dir() / f"{folder.name}-{appinfo.VERSION}"
+def make_zip(folder: Path, *, destination: Path | None = None, scanner: Scanner | None = None) -> Path:
+    prepare_archive(folder, scanner=scanner)
+    out = (destination or output_dir()) / f"{folder.name}-{appinfo.VERSION}"
     out.parent.mkdir(exist_ok=True)
     return Path(shutil.make_archive(str(out), "zip", folder.parent, folder.name))
 
@@ -356,57 +381,86 @@ def installer_numeric_version(version: str) -> str:
     return ".".join(str(part) for part in parts + [0] * (4 - len(parts)))
 
 
-def make_installer(folder: Path, edition: str, reports_url: str = "") -> Path:
+def make_installer(folder: Path, edition: str, reports_url: str = "", *,
+                   destination: Path | None = None, scanner: Scanner | None = None) -> Path:
     """Установщик Inno Setup из готовой папки dist/<версия> (installer.iss)."""
     iscc = find_iscc()
     if iscc is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     from diag import consent
     from urllib.parse import urlsplit
+    if scanner is None:
+        # При отдельном вызове подготовка и проверка dist ещё не выполнялись.
+        scanner = Scanner(ROOT)
+        scanner.directory(folder)
+    scanner.file(ROOT / "installer.iss", "сценарии установщика")
+    scanner.file(ROOT / "ui/assets/icon.ico", "значке установщика")
     # Показать именно документы готовой сборки, а не другую редакцию из исходников.
     legal_text = consent.text(folder / "app", reports_url=reports_url)
+    scanner.check_bytes(legal_text.encode("utf-8"), "тексте установщика")
     legal_file = ROOT / "build" / f"installer-legal-{edition}.txt"
     legal_file.parent.mkdir(parents=True, exist_ok=True)
     legal_file.write_text(legal_text, encoding="utf-8-sig")
     mode_file = legal_file.with_name(f"installer-mode-{edition}.json")
     mode_file.write_text('{"installed_with_service": true}\n', encoding="utf-8")
     legal_revision = hashlib.sha256(legal_text.encode("utf-8")).hexdigest()
+    destination = destination or output_dir()
     subprocess.run([str(iscc), "/Q", f"/DEdition={edition}", f"/DAppVersion={appinfo.VERSION}",
                     f"/DAppNumericVersion={installer_numeric_version(appinfo.VERSION)}",
                     f"/DLegalFile={legal_file}", f"/DLegalRevision={legal_revision}",
                     *([f"/DReportsHost={urlsplit(reports_url).hostname}"] if reports_url else []),
                     f"/DInstallModeFile={mode_file}",
-                    f"/DSourceDir={folder}", f"/DOutputDir={output_dir()}",
+                    f"/DSourceDir={folder}", f"/DOutputDir={destination}",
                     str(ROOT / "installer.iss")], check=True, cwd=ROOT)
-    return output_dir() / f"{folder.name}-{appinfo.VERSION}-setup.exe"
+    return destination / f"{folder.name}-{appinfo.VERSION}-setup.exe"
 
 
 def main() -> None:
     args = parse_args()
+    scanner = Scanner(ROOT)
     if args.sums_only:
-        print("Хэши:", package_sums(args.sha_editions))
+        print("Хэши:", package_sums(args.sha_editions, scanner=scanner))
         return
+    folder = output_dir()
+    folder.mkdir(exist_ok=True, parents=True)
+    # До завершения всех проверок не заменяем файлы предыдущей сборки в release.
+    with _staging("sbit-packages-") as tmp:
+        staged = build_packages(args, Path(tmp), scanner)
+        if staged or args.sha_editions:
+            sums = package_sums(args.sha_editions, staged=staged, scanner=scanner)
+            for path in staged:
+                print("Пакет:", folder / path.name)
+            print("Хэши:", sums)
+    if args.riz_source:
+        return
+    if args.edition != "release" and not ISOLATED:
+        (DIST.parent / EDITIONS["test"] / DIST_MARKER).touch()
+    if not args.no_open:
+        open_output_dir()
+
+
+def build_packages(args, stage: Path, scanner: Scanner) -> list[Path]:
     from dev_tools.decompiler import package_decompiler
     if args.riz_source:
         package_decompiler.prepare_sources()
-        output_dir().mkdir(exist_ok=True, parents=True)
-        archive = package_decompiler.source_archive(output_dir() / f"{NAME}-{appinfo.VERSION}-rizin-source.zip")
-        print("Исходники:", archive)
-        print("Хэши:", package_sums())
-        return
+        return [package_decompiler.source_archive(stage / f"{NAME}-{appinfo.VERSION}-rizin-source.zip")]
     from dev_tools import distribution
     try:
         profile = distribution.load(ROOT, local=args.telemetry)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Проверьте myav-private: {error}") from error
+    for value in profile.settings.values():
+        if isinstance(value, str):
+            scanner.check_bytes(value.encode(), "профиле издателя")
+    for content in profile.documents.values():
+        scanner.check_bytes(content, "документах издателя")
     reports_url = profile.settings.get("reports_url", "")
-    print("Диагностика:", reports_url or "локальный ZIP по кнопке")
+    print("Диагностика:", "HTTPS после согласия" if reports_url else "локальный ZIP по кнопке")
     editions = (args.edition,) if args.edition else tuple(EDITIONS)
     if args.installer and find_iscc() is None:
         raise SystemExit("Нет Inno Setup 6 (ISCC.exe): winget install JRSoftware.InnoSetup")
     check_windivert()
     package_decompiler.prepare()
-    output_dir().mkdir(exist_ok=True, parents=True)
     build_amsi()
     source = run_pyinstaller(editions[0], profile)
     app = source / "app"
@@ -415,27 +469,24 @@ def main() -> None:
     copy_decompilers(app)
     copy_signatures(app)
     copy_windivert(app)
+    if args.sign:
+        scanner.directory(source)
     sign([source / f"{NAME}.exe", *sorted((app / "native" / "amsi" / "bin").glob("*.dll"))])
     folders = make_editions(source, editions)
+    staged = []
     for edition, folder in folders.items():
         package_decompiler.verify(folder / "app")
         if args.zip:
-            print("Архив:", make_zip(folder))  # уже включает prepare_archive
+            staged.append(make_zip(folder, destination=stage, scanner=scanner))
         else:
-            prepare_archive(folder)  # dist тоже пригоден для первого архивного запуска
+            prepare_archive(folder, scanner=scanner)  # dist тоже пригоден для первого архивного запуска
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
-        print(f"Готово ({edition}): {folder} ({size:.0f} МБ)")
+        print(f"Проверено ({edition}): {folder} ({size:.0f} МБ)")
         if args.installer:
-            installer = make_installer(folder, edition, reports_url)
+            installer = make_installer(folder, edition, reports_url, destination=stage, scanner=scanner)
             sign([installer])
-            print("Установщик:", installer)
-    if args.zip or args.installer or args.sha_editions:
-        print("Хэши:", package_sums(args.sha_editions))
-    # Только после манифеста, ZIP и Inno Setup. В защищённую копию маркер тоже не переносится.
-    if "test" in editions and not ISOLATED:
-        (folders["test"] / DIST_MARKER).touch()
-    if not args.no_open:
-        open_output_dir()
+            staged.append(installer)
+    return staged
 
 
 if __name__ == "__main__":

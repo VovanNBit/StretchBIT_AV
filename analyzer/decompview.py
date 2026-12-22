@@ -159,6 +159,12 @@ class DecompileTab(QWidget):
         bar.addWidget(self.btn_bytecode, 0, Qt.AlignmentFlag.AlignTop)
         rbox.addLayout(bar)
         rbox.addWidget(self.code, 1)
+        self.self_notice = QLabel(unpack.SELF_NOTICE)
+        self.self_notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.self_notice.setWordWrap(True)
+        self.self_notice.setMargin(20)
+        self.self_notice.hide()
+        rbox.addWidget(self.self_notice, 1)
         split.addWidget(self.tree)
         split.addWidget(right)
         split.setCollapsible(1, False)
@@ -248,6 +254,13 @@ class DecompileTab(QWidget):
         from diag import features
         self._root = root
         self.btn_stop.hide()
+        if root.kind == "self":
+            self._path = None
+            self.btn_run.setEnabled(False)
+            self.status.setText("Результаты антивирусной проверки доступны на вкладке «Проверка».")
+            self.tree.setCurrentItem(self._add(None, root))
+            features.end_if_active("analyzer.decompile", True, files=0, checked=0)
+            return
         self.btn_run.setEnabled(True)
         item = self._add(None, root)
         item.setExpanded(True)
@@ -326,6 +339,12 @@ class DecompileTab(QWidget):
 
     def _load_code(self, node: unpack.Node) -> None:
         self._invalidate()
+        if node.kind == "self":
+            self._show("", "", "")
+            self.code.hide()
+            self.btn_export.hide()
+            self.self_notice.show()
+            return
         if node.lang == "native" and node.path and id(node) not in self._analyzed:
             self._analyzed.add(id(node))
             self._show(decompile.describe(node) + "\n\nИщу функции (rizin, анализ один раз на "
@@ -554,6 +573,10 @@ class DecompileTab(QWidget):
 
     def _invalidate(self):
         self._request += 1
+        if not self.self_notice.isHidden():
+            self.self_notice.hide()
+            self.code.show()
+            self.btn_export.show()
         if self._exporting:
             self._set_exporting(False)
         self.btn_export_all.hide()
