@@ -78,15 +78,38 @@ def program_files() -> Path:
     return known_folder("6D809377-6AF0-444B-8957-A3773F02200E")
 
 
-def archive_target(data: dict, source: Path | None = None) -> Path:
+def archive_base(data: dict) -> Path:
     suffix = "-test" if data["edition"] == "test" else ""
+    return program_files() / f"StretchBIT-archive{suffix}"
+
+
+def archive_target(data: dict, source: Path | None = None) -> Path:
     pf = program_files()
-    target = pf / f"StretchBIT-archive{suffix}"
+    target = archive_base(data)
     source = source or package_root()
     if source.is_relative_to(pf) and ready(source):
         return source
     if os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(target)):
         return target.with_name(target.name + "-protected")
+    # Не перезаписываем старые файлы и служебные данные после сбоя первой
+    # настройки. Повтор той же сборки по-прежнему использует прежний каталог.
+    retry = target.with_name(target.name + "-retry")
+    try:
+        (target / READY_FILE).lstat()
+    except FileNotFoundError:
+        try:
+            if not target.exists():
+                if ready(retry) and manifest_id(read_manifest(retry)) == manifest_id(data):
+                    return retry
+            else:
+                old = read_manifest(target)
+                if (old["edition"] == data["edition"] and old.get("version") == data.get("version")
+                        and manifest_id(old) != manifest_id(data) and source != retry):
+                    return retry
+        except (OSError, ValueError):
+            pass
+    except OSError:
+        pass
     return target
 
 

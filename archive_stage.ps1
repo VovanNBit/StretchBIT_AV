@@ -86,10 +86,19 @@ try {
   $ds.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
   $fs=New-Object Security.AccessControl.FileSecurity
   $fs.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
-  $publicDir=New-Object Security.AccessControl.DirectorySecurity
-  $publicDir.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
-  $publicFile=New-Object Security.AccessControl.FileSecurity
-  $publicFile.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
+  # SetAccessControl сбрасывает отметки изменений объекта ACL после записи.
+  function PublishAccess([string]$path,[bool]$directory) {
+    $access=[Security.AccessControl.AccessControlSections]::Access
+    if ($directory) {
+      $acl=New-Object Security.AccessControl.DirectorySecurity
+      $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)',$access)
+      [IO.Directory]::SetAccessControl($path,$acl)
+    } else {
+      $acl=New-Object Security.AccessControl.FileSecurity
+      $acl.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)',$access)
+      [IO.File]::SetAccessControl($path,$acl)
+    }
+  }
   function Trusted([string]$path,[int64]$mask=0x500d0156) {
     if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Target link'}
     $acl=[IO.File]::GetAccessControl($path)
@@ -109,6 +118,18 @@ try {
   while ($null -ne $ancestor) {
     Trusted $ancestor.FullName 0x100c0040
     $ancestor=$ancestor.Parent
+  }
+  $prior='__FAILED_TASK__'
+  if ($prior) {
+    Trusted $target
+    Trusted ([IO.Path]::Combine($target,'archive-files.json'))
+    if ([IO.File]::Exists([IO.Path]::Combine($target,'archive-ready.json'))) {throw 'Existing archive is configured'}
+    $scheduler=New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    foreach ($task in $scheduler.GetFolder('\').GetTasks(1)) {
+      if ($task.Name -eq $prior) {throw 'Existing archive task found'}
+    }
+    $target+='-retry'
   }
   if ([IO.Directory]::Exists($target)) {
     Trusted $target
@@ -161,12 +182,12 @@ try {
     $mode=[IO.File]::ReadAllText([IO.Path]::Combine($stage,'app\install-mode.json')) | ConvertFrom-Json
     if ($mode.installed_with_service -ne $false) {throw 'Installer build is not an archive'}
     foreach($f in [IO.Directory]::EnumerateFiles($stage,'*',[IO.SearchOption]::AllDirectories)) {
-      [IO.File]::SetAccessControl($f,$publicFile)
+      PublishAccess $f $false
     }
     foreach($d in [IO.Directory]::EnumerateDirectories($stage,'*',[IO.SearchOption]::AllDirectories)) {
-      [IO.Directory]::SetAccessControl($d,$publicDir)
+      PublishAccess $d $true
     }
-    [IO.Directory]::SetAccessControl($stage,$publicDir)
+    PublishAccess $stage $true
     [IO.Directory]::Move($stage,$target)
     $stage=$null
   }

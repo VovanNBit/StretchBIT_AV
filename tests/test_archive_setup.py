@@ -172,8 +172,60 @@ def test_task_is_system_not_highest_available_user(sandbox):
     assert not archive_runtime.task_matches(xml.replace("S-1-5-18", "user"), target)
     assert not archive_runtime.task_matches(xml.replace("--archive-host", "--service"), target)
     assert "O:BAG:BAD:P" in xml and "<BootTrigger>" in xml
-    assert "<LogonType>ServiceAccount</LogonType>" in xml
+    assert "<LogonType>" not in xml  # ServiceAccount не входит в схему XML планировщика
+    assert "<UserId>S-1-5-18</UserId>" in xml
     assert "IgnoreNew" in xml
+
+
+@pytest.mark.parametrize("action,code,stderr,stdout,expected", [
+    ("/Create", 1, "Неверный XML".encode(), b"", "Неверный XML"),
+    ("/Run", 5, b"", b"Access denied", "Access denied"),
+    ("/Create", 87, b"", b"", "87"),
+])
+def test_task_failure_uses_child_error(tmp_path, monkeypatch, action, code, stderr, stdout, expected):
+    import syscmd
+    calls = []
+
+    def command(args, **kwargs):
+        calls.append(args[1])
+        return subprocess.CompletedProcess(args, code if args[1] == action else 0, stdout, stderr)
+
+    monkeypatch.setattr(syscmd, "system_exe", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(programfiles, "write_new", lambda path, data: path.write_bytes(data))
+    with pytest.raises(OSError) as error:
+        archive_runtime.register_task(tmp_path, tmp_path)
+    assert f"schtasks.exe: {code}" in str(error.value) and expected in str(error.value)
+    assert "WinError 0" not in str(error.value)
+    assert calls == (["/Create"] if action == "/Create" else ["/Create", "/Run"])
+
+
+@pytest.mark.parametrize("edition", ["test", "release"])
+def test_rebuilt_archive_keeps_incomplete_copy_and_its_state(sandbox, edition):
+    sandbox.data["edition"] = edition
+    target = deployment.archive_base(sandbox.data)
+    prior = package(target, edition)
+    state = archive_runtime.data_dir(target)
+    state.mkdir(parents=True)
+    (state / "archive-owner.json").write_text("previous")
+    (sandbox.source / "StretchBIT.exe").write_bytes(b"new-package")
+    sandbox.data["files"]["StretchBIT.exe"] = hashlib.sha256(b"new-package").hexdigest()
+    (sandbox.source / deployment.MANIFEST).write_text(json.dumps(sandbox.data))
+    corrected = archive_setup.provision(sandbox.source)
+    assert corrected == target.with_name(target.name + "-retry")
+    assert deployment.ready(corrected) and deployment.read_manifest(target) == prior
+    assert (state / "archive-owner.json").read_text() == "previous"
+    assert deployment.task_name(target) != deployment.task_name(corrected)
+    assert (target / "StretchBIT.exe").read_bytes() == b"not-an-executable"
+    assert deployment.archive_target(sandbox.data, sandbox.source) == corrected
+
+
+def test_ready_marker_prevents_second_archive_after_rebuild(sandbox):
+    target = archive_setup.provision(sandbox.source)
+    changed = dict(sandbox.data, files={**sandbox.data["files"], "StretchBIT.exe": "0" * 64})
+    assert deployment.archive_target(changed, sandbox.source) == target
+    (target / deployment.READY_FILE).write_text("invalid")
+    assert deployment.archive_target(changed, sandbox.source) == target
 
 
 def test_archive_host_requires_system_and_prepared_copy(monkeypatch):
@@ -324,6 +376,43 @@ def test_staging_uses_system_powershell_encoded_text_and_safe_cwd(sandbox, monke
     assert hashlib.sha256((sandbox.source / deployment.MANIFEST).read_bytes()).hexdigest() in text
     assert len(executable) + len(parameters) + 4 < 32767
     assert "--archive-finalize" in text
+    assert "__FAILED_TASK__" not in text and "$prior=''" in text
+    target = deployment.archive_base(sandbox.data)
+    package(target)
+    assert archive_setup._start_provisioner(sandbox.source, sandbox.data) == 123
+    retry = base64.b64decode(captured[1][2].split()[-1]).decode("utf-16-le")
+    assert f"$prior='{deployment.task_name(target)}'" in retry
+    assert "Existing archive task found" in retry and "$target+='-retry'" in retry
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell / NTFS")
+def test_archive_publishes_read_access_on_every_staged_file_and_directory(tmp_path):
+    import syscmd
+    script = Path(archive_setup.__file__).with_name("archive_stage.ps1").read_text(encoding="utf-8")
+    # Только функция ACL в одноразовой папке. Владелец тестовых данных остаётся текущим пользователем.
+    function = script[script.index("  function PublishAccess"):script.index("  function Trusted")]
+    function = function.replace(";;;BA)", ";;;$sid)").replace("'D:P", '"D:P').replace("BU)'", 'BU)"')
+    probe = """
+    $ErrorActionPreference='Stop'
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    """ + function + """
+    foreach ($i in 1..2) {
+        $dir=[IO.Directory]::CreateDirectory((Join-Path $pwd "sample$i")).FullName
+        $file=Join-Path $dir "probe"
+        [IO.File]::WriteAllText($file,'sample')
+        PublishAccess $file $false
+        PublishAccess $dir $true
+        foreach ($path in $file,$dir) {
+            $acl=[IO.File]::GetAccessControl($path)
+            $sddl=$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
+            if (!$acl.AreAccessRulesProtected -or $sddl -notmatch '0x1200a9;;;BU') {throw 'Bad ACL'}
+        }
+    }
+    """
+    result = subprocess.run([syscmd.POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                             base64.b64encode(probe.encode("utf-16-le")).decode("ascii")],
+                            cwd=tmp_path, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")[-900:]
 
 
 def test_finalization_never_relocates_or_accepts_user_writable_code(sandbox, monkeypatch):

@@ -163,9 +163,13 @@ def _start_provisioner(source: Path, data: dict):
         script = stream.read(256 * 1024)
     if hashlib.sha256(script).hexdigest() != data["files"].get("app/archive_stage.ps1"):
         raise ValueError("Сценарий настройки архива изменён")
+    target = deployment.archive_target(data, source)
+    prior_task = deployment.task_name(deployment.archive_base(data)) if target.name.endswith("-retry") else ""
     text = script.decode("utf-8").replace(
         "__SOURCE_BASE64__", base64.b64encode(str(source).encode("utf-8")).decode("ascii")).replace(
-        "__MANIFEST_SHA256__", hashlib.sha256(raw).hexdigest())
+        "__MANIFEST_SHA256__", hashlib.sha256(raw).hexdigest()).replace("__FAILED_TASK__", prior_task)
+    # Передаём тот же проверенный сценарий без пустых строк, отступов и комментариев.
+    text = "\n".join(line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
     encoded = base64.b64encode(text.encode("utf-16-le")).decode("ascii")
     buffer = ctypes.create_unicode_buffer(32768)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)

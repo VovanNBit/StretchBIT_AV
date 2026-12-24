@@ -31,7 +31,7 @@ def task_xml(root: Path) -> str:
   <RegistrationInfo><Description>StretchBIT: защищённый launcher архивной копии</Description>
     <SecurityDescriptor>O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GR;;;IU)</SecurityDescriptor></RegistrationInfo>
   <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
-  <Principals><Principal id="System"><UserId>S-1-5-18</UserId><LogonType>ServiceAccount</LogonType>
+  <Principals><Principal id="System"><UserId>S-1-5-18</UserId>
     <RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
@@ -61,25 +61,28 @@ def task_matches(text: str, root: Path) -> bool:
             and task.find("t:Triggers/t:BootTrigger", ns) is not None)
 
 
+def _task_command(args: list[str], description: str) -> None:
+    import syscmd
+    result = subprocess.run([syscmd.system_exe("schtasks.exe"), *args],
+                            capture_output=True, creationflags=0x08000000)
+    if result.returncode:
+        from diag.proc import _text
+        detail = _text(result.stderr).strip() or _text(result.stdout).strip()
+        message = f"{description}. Код завершения schtasks.exe: {result.returncode}."
+        raise OSError(message + (f"\n{detail[:600]}" if detail else ""))
+
+
 def register_task(root: Path, state: Path) -> None:
     import programfiles
-    from service import winapi
     xml = state / "launcher-task.xml"
     if xml.exists():
         # Состояние уже в закрытой папке; не открывать временный XML в AppData user/admin.
         xml.unlink()
     programfiles.write_new(xml, task_xml(root).encode("utf-16"))
-    import syscmd
-    command = syscmd.system_exe("schtasks.exe")
-    result = subprocess.run([command, "/Create", "/TN", deployment.task_name(root),
-                             "/XML", str(xml), "/F"], capture_output=True,
-                            creationflags=0x08000000)
-    if result.returncode:
-        raise winapi.os_error(text="не удалось создать задачу SYSTEM для архивной копии")
-    result = subprocess.run([command, "/Run", "/TN", deployment.task_name(root)],
-                            capture_output=True, creationflags=0x08000000)
-    if result.returncode:
-        raise OSError("Задача создана, но launcher не запущен")
+    name = deployment.task_name(root)
+    _task_command(["/Create", "/TN", name, "/XML", str(xml), "/F"],
+                  "Не удалось создать задачу SYSTEM для архивной копии")
+    _task_command(["/Run", "/TN", name], "Задача создана, но фоновое ядро не запущено")
 
 
 def conflicting_service() -> bool:
