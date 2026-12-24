@@ -9,6 +9,7 @@ import sys
 import uuid
 from pathlib import Path
 
+import appinfo
 import deployment
 import privatefiles
 import programfiles
@@ -92,6 +93,8 @@ def finalize(target: Path) -> Path:
         raise PermissionError("Завершать настройку можно только из защищённой архивной копии")
     if archive_runtime.conflicting_service():
         raise RuntimeError("Уже работает служба установленной копии. Нельзя включать две защиты параллельно")
+    if not winacl.admin_only(target / deployment.MANIFEST)[0]:
+        raise PermissionError("Список файлов архивной копии не защищён")
     data = deployment.read_manifest(target)
     for name, expected in data["files"].items():
         path = target / deployment.relative_file(name)
@@ -157,14 +160,28 @@ def _start_provisioner(source: Path, data: dict):
     from service import elevate
     with programfiles.locked_input(source / deployment.MANIFEST, source) as (stream, _):
         raw = stream.read(deployment.MAX_MANIFEST + 1)
-    if len(raw) > deployment.MAX_MANIFEST or json.loads(raw) != data:
+    try:
+        verified = deployment.parse_manifest(raw, appinfo.ARCHIVE_PUBLIC_KEY)
+    except ValueError as exc:
+        raise ValueError("Список файлов архива изменён или его подпись недействительна") from exc
+    if verified != data:
         raise ValueError("Список файлов архива изменён")
+    # Проверяем маленькие файлы до UAC. Остальное сверяется при копировании
+    # и ещё раз в защищённой папке перед регистрацией задачи.
+    from diag import release
+    for name in ("app/edition.txt", "app/install-mode.json", release.FILE):
+        if name == release.FILE and not appinfo.REPORTS_URL and name not in verified["files"]:
+            continue
+        with programfiles.locked_input(source / name, source) as (stream, _):
+            content = stream.read(deployment.MAX_MANIFEST + 1)
+        if len(content) > deployment.MAX_MANIFEST or hashlib.sha256(content).hexdigest() != verified["files"].get(name):
+            raise ValueError(f"Файл архива изменён: {name}")
     with programfiles.locked_input(source / "app" / "archive_stage.ps1", source) as (stream, _):
         script = stream.read(256 * 1024)
-    if hashlib.sha256(script).hexdigest() != data["files"].get("app/archive_stage.ps1"):
+    if hashlib.sha256(script).hexdigest() != verified["files"].get("app/archive_stage.ps1"):
         raise ValueError("Сценарий настройки архива изменён")
-    target = deployment.archive_target(data, source)
-    prior_task = deployment.task_name(deployment.archive_base(data)) if target.name.endswith("-retry") else ""
+    target = deployment.archive_target(verified, source)
+    prior_task = deployment.task_name(deployment.archive_base(verified)) if target.name.endswith("-retry") else ""
     text = script.decode("utf-8").replace(
         "__SOURCE_BASE64__", base64.b64encode(str(source).encode("utf-8")).decode("ascii")).replace(
         "__MANIFEST_SHA256__", hashlib.sha256(raw).hexdigest()).replace("__FAILED_TASK__", prior_task)

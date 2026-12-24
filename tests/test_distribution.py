@@ -8,6 +8,7 @@ import zipfile
 import pytest
 
 import appinfo
+import ed25519
 import updater
 from dev_tools import build_release as build, distribution
 from diag import consent, delivery, support, transport
@@ -43,18 +44,17 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(sys, "argv", ["build_release.py", "--test", "--zip", *flags])
     args = build.parse_args()
     profile = distribution.load(tmp_path, local=args.telemetry)
+    archive_key = build.prepare_archive_key(profile.settings, build.Scanner(tmp_path))
     url = URL if mode == "online" else ""
     calls = []
 
     def simulate(cmd, **kwargs):
         if cmd[1:3] == ["-m", "PyInstaller"]:
             monkeypatch.setattr(sys, "_stretchbit_distribution", {}, raising=False)
-            if mode == "fork":
-                assert "--distribution-hook" not in cmd
-            else:
-                hook = cmd[cmd.index("--distribution-hook") + 1]
-                runpy.run_path(hook)
+            hook = cmd[cmd.index("--distribution-hook") + 1]
+            runpy.run_path(hook)
             config = runpy.run_path(appinfo.__file__)
+            assert config["ARCHIVE_PUBLIC_KEY"] == ed25519.public_key(archive_key).hex()
             assert config["REPORTS_URL"] == url
             assert config["CUSTOM_LEGAL"] == (mode != "fork")
             if mode != "fork":
@@ -87,7 +87,7 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
     assert ("/DReportsHost=reports.example.org" in calls[0]) == (mode == "online")
     assert (URL in shown) == (mode == "online")
     assert ("LOCAL" in shown) == (mode == "local")
-    with zipfile.ZipFile(build.make_zip(folder)) as z:
+    with zipfile.ZipFile(build.make_zip(folder, archive_key=archive_key)) as z:
         assert not any("myav-private" in n or n.endswith((".json.tmp", "distribution.json", "unrelated.txt"))
                        for n in z.namelist())
         for name in distribution.DOCUMENTS:

@@ -6,8 +6,12 @@ import re
 import sys
 from pathlib import Path, PurePosixPath
 
+import appinfo
+import ed25519
+
 MODE_FILE = "install-mode.json"
-MANIFEST = "archive-files.json"
+MANIFEST = "app/archive-files.json"
+_OLD_MANIFEST = "archive-files.json"
 READY_FILE = "archive-ready.json"
 MAX_MANIFEST = 16 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
@@ -44,13 +48,30 @@ def relative_file(name: str) -> Path:
     return Path(*path.parts)
 
 
-def read_manifest(root: Path) -> dict:
-    path = root / MANIFEST
-    if path.stat().st_size > MAX_MANIFEST:
+def manifest_message(data: dict) -> bytes:
+    return b"StretchBIT archive v2\n" + ed25519.signable(data)
+
+
+def _unique_fields(pairs: list[tuple]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Повторное поле в списке файлов архива")
+    return result
+
+
+def _metadata(raw: bytes, *, legacy: bool = False) -> dict:
+    if len(raw) > MAX_MANIFEST:
         raise ValueError("Слишком большой список файлов архива")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("format") != 1 or \
-            data.get("edition") not in ("release", "test") or not isinstance(data.get("files"), dict):
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Не удалось прочитать список файлов архива") from exc
+    fields = {"format", "edition", "version", "files"}
+    if not legacy:
+        fields.add("signature")
+    if not isinstance(data, dict) or set(data) != fields or type(data["format"]) is not int or \
+            data["format"] != (1 if legacy else 2) or data["version"] != appinfo.VERSION or \
+            data["edition"] not in ("release", "test") or not isinstance(data["files"], dict):
         raise ValueError("Неверные метаданные архивной сборки")
     if not 1 <= len(data["files"]) <= 100_000:
         raise ValueError("Неверное число файлов архива")
@@ -60,12 +81,45 @@ def read_manifest(root: Path) -> dict:
         if not isinstance(digest, str) or not SHA256.fullmatch(digest):
             raise ValueError("Неверный SHA-256 файла поставки")
         key = name.casefold()
-        if key in seen or key in (MANIFEST.casefold(), READY_FILE.casefold()):
+        if key in seen or key in (MANIFEST, _OLD_MANIFEST, READY_FILE) or (not legacy and key == "release.json"):
             raise ValueError("Повторное или служебное имя файла поставки")
         seen.add(key)
     if "StretchBIT.exe" not in data["files"] or f"app/{MODE_FILE}" not in data["files"]:
         raise ValueError("В архиве нет программы или метки поставки")
     return data
+
+
+def parse_manifest(raw: bytes, public_key: str) -> dict:
+    """Ключ передаёт сборщик или EXE. Внешние файлы не выбирают ключ проверки."""
+    data = _metadata(raw)
+    signature = data["signature"]
+    if not isinstance(public_key, str) or not re.fullmatch(r"[0-9a-f]{64}", public_key) or \
+            not isinstance(signature, str) or not re.fullmatch(r"[0-9a-f]{128}", signature) or \
+            not ed25519.verify(bytes.fromhex(public_key), manifest_message(data), bytes.fromhex(signature)):
+        raise ValueError("Подпись списка файлов архива не подтверждена")
+    if data["files"].get("app/edition.txt") != hashlib.sha256(data["edition"].encode("ascii")).hexdigest():
+        raise ValueError("Редакция архива не совпадает с подписанным списком")
+    return data
+
+
+def _manifest_bytes(root: Path, name: str = MANIFEST) -> bytes:
+    import programfiles
+    with programfiles.locked_input(root / name, root) as (stream, _):
+        return stream.read(MAX_MANIFEST + 1)
+
+
+def read_manifest(root: Path) -> dict:
+    return parse_manifest(_manifest_bytes(root), appinfo.ARCHIVE_PUBLIC_KEY)
+
+
+def _unfinished_metadata(root: Path) -> dict:
+    # Только для выбора отдельного -retry. Не доверяем файлам старой сборки
+    # и не используем их для установки, очистки или проверки готовности.
+    try:
+        (root / MANIFEST).lstat()
+    except FileNotFoundError:
+        return _metadata(_manifest_bytes(root, _OLD_MANIFEST), legacy=True)
+    return _metadata(_manifest_bytes(root))
 
 
 def manifest_id(data: dict) -> str:
@@ -102,7 +156,7 @@ def archive_target(data: dict, source: Path | None = None) -> Path:
                 if ready(retry) and manifest_id(read_manifest(retry)) == manifest_id(data):
                     return retry
             else:
-                old = read_manifest(target)
+                old = _unfinished_metadata(target)
                 if (old["edition"] == data["edition"] and old.get("version") == data.get("version")
                         and manifest_id(old) != manifest_id(data) and source != retry):
                     return retry

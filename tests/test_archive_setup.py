@@ -3,6 +3,7 @@ import base64
 import ctypes
 import hashlib
 import json
+import secrets
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -11,11 +12,39 @@ from types import SimpleNamespace
 
 import pytest
 
+import appinfo
 import archive_runtime
 import archive_setup
 from dev_tools import build_release
 import deployment
+import ed25519
 import programfiles
+
+TEST_KEY = secrets.token_bytes(32)
+
+
+@pytest.fixture(autouse=True)
+def archive_trust(monkeypatch):
+    monkeypatch.setattr(appinfo, "ARCHIVE_PUBLIC_KEY", ed25519.public_key(TEST_KEY).hex())
+
+
+@pytest.fixture
+def no_uac(monkeypatch):
+    # Даже если проверка подписи сломается, отрицательные тесты не должны запросить UAC.
+    win_dll = getattr(ctypes, "WinDLL", None)
+
+    def without_shell(library, *args, **kwargs):
+        if str(library).lower().removesuffix(".dll") == "shell32":
+            pytest.fail("Реальный ShellExecute в тесте настройки архива")
+        return win_dll(library, *args, **kwargs)
+
+    monkeypatch.setattr(ctypes, "WinDLL", without_shell, raising=False)
+
+
+def signed_manifest(folder, manifest, key=TEST_KEY):
+    manifest["signature"] = ed25519.sign(key, deployment.manifest_message(manifest)).hex()
+    (folder / deployment.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest
 
 
 def package(folder, edition="release"):
@@ -25,10 +54,9 @@ def package(folder, edition="release"):
                 "app/edition.txt": edition.encode("ascii")}
     for name, data in contents.items():
         (folder / name).write_bytes(data)
-    manifest = {"format": 1, "edition": edition, "version": "test",
+    manifest = {"format": 2, "edition": edition, "version": appinfo.VERSION,
                 "files": {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}}
-    (folder / deployment.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
-    return manifest
+    return signed_manifest(folder, manifest)
 
 
 @pytest.fixture
@@ -104,6 +132,93 @@ def test_modified_package_never_registers_system_task(sandbox):
     assert not sandbox.registered
     assert not deployment.archive_target(sandbox.data, sandbox.source).exists()
     assert (sandbox.source / "StretchBIT.exe").exists()
+
+
+@pytest.mark.parametrize("change", [
+    "unsigned", "wrong-key", "missing-key", "signature", "version", "edition", "extra",
+    "duplicate-field", "duplicate-path", "rehash", "legacy", "root-only",
+])
+def test_untrusted_manifest_stops_before_prompt_or_uac(sandbox, monkeypatch, change):
+    source, data = sandbox.source, sandbox.data
+    path = source / deployment.MANIFEST
+    # Даже заведомо исправная копия прежнего расположения не даёт права на установку.
+    (source / "archive-files.json").write_bytes(path.read_bytes())
+    if change == "unsigned":
+        del data["signature"]
+    elif change == "wrong-key":
+        signed_manifest(source, data, secrets.token_bytes(32))
+    elif change == "missing-key":
+        monkeypatch.setattr(appinfo, "ARCHIVE_PUBLIC_KEY", "")
+    elif change == "signature":
+        data["signature"] = "00" * 64
+    elif change == "version":
+        data["version"] = "0.0.0"
+    elif change == "edition":
+        data["edition"] = "test"
+        data["files"]["app/edition.txt"] = hashlib.sha256(b"test").hexdigest()
+    elif change == "extra":
+        data["public_key"] = appinfo.ARCHIVE_PUBLIC_KEY
+    elif change == "rehash":
+        (source / "app/library.dll").write_bytes(b"changed")
+        data["files"]["app/library.dll"] = hashlib.sha256(b"changed").hexdigest()
+    elif change == "legacy":
+        data["format"] = 1
+        del data["signature"]
+    raw = json.dumps(data)
+    if change == "duplicate-field":
+        raw = '{"format":2,' + raw[1:]
+    if change == "duplicate-path":
+        raw = raw.replace('"files": {', '"files": {"StretchBIT.exe": "bad", ')
+    if change == "root-only":
+        path.unlink()
+    else:
+        path.write_text(raw, encoding="utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(archive_setup, "_start_provisioner", lambda *args: pytest.fail("Запрошен UAC"))
+    messages = []
+    monkeypatch.setattr(archive_setup, "_message", lambda text, flags: messages.append(flags))
+    assert archive_setup.ensure(["app"]) == 1
+    assert messages == [0x10] and not sandbox.registered and not list(sandbox.pf.iterdir())
+    assert (source / "StretchBIT.exe").exists()
+
+
+def test_manifest_change_invalidates_ready_and_blocks_finalize_and_cleanup(sandbox):
+    target = archive_setup.provision(sandbox.source)
+    sandbox.registered.clear()
+    other_key = secrets.token_bytes(32)
+    altered = signed_manifest(target, sandbox.data, other_key)
+    # Пересчитанный маркер готовности не заменяет подпись.
+    ready = target / deployment.READY_FILE
+    marker = json.loads(ready.read_bytes())
+    marker["manifest"] = deployment.manifest_id(altered)
+    ready.write_text(json.dumps(marker))
+    assert not deployment.ready(target)
+    with pytest.raises(ValueError, match="Подпись"):
+        archive_setup.finalize(target)
+    with pytest.raises(ValueError, match="Подпись"):
+        archive_setup.cleanup_source(sandbox.source, target)
+    assert not sandbox.registered and (sandbox.source / "StretchBIT.exe").exists()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_unfinished_older_copy_only_selects_a_separate_target(sandbox, legacy):
+    target = deployment.archive_base(sandbox.data)
+    old = package(target)
+    if legacy:
+        (target / deployment.MANIFEST).unlink()
+        old["format"] = 1
+        del old["signature"]
+        old["files"]["release.json"] = hashlib.sha256(b"legacy").hexdigest()
+        (target / "archive-files.json").write_text(json.dumps(old))
+    else:
+        signed_manifest(target, old, secrets.token_bytes(32))
+    with pytest.raises((ValueError, OSError)):
+        deployment.read_manifest(target)
+    assert not deployment.ready(target)
+    retried = archive_setup.provision(sandbox.source)
+    assert retried.name == target.name + "-retry"
+    assert deployment.ready(retried) and sandbox.registered[0][0] == retried
+    assert not (target / deployment.READY_FILE).exists()
 
 
 def test_unknown_destination_is_never_overwritten(sandbox):
@@ -203,6 +318,8 @@ def test_task_failure_uses_child_error(tmp_path, monkeypatch, action, code, stde
 @pytest.mark.parametrize("edition", ["test", "release"])
 def test_rebuilt_archive_keeps_incomplete_copy_and_its_state(sandbox, edition):
     sandbox.data["edition"] = edition
+    (sandbox.source / "app/edition.txt").write_bytes(edition.encode())
+    sandbox.data["files"]["app/edition.txt"] = hashlib.sha256(edition.encode()).hexdigest()
     target = deployment.archive_base(sandbox.data)
     prior = package(target, edition)
     state = archive_runtime.data_dir(target)
@@ -210,7 +327,7 @@ def test_rebuilt_archive_keeps_incomplete_copy_and_its_state(sandbox, edition):
     (state / "archive-owner.json").write_text("previous")
     (sandbox.source / "StretchBIT.exe").write_bytes(b"new-package")
     sandbox.data["files"]["StretchBIT.exe"] = hashlib.sha256(b"new-package").hexdigest()
-    (sandbox.source / deployment.MANIFEST).write_text(json.dumps(sandbox.data))
+    signed_manifest(sandbox.source, sandbox.data)
     corrected = archive_setup.provision(sandbox.source)
     assert corrected == target.with_name(target.name + "-retry")
     assert deployment.ready(corrected) and deployment.read_manifest(target) == prior
@@ -304,7 +421,7 @@ def test_archive_metadata_is_not_created_in_installer_source(tmp_path, monkeypat
     package(folder)
     monkeypatch.setattr(build_release, "ROOT", root)
     monkeypatch.setattr(build_release.Scanner, "_pyinstaller", lambda self, path: None)
-    build_release.prepare_archive(folder)
+    build_release.prepare_archive(folder, archive_key=TEST_KEY)
     assert not deployment.installed_with_service(folder)
     assert deployment.read_manifest(folder)["files"]["StretchBIT.exe"]
 
@@ -319,7 +436,7 @@ def test_archive_is_zip_without_rar_dependency(tmp_path, monkeypatch):
     package(folder)
     monkeypatch.setattr(build_release, "ROOT", root)
     monkeypatch.setattr(build_release.Scanner, "_pyinstaller", lambda self, path: None)
-    result = build_release.make_zip(folder)
+    result = build_release.make_zip(folder, archive_key=TEST_KEY)
     assert result.suffix == ".zip" and result.is_file()
     assert not hasattr(build_release, "make_rar")
 
@@ -328,7 +445,7 @@ def stage_package(sandbox):
     script = Path(archive_setup.__file__).with_name("archive_stage.ps1").read_bytes()
     (sandbox.source / "app" / "archive_stage.ps1").write_bytes(script)
     sandbox.data["files"]["app/archive_stage.ps1"] = hashlib.sha256(script).hexdigest()
-    (sandbox.source / deployment.MANIFEST).write_text(json.dumps(sandbox.data), encoding="utf-8")
+    signed_manifest(sandbox.source, sandbox.data)
 
 
 def test_staging_integrity_is_checked_before_any_uac(sandbox, monkeypatch):
@@ -339,10 +456,27 @@ def test_staging_integrity_is_checked_before_any_uac(sandbox, monkeypatch):
         archive_setup._start_provisioner(sandbox.source, sandbox.data)
 
 
-def test_manifest_is_pinned_before_staging(sandbox):
+def test_manifest_is_pinned_before_staging(sandbox, no_uac):
     stage_package(sandbox)
     (sandbox.source / deployment.MANIFEST).write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="Список"):
+        archive_setup._start_provisioner(sandbox.source, sandbox.data)
+
+
+def test_staging_rechecks_signed_bytes_even_if_caller_data_matches(sandbox, no_uac):
+    stage_package(sandbox)
+    signed_manifest(sandbox.source, sandbox.data, secrets.token_bytes(32))
+    with pytest.raises(ValueError, match="подпись"):
+        archive_setup._start_provisioner(sandbox.source, sandbox.data)
+
+
+@pytest.mark.parametrize("name", ["app/release.json", "app/edition.txt", "app/install-mode.json"])
+def test_changed_metadata_rejected_before_uac(sandbox, name, no_uac):
+    sandbox.data["files"]["app/release.json"] = hashlib.sha256(b"passport").hexdigest()
+    (sandbox.source / "app/release.json").write_bytes(b"passport")
+    stage_package(sandbox)
+    (sandbox.source / name).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="Файл архива изменён"):
         archive_setup._start_provisioner(sandbox.source, sandbox.data)
 
 
@@ -375,6 +509,9 @@ def test_staging_uses_system_powershell_encoded_text_and_safe_cwd(sandbox, monke
     assert "__SOURCE_BASE64__" not in text and "__MANIFEST_SHA256__" not in text
     assert hashlib.sha256((sandbox.source / deployment.MANIFEST).read_bytes()).hexdigest() in text
     assert len(executable) + len(parameters) + 4 < 32767
+    assert "OpenSource 'app/archive-files.json'" in text
+    assert r"Combine($stage,'app\archive-files.json')" in text
+    assert r"OpenRead([IO.Path]::Combine($target,'app\archive-files.json'))" in text
     assert "--archive-finalize" in text
     assert "__FAILED_TASK__" not in text and "$prior=''" in text
     target = deployment.archive_base(sandbox.data)
@@ -432,21 +569,24 @@ def test_stager_native_reader_without_elevation(tmp_path):
     """Исполняется только префикс чтения: без копирования, UAC, задач и сообщений."""
     import syscmd
     script = Path(archive_setup.__file__).with_name("archive_stage.ps1").read_text(encoding="utf-8")
-    prefix = script.split("  $input=OpenSource 'archive-files.json'", 1)[0]
-    data = b"read-only native staging probe"
-    (tmp_path / "probe.bin").write_bytes(data)
+    prefix, marker, _ = script.partition("  $pf=[Environment]::GetFolderPath")
+    assert marker and "Schedule.Service" not in prefix and "ProcessStartInfo" not in prefix
+    assert "OpenSource 'app/archive-files.json'" in prefix and "CreateDirectory" not in prefix
+    manifest = package(tmp_path)
+    raw = (tmp_path / deployment.MANIFEST).read_bytes()
+    prefix = prefix.replace("__MANIFEST_SHA256__", hashlib.sha256(raw).hexdigest())
     prefix = prefix.replace("__SOURCE_BASE64__", base64.b64encode(
         str(tmp_path).encode("utf-8")).decode("ascii"))
     probe = prefix + """
-      $s=OpenSource 'probe.bin'
-      try { Write-Output (Digest $s) } finally {$s.Dispose()}
+      Write-Output $data.signature
+      Write-Output $names.Count
     } catch { Write-Error $_; exit 1 }
     """
     encoded = base64.b64encode(probe.encode("utf-16-le")).decode("ascii")
     result = subprocess.run([syscmd.POWERSHELL, "-NoProfile", "-NonInteractive",
                              "-EncodedCommand", encoded], capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
-    assert result.stdout.decode().strip() == hashlib.sha256(data).hexdigest()
+    assert result.stdout.decode().splitlines() == [manifest["signature"], str(len(manifest["files"]))]
 
 
 def test_stager_is_packaged_and_old_source_helper_is_disabled():

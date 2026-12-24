@@ -1,4 +1,5 @@
-"""Выбор редакций без запуска компилятора, подписи и установленной программы."""
+"""Выбор редакций и подпись ZIP без запуска компилятора и установленной программы."""
+import ast
 import hashlib
 import json
 import sys
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import deployment
 from dev_tools import build_release as build
 import updatecheck
 from dev_tools.decompiler import package_decompiler
@@ -98,11 +100,16 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
     original = {path: write_artifact(path, b"previous") for path in preserved}
     build.write_sums(preserved[1:])
     compiles, installers, verified = [], [], []
+    settings = {}
 
     def compile_app(cmd, **kwargs):
         assert cmd[1:3] == ["-m", "PyInstaller"]
         args = cmd[cmd.index(str(tmp_path / "StretchBIT.spec")) + 1:]
-        assert args == (["--", "--test"] if editions == ("test",) else [])
+        assert args[:-2] == (["--", "--test"] if editions == ("test",) else ["--"])
+        assert args[-2] == "--distribution-hook"
+        hook = Path(args[-1]).read_text(encoding="utf-8")
+        settings.update(ast.literal_eval(hook.split("sys._stretchbit_distribution = ", 1)[1]))
+        assert settings.keys() == {"archive_public_key"}
         target = Path(cmd[cmd.index("--distpath") + 1]) / build.EDITIONS[editions[0]]
         compiles.append(target)
         (target / "app").mkdir(parents=True)
@@ -144,7 +151,12 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         name = build.EDITIONS[edition]
         folder = dist / name
         assert (folder / "app/edition.txt").read_text() == edition
-        manifest = json.loads((folder / "archive-files.json").read_bytes())
+        assert not (folder / "archive-files.json").exists() and not (folder / "release.json").exists()
+        assert not (folder / "app/release.json").exists()
+        raw = (folder / "app/archive-files.json").read_bytes()
+        manifest = deployment.parse_manifest(raw, settings["archive_public_key"])
+        assert manifest["format"] == 2 and manifest["version"] == build.appinfo.VERSION
+        assert "app/archive-files.json" not in manifest["files"]
         assert manifest["edition"] == edition and build.DIST_MARKER not in manifest["files"]
         assert (folder / build.DIST_MARKER).exists() == (edition == "test" and not isolated)
         archive = out / f"{name}-{build.appinfo.VERSION}.zip"
@@ -152,6 +164,8 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         if archive.exists():
             with zipfile.ZipFile(archive) as z:
                 assert z.read(f"{name}/app/edition.txt") == edition.encode()
+                assert z.read(f"{name}/app/archive-files.json") == raw
+                assert not {f"{name}/archive-files.json", f"{name}/release.json"} & set(z.namelist())
                 assert f"{name}/{build.DIST_MARKER}" not in z.namelist()
     sums = (out / "SHA256SUMS").read_text().splitlines()
     expected = [f for f in out.iterdir() if f.name != "SHA256SUMS"]
@@ -161,6 +175,22 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         expected = [f for f in expected if f.name.startswith(f"{build.NAME}-test-")]
     assert sorted(sums) == sorted(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}"
                                   for f in expected)
+
+
+@pytest.mark.parametrize("name", ["archive-files.json", "release.json", "app/release.json"])
+def test_local_archive_rejects_stale_metadata(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    (tmp_path / "LICENSE").write_text("MIT")
+    folder = tmp_path / "package"
+    (folder / "app").mkdir(parents=True)
+    (folder / "app/edition.txt").write_text("test")
+    (folder / name).write_bytes(b"old")
+    scanner = build.Scanner(tmp_path)
+    key = build.prepare_archive_key({}, scanner)
+    with pytest.raises(ValueError, match="Пересоберите каталог"):
+        build.prepare_archive(folder, archive_key=key, scanner=scanner)
+    assert (folder / name).read_bytes() == b"old"
+    assert not (folder / deployment.MANIFEST).exists()
 
 
 @pytest.mark.parametrize("isolated", [False, True])

@@ -20,6 +20,7 @@ RELEASES_URL = REPO_URL + "/releases" if REPO_URL else ""
 THESIS = _distribution.get("project_note", "")
 REPORTS_URL = _distribution.get("reports_url", "")
 REPORTS_PUBLIC_KEY = _distribution.get("reports_public_key", "")
+ARCHIVE_PUBLIC_KEY = _distribution.get("archive_public_key", "")
 REPORTS_HOST = REPORTS_URL.split("/")[2] if REPORTS_URL else ""
 CUSTOM_LEGAL = _distribution.get("custom_legal", False)
 RESTRICT_SELF_DECOMPILE = _distribution.get("restrict_self_decompile") is True

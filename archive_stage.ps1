@@ -64,7 +64,7 @@ try {
     try {return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant()}
     finally {$sha.Dispose()}
   }
-  $input=OpenSource 'archive-files.json'
+  $input=OpenSource 'app/archive-files.json'
   try {
     if ($input.Length -gt 16777216 -or (Digest $input) -ne $expected) {throw 'Package manifest changed'}
     $input.Position=0
@@ -74,7 +74,7 @@ try {
     $memory.Dispose()
   } finally {$input.Dispose()}
   $data=[Text.Encoding]::UTF8.GetString($raw) | ConvertFrom-Json
-  if ($data.format -ne 1 -or $data.edition -notin @('release','test') -or
+  if ($data.format -ne 2 -or $data.signature -cnotmatch '^[0-9a-f]{128}$' -or $data.edition -notin @('release','test') -or
       !$data.files.'StretchBIT.exe' -or !$data.files.'app/install-mode.json') {throw 'Invalid archive metadata'}
   $names=@($data.files.PSObject.Properties)
   if ($names.Count -gt 100000 -or !$names.Count) {throw 'Invalid file count'}
@@ -122,7 +122,10 @@ try {
   $prior='__FAILED_TASK__'
   if ($prior) {
     Trusted $target
-    Trusted ([IO.Path]::Combine($target,'archive-files.json'))
+    Trusted ([IO.Path]::Combine($target,'app'))
+    $old=[IO.Path]::Combine($target,'app\archive-files.json')
+    if (![IO.File]::Exists($old)) {$old=[IO.Path]::Combine($target,'archive-files.json')}
+    Trusted $old
     if ([IO.File]::Exists([IO.Path]::Combine($target,'archive-ready.json'))) {throw 'Existing archive is configured'}
     $scheduler=New-Object -ComObject Schedule.Service
     $scheduler.Connect()
@@ -144,7 +147,7 @@ try {
         }
       }
     }
-    $s=[IO.File]::OpenRead([IO.Path]::Combine($target,'archive-files.json'))
+    $s=[IO.File]::OpenRead([IO.Path]::Combine($target,'app\archive-files.json'))
     try {if ((Digest $s) -ne $expected) {throw 'Destination manifest differs'}}
     finally {$s.Dispose()}
     foreach($item in $names) {
@@ -175,7 +178,7 @@ try {
         try {$s.CopyTo($out);$out.Flush($true)} finally {$out.Dispose()}
       } finally {$s.Dispose()}
     }
-    $out=New-Object IO.FileStream([IO.Path]::Combine($stage,'archive-files.json'),
+    $out=New-Object IO.FileStream([IO.Path]::Combine($stage,'app\archive-files.json'),
       [IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::FullControl,
       [IO.FileShare]::None,65536,[IO.FileOptions]::None,$fs)
     try {$out.Write($raw,0,$raw.Length);$out.Flush($true)} finally {$out.Dispose()}

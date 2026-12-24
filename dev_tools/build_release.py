@@ -21,7 +21,8 @@
    компьютера (белый список, исключения, своя база хэшей, ключ abuse.ch) — тоже нет.
 3. Две версии (diag/edition.py): dist/StretchBIT — релизная, dist/StretchBIT-test — тестовая
    (кнопки «✓ Исправно», «✎ Комментарий», страница «Тестирование», подробный журнал).
-   Редакция задаётся в app/edition.txt и входит в подписанный паспорт сетевой сборки.
+   Редакция задаётся в app/edition.txt. Весь состав ZIP подписан в app/archive-files.json.
+   Сетевые сборки дополнительно получают паспорт диагностики app/release.json.
 4. Исключения и эталон diag/baseline.json берутся только из проекта. С ними работают
    gui.py, dev_tools/dev_gui.py и запущенная прямо из dist/StretchBIT-test локальная Test.
    Установщик и ZIP получают снимок без маркера разработки.
@@ -52,6 +53,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -316,17 +318,34 @@ def make_editions(source: Path, editions: tuple[str, ...]) -> dict[str, Path]:
     return folders
 
 
-def prepare_archive(folder: Path, *, scanner: Scanner | None = None, signer=None) -> None:
+def prepare_archive_key(settings: dict, scanner: Scanner) -> bytes:
+    """Один ключ для одного запуска PyInstaller. В EXE попадает только открытая часть."""
+    import ed25519
+
+    key = secrets.token_bytes(32)
+    scanner.protect_signer(key)
+    settings["archive_public_key"] = ed25519.public_key(key).hex()
+    return key
+
+
+def prepare_archive(folder: Path, *, archive_key: bytes, scanner: Scanner | None = None, signer=None) -> None:
+    import deployment
+    import ed25519
+    from diag import release
+
+    scanner = scanner or Scanner(ROOT)
+    scanner.protect_signer(archive_key)
+    if (folder / "archive-files.json").exists() or (folder / "release.json").exists():
+        raise ValueError("В корне найдены метаданные прежней сборки. Пересоберите каталог.")
     # Текст виден рядом с EXE ещё до запуска; рабочая копия для диалога лежит в app/docs.
     shutil.copy2(ROOT / "LICENSE", folder / "LICENSE")
     for name in ("EULA.txt", "PRIVACY.txt"):
         document = folder / "app" / "docs" / name
         if document.is_file():
             shutil.copy2(document, folder / name)
-    from deployment import MANIFEST
     if (folder / DIST_MARKER).exists():
         raise ValueError("Нельзя упаковать рабочую Test с маркером разработки")
-    if (folder / "archive-ready.json").exists():
+    if (folder / deployment.READY_FILE).exists():
         raise ValueError("Нельзя архивировать уже настроенную рабочую копию")
     for name in ("cache", "logs", "reports", "quarantine_data", "vpn_profiles", "journal"):
         directory = folder / "app" / name
@@ -338,30 +357,33 @@ def prepare_archive(folder: Path, *, scanner: Scanner | None = None, signer=None
         raise ValueError("Неизвестная редакция архивной сборки")
     (folder / "app" / "install-mode.json").write_text(
         '{"installed_with_service": false}\n', encoding="utf-8")
-    scanner = scanner or Scanner(ROOT)
     scanner.directory(folder)
-    if (folder / "release.json").exists() and signer is None:
+    if (folder / release.FILE).exists() and signer is None:
         raise ValueError("Посторонний паспорт выпуска. Пересоберите каталог.")
     files = {}
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise ValueError("Ссылки не включаются в архив программы")
         if path.is_file() and path.relative_to(folder).as_posix() not in (
-                MANIFEST, "archive-ready.json", "release.json"):
+                deployment.MANIFEST, deployment.READY_FILE, release.FILE):
             with path.open("rb") as stream:
                 files[path.relative_to(folder).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
     if signer:
         passport = signer(files, edition)
         scanner.check_bytes(passport, "паспорте выпуска")
-        (folder / "release.json").write_bytes(passport)
-        files["release.json"] = hashlib.sha256(passport).hexdigest()
-    (folder / MANIFEST).write_text(json.dumps(
-        {"format": 1, "edition": edition, "version": appinfo.VERSION, "files": files},
-        ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        (folder / release.FILE).write_bytes(passport)
+        files[release.FILE] = hashlib.sha256(passport).hexdigest()
+    manifest = {"format": 2, "edition": edition, "version": appinfo.VERSION, "files": files}
+    manifest["signature"] = ed25519.sign(archive_key, deployment.manifest_message(manifest)).hex()
+    raw = json.dumps(manifest, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    scanner.check_bytes(raw, "манифесте ZIP")
+    deployment.parse_manifest(raw, ed25519.public_key(archive_key).hex())
+    (folder / deployment.MANIFEST).write_bytes(raw)
 
 
-def make_zip(folder: Path, *, destination: Path | None = None, scanner: Scanner | None = None, signer=None) -> Path:
-    prepare_archive(folder, scanner=scanner, signer=signer)
+def make_zip(folder: Path, *, archive_key: bytes, destination: Path | None = None,
+             scanner: Scanner | None = None, signer=None) -> Path:
+    prepare_archive(folder, archive_key=archive_key, scanner=scanner, signer=signer)
     out = (destination or output_dir()) / f"{folder.name}-{appinfo.VERSION}"
     out.parent.mkdir(exist_ok=True)
     return Path(shutil.make_archive(str(out), "zip", folder.parent, folder.name))
@@ -458,6 +480,7 @@ def build_packages(args, stage: Path, scanner: Scanner) -> list[Path]:
         profile = distribution.load(ROOT, local=args.telemetry)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Проверьте myav-private: {error}") from error
+    archive_key = prepare_archive_key(profile.settings, scanner)
     signer = None
     if profile.settings.get("reports_url"):
         from dev_tools import report_signing
@@ -490,9 +513,9 @@ def build_packages(args, stage: Path, scanner: Scanner) -> list[Path]:
     for edition, folder in folders.items():
         package_decompiler.verify(folder / "app")
         if args.zip:
-            staged.append(make_zip(folder, destination=stage, scanner=scanner, signer=signer))
+            staged.append(make_zip(folder, archive_key=archive_key, destination=stage, scanner=scanner, signer=signer))
         else:
-            prepare_archive(folder, scanner=scanner, signer=signer)
+            prepare_archive(folder, archive_key=archive_key, scanner=scanner, signer=signer)
         size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 2 ** 20
         print(f"Проверено ({edition}): {folder} ({size:.0f} МБ)")
         if args.installer:

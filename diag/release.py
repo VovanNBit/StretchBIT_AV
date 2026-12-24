@@ -10,7 +10,7 @@ import deployment
 from diag import edition
 import ed25519
 
-FILE = "release.json"
+FILE = "app/release.json"
 EXE = "StretchBIT.exe"
 
 

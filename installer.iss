@@ -145,7 +145,7 @@ Name: "{app}\app\diag"
 #endif
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\app\native\windivert,\app\install-mode.json,\archive-files.json,\archive-ready.json"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\app\native\windivert,\app\install-mode.json,\app\archive-files.json,\archive-ready.json"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#InstallModeFile}"; DestDir: "{app}\app"; DestName: "install-mode.json"; Flags: ignoreversion
 ; WinDivert (сборка кладёт по умолчанию) — отдельно: драйвер WinDivert64.sys, загруженный из этой
 ; папки, держит файл, пока работает. Остановка службы не помогает, если к драйверу подключился

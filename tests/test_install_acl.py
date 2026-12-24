@@ -94,7 +94,8 @@ def test_installer_does_not_overwrite_loaded_windivert():
     excluded = main.split('Excludes: "', 1)[1].split('"', 1)[0].split(",")
     assert "\\app\\native\\windivert" in excluded
     assert "\\app\\install-mode.json" in excluded
-    assert "\\archive-files.json" in excluded and "\\archive-ready.json" in excluded
+    assert "\\app\\archive-files.json" in excluded and "\\archive-ready.json" in excluded
+    assert "\\app\\release.json" not in excluded
     driver = next(s for s in lines if "windivert" in s and s is not main)
     assert "ignoreversion" not in driver
     assert all(f in driver for f in ("restartreplace", "uninsrestartdelete",

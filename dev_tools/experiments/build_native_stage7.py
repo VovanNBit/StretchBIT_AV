@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import types
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,7 +15,7 @@ BUILD = ROOT / "build/stage7-gui"
 
 
 def main():
-    from dev_tools import build_release as release
+    from dev_tools import build_release as release, distribution
     from PyInstaller.archive.readers import CArchiveReader
     report = BUILD
     report.mkdir(parents=True, exist_ok=True)
@@ -31,22 +32,26 @@ def main():
     assert meta["binary_sha256"] == worker_sha and not meta["allocation_profile"]
     for name, digest in meta["sources"].items():
         assert hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == digest, name
-    if not inventory_only:
-        release.check_windivert()
-        subprocess.run([sys.executable, "-m", "PyInstaller", "--distpath", str(target.parent),
-                        "--workpath", str(BUILD / "pyinstaller"), str(ROOT / "StretchBIT.spec")],
-                       check=True, cwd=ROOT)
     app = target / "app"
     if not inventory_only:
+        release.check_windivert()
+        scanner = release.Scanner(ROOT)
+        profile = distribution.Distribution({}, {})
+        archive_key = release.prepare_archive_key(profile.settings, scanner)
+        with tempfile.TemporaryDirectory(prefix="sbit-stage7-") as folder:
+            hook = Path(folder) / "stretchbit_distribution.py"
+            profile.write_hook(hook)
+            subprocess.run([sys.executable, "-m", "PyInstaller", "--distpath", str(target.parent),
+                            "--workpath", str(BUILD / "pyinstaller"), str(ROOT / "StretchBIT.spec"),
+                            "--", "--distribution-hook", str(hook)], check=True, cwd=ROOT)
         release.copy_vpn_cores(app)
         release.copy_decompilers(app)
         release.copy_signatures(app)
         release.copy_windivert(app)
-    (app / "edition.txt").write_text("test", encoding="utf-8")
-    (app / "install-mode.json").write_text('{"installed_with_service": false}\n', encoding="utf-8")
-    (target / "Compare-decompilation.cmd").write_text(
-        '@echo off\r\ncd /d "%~dp0"\r\nstart "" "StretchBIT.exe" --native-stage7-view\r\n',
-        encoding="ascii", newline="")
+        (app / "edition.txt").write_text("test", encoding="utf-8")
+        (target / "Compare-decompilation.cmd").write_text(
+            '@echo off\r\ncd /d "%~dp0"\r\nstart "" "StretchBIT.exe" --native-stage7-view\r\n',
+            encoding="ascii", newline="")
     analysis = ast.literal_eval((BUILD / "pyinstaller/StretchBIT/Analysis-00.toc").read_text(encoding="utf-8"))
     entries = [item for section in analysis if isinstance(section, list)
                for item in section if isinstance(item, tuple) and len(item) == 3]
@@ -75,7 +80,8 @@ def main():
     packaged = app / "tools/bin/native-analysis/analysis-worker.exe"
     assert hashlib.sha256(packaged.read_bytes()).hexdigest() == worker_sha
     assert not any(p.name.startswith("clang_rt.asan") for p in app.rglob("*"))
-    release.prepare_archive(target)
+    if not inventory_only:
+        release.prepare_archive(target, archive_key=archive_key, scanner=scanner)
     inventory = {p.relative_to(target).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in sorted(target.rglob("*")) if p.is_file()}
     (report / "packaging.json").write_text(json.dumps({

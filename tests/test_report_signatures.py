@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 import pytest
 
 import appinfo
+import deployment
 from dev_tools import build_release, distribution, report_signing
 from dev_tools.secret_scan import Scanner, UnsafePackage
 from diag import install_key, release, transport
@@ -41,26 +42,40 @@ def test_archive_and_installer_use_same_signed_files(profile, tmp_path, monkeypa
     assert report_signing.read_key(tmp_path) == key
     signer = report_signing.prepare(tmp_path, settings, scanner)
     pub = settings["reports_public_key"]
+    archive_key = build_release.prepare_archive_key(settings, scanner)
+    archive_pub = settings["archive_public_key"]
+    assert archive_pub != pub
     assert json.loads(public_file.read_bytes()) == {"issuer": pub, "audience": release.digest(URL.encode())}
-    for leaked in (key, key.hex().encode(), base64.b64encode(key)):
-        with pytest.raises(UnsafePackage):
-            scanner.check_bytes(leaked, "test")
+    for seed in (key, archive_key):
+        for leaked in (seed, seed.hex().encode(), base64.b64encode(seed)):
+            with pytest.raises(UnsafePackage):
+                scanner.check_bytes(leaked, "test")
     folder = tmp_path / "dist"
     app = folder / "app"
     app.mkdir(parents=True)
     (folder / release.EXE).write_bytes(b"binary")
     (app / "edition.txt").write_text(channel)
     (app / "test.dll").write_bytes(b"library")
-    build_release.prepare_archive(folder, scanner=scanner, signer=signer)
+    build_release.prepare_archive(folder, archive_key=archive_key, scanner=scanner, signer=signer)
     passport = folder / release.FILE
+    assert passport == app / "release.json"
+    assert not (folder / "release.json").exists() and not (folder / "archive-files.json").exists()
     raw = passport.read_bytes()
-    assert key.hex().encode() not in raw and key.hex() not in str(settings)
-    assert json.loads((folder / "archive-files.json").read_bytes())["files"][release.FILE] == release.digest(raw)
+    manifest = app / "archive-files.json"
+    signed_files = deployment.parse_manifest(manifest.read_bytes(), archive_pub)["files"]
+    assert signed_files[release.FILE] == release.digest(raw)
+    assert deployment.MANIFEST not in signed_files
+    assert {deployment.MANIFEST, release.FILE}.isdisjoint(json.loads(raw)["files"])
+    for seed in (key, archive_key):
+        assert seed.hex().encode() not in raw + manifest.read_bytes() and seed.hex() not in str(settings)
+    with pytest.raises(ValueError):
+        deployment.parse_manifest(manifest.read_bytes(), pub)
 
     def verify(url=URL, version=appinfo.VERSION, edition=channel, stop=False):
         return release.verify(folder, url, version, edition, pub, lambda: stop)
 
     signed = verify()
+    manifest.unlink()  # Установщик не включает манифест архива.
     (app / "install-mode.json").write_text('{"installed_with_service":true}')
     assert verify() == signed
     with pytest.raises(InterruptedError):
