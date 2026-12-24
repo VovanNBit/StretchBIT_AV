@@ -1,6 +1,5 @@
 """AMSI: разбор сообщений провайдера, проверка содержимого и сквозной путь
 «провайдер (native/amsi, самопроверка) → канал → AmsiServer» без регистрации в Windows."""
-import os
 import subprocess
 import sys
 import uuid
@@ -68,7 +67,9 @@ def test_provider_end_to_end(tmp_path, mode):
     marker = MARKER.encode("utf-16-le")
     server._bases = ({hashlib.sha256(marker).hexdigest()}, None)  # метка — «угроза» по хэшу
     assert server.start(), server.error
-    me = os.path.abspath(sys.executable)
+    # Временный канал selftest принадлежит запущенному процессу, а не launcher venv.
+    import psutil
+    me = psutil.Process().exe()
     content = tmp_path / "content.bin"
 
     def run(text: str, allowed: str = me) -> int:

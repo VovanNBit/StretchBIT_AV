@@ -168,6 +168,7 @@ def test_journal_signature(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows")
 def test_single_instance_detects_foreign_server(qapp=None):
+    import psutil
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
@@ -182,7 +183,7 @@ def test_single_instance_detects_foreign_server(qapp=None):
         assert socket.waitForConnected(1000)
         pid, exe = single_instance.server_process(socket)
         assert pid == os.getpid()
-        assert os.path.normcase(exe) == os.path.normcase(os.path.abspath(sys.executable))
+        assert os.path.normcase(exe) == os.path.normcase(psutil.Process().exe())
         socket.abort()
         guard = single_instance.SingleInstance(name)
         assert guard.already_running(notify=False)          # сервер — мы сами
@@ -190,6 +191,21 @@ def test_single_instance_detects_foreign_server(qapp=None):
     finally:
         server.close()
     del app
+
+
+def test_single_instance_requires_the_actual_process_image(monkeypatch, tmp_path):
+    from service import winapi
+    from ui import single_instance
+    real = str(tmp_path / "Python312" / "python.exe")
+    monkeypatch.setattr(sys, "executable", str(tmp_path / ".venv" / "Scripts" / "python.exe"))
+    monkeypatch.setattr(winapi, "process_image", lambda pid: real if pid == os.getpid() else "")
+    assert single_instance._same_image(real)
+    assert not single_instance._same_image(sys.executable)
+    assert not single_instance._same_image(str(tmp_path / "other" / "python.exe"))
+    assert not single_instance._same_image("")
+    monkeypatch.setattr(winapi, "process_image", lambda pid: "")
+    assert not single_instance._same_image("")
+    assert not single_instance._same_image(real)
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows")

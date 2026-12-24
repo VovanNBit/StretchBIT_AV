@@ -2,3 +2,8 @@
 dev_tools/**/*.patch text eol=lf
 dev_tools/decompiler/build_analysis_worker.py text eol=lf
 dev_tools/decompiler/build_release_engine.py text eol=lf
+# The accepted Python reference is tested byte-for-byte, including on Windows.
+analyzer/native_model.py text eol=lf
+analyzer/native_normalize.py text eol=lf
+analyzer/native_pcode.py text eol=lf
+analyzer/native_correlate.py text eol=lf
