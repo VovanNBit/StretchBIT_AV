@@ -56,6 +56,7 @@ def test_hash_and_yara(tmp_path):
     assert amsi.scan_content(b"PuaMarker", rules=rules).level == "suspicious"
 
 
+@pytest.mark.native
 @pytest.mark.skipif(not SELFTEST.is_file() or sys.platform != "win32",
                     reason="нет native/amsi/bin/amsi_selftest64.exe (python native/amsi/build.py --selftest)")
 @pytest.mark.parametrize("mode", ["address", "read"])

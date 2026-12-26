@@ -99,6 +99,7 @@ def test_pyinstaller_archive_unpacked(tmp_path):
     assert main.lang == "python" and "точка входа" in unpack.PYI_TYPES["s"]
 
 
+@pytest.mark.native
 @pytest.mark.skipif(unpack.tool("pycdc", "pycdc.exe") is None, reason="нет tools/bin/pycdc")
 def test_pyc_decompiled(tmp_path):
     root = unpack.Node("app.exe", "root")
@@ -154,6 +155,7 @@ def test_rizin_warnings_are_preserved():
     assert "Removing unreachable block" in text and "\r" not in text
 
 
+@pytest.mark.native
 @pytest.mark.skipif(not __import__("analyzer.rizin", fromlist=["available"]).available()
                     or unpack.tool("pycdc", "pycdas.exe") is None,
                     reason="нет tools/bin/rizin или образца")
@@ -241,6 +243,7 @@ def test_pyinstaller_garbage_toc_does_not_hang():
     assert node.children[0].kind == "pyinstaller" and not node.children[0].children
 
 
+@pytest.mark.native
 def test_rizin_path_with_space(tmp_path, monkeypatch):
     """Установленная программа лежит в «C:/Program Files»: путь к описаниям процессоров
     передаётся в кавычках, иначе rizin обрезал его по пробелу и код C не получался."""

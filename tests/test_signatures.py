@@ -23,6 +23,7 @@ def test_valid_signature_suppresses_heuristic(tmp_path, monkeypatch):
     assert engine.check_file(f, set()).startswith("Heuristic")
 
 
+@pytest.mark.native
 def test_native_matches_python():
     if features._native is None:
         pytest.skip("C++-модуль не собран")

@@ -210,16 +210,15 @@ def test_single_instance_requires_the_actual_process_image(monkeypatch, tmp_path
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows")
 def test_remove_links_keeps_targets(tmp_path):
-    import subprocess
+    import _winapi
     root = tmp_path / "config"
     (root / "journal").mkdir(parents=True)
     target = tmp_path / "victim"
     target.mkdir()
     (target / "important.txt").write_text("x", encoding="utf-8")
     link = root / "journal" / "ext_backup"
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
-    if not link.exists():
-        pytest.skip("не удалось создать ссылку-папку")
+    _winapi.CreateJunction(str(target), str(link))
+    assert link.is_junction()
     (root / "settings.ini").write_text("", encoding="utf-8")
     removed = userdata.remove_links(root)
     assert removed == [str(link)]

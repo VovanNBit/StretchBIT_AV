@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+from dev_tools.check_admin import MissingPrivilege, check_link
 from service import scopedfs as fs, winapi
 
 
@@ -33,16 +34,10 @@ def test_native_relative_read_list_create_rename_and_attributes(tmp_path):
         assert not (tmp_path / "renamed.txt").exists()
 
 
+@pytest.mark.admin
 @pytest.mark.skipif(os.name != "nt", reason="Windows native handles")
 def test_native_reparse_child_is_not_followed(tmp_path):
-    target = tmp_path / "target"
-    target.mkdir()
-    link = tmp_path / "link"
     try:
-        link.symlink_to(target, target_is_directory=True)
-    except OSError:
-        pytest.skip("Symlink creation requires developer mode")
-    with fs.owned(fs.open_directory(tmp_path)) as original, \
-            fs.owned(fs.reopen(original, 1, directory=True)) as root, pytest.raises((OSError, ValueError)), \
-            fs.owned(fs.child(root, "link", 1, directory=True)):
-        pytest.fail("Reparse was followed")
+        check_link(tmp_path)
+    except MissingPrivilege as error:
+        pytest.skip(str(error))

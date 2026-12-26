@@ -2,8 +2,6 @@
 import copy
 import hashlib
 import json
-import os
-from pathlib import Path
 import random
 import struct
 import threading
@@ -18,14 +16,12 @@ from analyzer.native_worker import (
     DEFAULT_WORKER, NativeWorker, NativeWorkerError, WorkerLimits, _Process,
 )
 from tests.test_native_model import CONTEXT, XML, artifact, fixture, renumber_xml
+from tests.worker_support import require_worker
 
 
 @pytest.fixture(scope="module")
 def worker_path():
-    path = Path(os.environ.get("STRETCHBIT_ANALYSIS_WORKER", DEFAULT_WORKER))
-    if os.name != "nt" or not path.is_file():
-        pytest.skip("Build C++23 worker with dev_tools/decompiler/build_analysis_worker.py")
-    return path
+    return require_worker(DEFAULT_WORKER)
 
 
 @pytest.fixture

@@ -1,6 +1,5 @@
 """Нативные независимые декодеры; annotated fixtures, не consensus-as-accuracy."""
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -10,6 +9,7 @@ from analyzer.native_worker import NativeWorker, NativeWorkerError
 from bench.native_accuracy import decoder_fixture_score, decoder_rows, scalar_score, set_score
 from bench.native_pdb import inspect_pdb, msf_streams
 from tests.test_native_model import artifact
+from tests.worker_support import require_worker
 
 ORACLES = json.loads(Path("bench/native_cases/decoder_oracles.json").read_text(encoding="utf-8"))["cases"]
 WORKER = Path("build/analysis-worker-decoders/analysis-worker.exe")
@@ -17,9 +17,7 @@ WORKER = Path("build/analysis-worker-decoders/analysis-worker.exe")
 
 @pytest.fixture
 def observer():
-    path = Path(os.environ.get("STRETCHBIT_ANALYSIS_WORKER", WORKER))
-    if os.name != "nt" or not path.is_file():
-        pytest.skip("Build native decoder worker")
+    path = require_worker(WORKER)
     with NativeWorker(path) as worker:
         if "decoders" not in worker.hello:
             pytest.skip("Worker build has no independent decoders")
@@ -159,6 +157,7 @@ def test_metrics_do_not_drop_unknowns_or_invent_empty_precision():
     assert set_score([], [])["precision"] is None
 
 
+@pytest.mark.experiment
 def test_pdb_declarations_and_procedure_extents_are_independent():
     path = Path("reports/native/stage12-20261210/build/x64-O2/corpus.pdb")
     if not path.is_file():

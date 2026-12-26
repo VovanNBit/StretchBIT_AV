@@ -2,8 +2,6 @@
 import copy
 import hashlib
 import json
-import os
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,13 +11,12 @@ from analyzer import rizin
 from analyzer.native_worker import NativeWorker, NativeWorkerError
 from tests.test_native_model import CONTEXT, artifact, fixture
 from tests.test_native_semantics import flow_xml
+from tests.worker_support import require_worker
 
 
 @pytest.fixture
 def worker():
-    path = Path(os.environ.get("STRETCHBIT_ANALYSIS_WORKER", integration.INTEGRATION_WORKER))
-    if os.name != "nt" or not path.is_file():
-        pytest.skip("Build stage6 worker")
+    path = require_worker(integration.INTEGRATION_WORKER)
     with NativeWorker(path) as value:
         if "engine_refinement" not in value.hello:
             pytest.skip("Worker has no engine refinement")

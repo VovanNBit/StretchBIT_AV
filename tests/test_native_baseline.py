@@ -59,6 +59,8 @@ def fake_engine(tmp_path, monkeypatch):
     def launch(*args, **kwargs):
         return original([sys.executable, "-u", "-c", FAKE_ENGINE], **kwargs)
 
+    # Popen проверяет cwd даже при замене движка на тестовый интерпретатор.
+    monkeypatch.setattr(rizin, "RIZIN_DIR", tmp_path)
     monkeypatch.setattr(rizin.subprocess, "Popen", launch)
     return binary
 

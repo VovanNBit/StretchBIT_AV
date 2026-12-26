@@ -56,6 +56,7 @@ def replay(path, name, change):
         return engine.verify_refinement(plan)
 
 
+@pytest.mark.experiment
 @pytest.mark.parametrize("name,change", [
     ("cJSON_GetStringValue", "return"), ("LZ4_attach_dictionary", "store"),
     ("cJSON_GetStringValue", "width"), ("LZ4_attach_dictionary", "width"),

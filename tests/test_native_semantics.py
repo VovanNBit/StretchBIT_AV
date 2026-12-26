@@ -1,21 +1,17 @@
 """Начало этапа5: engine type evidence, не переписывание C или Python-эталона."""
 import json
-import os
-from pathlib import Path
 
 import pytest
 
 from analyzer.native_model import ObservationModel
 from analyzer.native_worker import NativeWorker, NativeWorkerError
 from tests.test_native_model import CONTEXT, XML, artifact
+from tests.worker_support import require_worker
 
 
 @pytest.fixture
 def worker():
-    path = Path(os.environ.get("STRETCHBIT_ANALYSIS_WORKER",
-                              "build/analysis-worker-semantic-final/analysis-worker.exe"))
-    if os.name != "nt" or not path.is_file():
-        pytest.skip("Build semantic worker")
+    path = require_worker("build/analysis-worker-semantic-final/analysis-worker.exe")
     with NativeWorker(path) as w:
         if "semantic_analysis" not in w.hello:
             pytest.skip("Worker has no semantic pass")

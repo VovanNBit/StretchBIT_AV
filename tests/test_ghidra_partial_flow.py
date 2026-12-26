@@ -29,12 +29,15 @@ def _read_functions(plugin, image, address, limits):
     return [json.loads(line) for line in output.stdout.splitlines() if line.strip()]
 
 
+@pytest.mark.experiment
 @pytest.mark.skipif(not PARTIAL.is_file() or not STOCK.is_file(), reason="нужна отдельная сборка Ghidra")
 @pytest.mark.parametrize("arch", ["x86", "x64"])
 def test_partial_is_opt_in_marked_bounded_and_resettable(arch):
+    image = ROOT / "reports/native/engine-integration/iteration2/build-r1" / arch / "cases.dll"
+    if not image.is_file() or not (SDK / "engine-smoke.json").is_file():
+        pytest.skip(f"нужны локальные cases.dll и engine-smoke.json для {arch}")
     evidence = json.loads((SDK / "engine-smoke.json").read_bytes())
     case = next(row for row in evidence["cases"] if row["variant"] == arch)
-    image = ROOT / "reports/native/engine-integration/iteration2/build-r1" / arch / "cases.dll"
     assert digest(image) == case["binary_sha256"]
     assert digest(STOCK) == evidence["plugin_sha256"]
     expected, = _read_functions(STOCK, image, case["address"], [None])

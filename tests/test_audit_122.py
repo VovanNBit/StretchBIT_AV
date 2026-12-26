@@ -21,7 +21,7 @@ from scanner import engine, overrides, yara_engine
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_benign_png_cannot_trigger_automatic_action(tmp_path, monkeypatch):
+def test_benign_png_cannot_trigger_automatic_action(tmp_path, monkeypatch, rule_sample):
     import yara
     monkeypatch.setattr(overrides, "RELEASE_FILE", ROOT / "signatures/release_overrides.json")
     overrides._cache = None
@@ -33,18 +33,22 @@ def test_benign_png_cannot_trigger_automatic_action(tmp_path, monkeypatch):
     png += chunk(b"IDAT", zlib.compress(b"\0\xff\xff\xff")) + chunk(b"IEND", b"")
     path = tmp_path / "tutorial.png"
     path.write_bytes(png)
-    rules = yara.compile(filepath=str(ROOT / "signatures/rules/community/bartblaze/Webshell_in_image.yar"))
+    rule = rule_sample("bartblaze/Webshell_in_image.yar",
+                       'rule Webshell_in_image { strings: $a = "<?php" condition: $a }')
+    rules = yara.compile(filepath=str(rule))
     reason = engine.check_file(path, set(), rules, heuristics=False, use_cache=False)
     assert reason.startswith(engine.CHECK_PREFIX)
     assert reason.sha256 == hashlib.sha256(png).hexdigest()
     assert not engine.automatic_action(reason)
 
 
-def test_real_tools_document_is_not_a_threat(tmp_path, monkeypatch):
+def test_real_tools_document_is_not_a_threat(tmp_path, monkeypatch, rule_sample):
     import yara
     monkeypatch.setattr(overrides, "RELEASE_FILE", ROOT / "signatures/release_overrides.json")
     overrides._cache = None
-    path = ROOT / "signatures/rules/community/signature-base/thor-hacktools.yar"
+    path = rule_sample("signature-base/thor-hacktools.yar",
+                       'rule ExampleScan { meta: score = 10 strings: $a = "Basic PortScanner" condition: $a }\n'
+                       'rule ASPack_ASPACK { strings: $a = "ASPACK.EXE" wide condition: $a }')
     source, external, _, error = yara_engine.fix_rules_source(path.read_text(encoding="utf-8"))
     assert source is not None, error
     rules = yara.compile(sources={"0_thor-hacktools": source}, externals=external)

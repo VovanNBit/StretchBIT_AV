@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -8,6 +7,7 @@ import pytest
 from analyzer import native_controller as controller
 from analyzer.native_tasks import AnalysisCancelled, Cancellation
 from analyzer.unpack import Node
+from tests.worker_support import require_worker
 
 
 @pytest.fixture
@@ -143,6 +143,7 @@ def test_baseline_owned_session_reused_not_cancelled_when_idle(node, monkeypatch
     assert instances[0].aborted and closed.wait(1)
 
 
+@pytest.mark.native
 def test_real_rizin_startup_cancellation_reaps_process():
     from contextlib import contextmanager
     import sys
@@ -367,13 +368,12 @@ def test_home_slot_transport_has_strict_allowlist():
             command(["var_8h"], {"stack": [changed]}, 4096)
 
 
+@pytest.mark.native
 @pytest.mark.parametrize("change", ["valid", "use", "duplicated", "return", "store", "signature",
                                     "new-warning", "lost-warning", "offset", "type", "arg", "x86", "pdb"])
 def test_only_unused_home_declaration_and_its_warning_can_disappear(change):
     api = controller.native_integration
-    exe = Path(os.environ.get("STRETCHBIT_ANALYSIS_WORKER", api.INTEGRATION_WORKER))
-    if not exe.is_file():
-        pytest.skip("нужен worker этапа 7")
+    exe = require_worker(api.INTEGRATION_WORKER)
     warning = "// WARNING: Variable defined which should be unmapped: var_8h\n"
     decl = "    int64_t var_8h;\n"
     candidate = "\n// WARNING: keep\n\nint f(int *p)\n{\n    *p = 1;\n    return 2;\n}\n"
@@ -442,12 +442,11 @@ def test_improved_keeps_ambiguity_visible_and_standard_unchanged(node, monkeypat
     assert c.render(node, controller.STANDARD, Cancellation())[0] == warning + partial
 
 
+@pytest.mark.native
 @pytest.mark.parametrize("bits,offset", [(32, 0x46), (64, 0x370)])
 def test_rejected_stack_args_preserve_code_and_all_other_diagnostics(bits, offset):
     api = controller.native_integration
-    exe = api.INTEGRATION_WORKER
-    if not exe.is_file():
-        pytest.skip("нужен worker этапа 7")
+    exe = require_worker(api.INTEGRATION_WORKER)
     name = f"arg_{offset:x}h"
     warning = f"// WARNING: [rz-ghidra] Removing arg {name} because it doesn't fit into ProtoModel\n"
     other = "// WARNING: Control flow encountered bad instruction data\n"

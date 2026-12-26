@@ -45,6 +45,7 @@ def test_verified_runtime_rejects_duplicate_wrong_plugin_or_worker(tmp_path, mon
             path.write_bytes(old)
 
 
+@pytest.mark.native
 def test_rc_integrity_if_built():
     if not (pack.WORKER / "build.json").is_file():
         pytest.skip("нужен C++23-worker RC")
@@ -111,6 +112,7 @@ for raw in sys.stdin.buffer:
     assert "e ghidra.sleighhome='../lib/rizin/plugins/rz_ghidra_sleigh'" in commands
 
 
+@pytest.mark.native
 @pytest.mark.skipif(not pack.portable.current(), reason="нужна переносимая сборка RC")
 def test_packaged_ghidra_finds_windows_abi_in_unicode_path(tmp_path, monkeypatch):
     from analyzer import rizin

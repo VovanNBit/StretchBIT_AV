@@ -177,6 +177,7 @@ def test_measurement_keeps_baseline_read_only_and_exposes_errors(tmp_path, monke
         assert result["metrics"]["warning_lines"] == 1
 
 
+@pytest.mark.bench
 @pytest.mark.skipif(os.environ.get("STRETCHBIT_NATIVE_BENCH") != "1",
                     reason="opt-in: нужен MSVC и Rizin; STRETCHBIT_NATIVE_BENCH=1")
 def test_real_corpus_build_measure_and_repeat(tmp_path):

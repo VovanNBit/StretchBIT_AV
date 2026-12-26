@@ -11,7 +11,8 @@ from analyzer.native_tasks import Cancellation
 from analyzer.unpack import Node
 from dev_tools.decompiler.build_native_bridge import ROOT
 
-pytestmark = pytest.mark.skipif(not rizin.recovery_available(), reason="нужна сборка ghidra-recovery")
+pytestmark = [pytest.mark.native,
+              pytest.mark.skipif(not rizin.recovery_available(), reason="нужна сборка ghidra-recovery")]
 
 
 def decode(tmp_path, raw, budget=0, *, recovery_only=False):
@@ -101,6 +102,8 @@ def test_other_failures_remain_errors(tmp_path):
 def test_gui_engine_switch_on_fixture(bits, addr):
     arch = "x86" if bits == 32 else "x64"
     image = ROOT / "reports/native/engine-integration/iteration2/build-r1" / arch / "cases.dll"
+    if not image.is_file():
+        pytest.skip(f"нужна локальная cases.dll для {arch}")
     node = Node("cases", "function", owner=str(image), ref=hex(addr), native_sha256=rizin.sha256_file(image))
     c = NativeController(max_entries=0)
     try:

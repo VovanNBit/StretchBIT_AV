@@ -12,6 +12,7 @@ SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 native = pytest.mark.skipif(h.pe_backend() != "C++", reason="нативный модуль не собран")
 
 
+@pytest.mark.native
 @native
 @pytest.mark.skipif(sys.platform != "win32", reason="нужны файлы Windows")
 def test_native_matches_pefile():
@@ -23,6 +24,7 @@ def test_native_matches_pefile():
         assert (a.is_pe, sorted(a.findings), a.dotnet) == (b.is_pe, sorted(b.findings), b.dotnet), f
 
 
+@pytest.mark.native
 @native
 def test_native_rejects_garbage(tmp_path):
     for name, data in (("empty.exe", b""), ("text.exe", b"hello" * 100),

@@ -134,7 +134,7 @@ def test_windivert_rules_in_second_queue():
             "WinDivert_Driver", "redSails_EXE"} <= confirm
 
 
-def test_url_release_overrides_and_harmless_icon(tmp_path, monkeypatch):
+def test_url_release_overrides_and_harmless_icon(tmp_path, monkeypatch, rule_sample):
     import json
     from pathlib import Path
 
@@ -152,8 +152,9 @@ def test_url_release_overrides_and_harmless_icon(tmp_path, monkeypatch):
                  "Methodology_Suspicious_Shortcut_IconRemote_SMBorLocal"):
         assert name in data["confirm"] and name not in data["rules"]
     monkeypatch.setattr(overrides, "load", lambda: data)
-    rules = yara.compile(filepath=str(root / "rules" / "community" / "signature-base"
-                                       / "gen_url_persitence.yar"))
+    rule = rule_sample("signature-base/gen_url_persitence.yar",
+                       'rule ' + disabled + ' { strings: $a = "IconFile=" condition: $a }')
+    rules = yara.compile(filepath=str(rule))
     shortcut = tmp_path / "harmless.url"
     shortcut.write_bytes(b"[InternetShortcut]\r\nURL=https://example.invalid/\r\n"
                          b"IconFile=C:\\Apps\\App\\icon.png\r\n")

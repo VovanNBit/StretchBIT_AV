@@ -40,6 +40,17 @@ def pytest_configure(config):
     config.add_cleanup(_session.close)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    # Учитываем и косвенные зависимости от фикстур до фильтрации pytest -m.
+    for item in items:
+        fixtures = set(getattr(item, "fixturenames", ()))
+        if fixtures & {"worker", "worker_path", "observer"}:
+            item.add_marker("experiment" if item.path.stem == "test_native_nonfp_pilot" else "native")
+        if fixtures & {"probe", "audit_rules"}:
+            item.add_marker("optional")
+
+
 # Запущенная служба установленной версии (StretchBITService-test) приостанавливает нити
 # процесса pytest, если тесты читают файлы с «секретными» именами (приманки, Login Data):
 # процесс зависает на первом же долгом time.sleep и прогон кажется сломанным. Не баг
@@ -55,6 +66,24 @@ try:
             break
 except Exception:  # noqa: BLE001, S110 — psutil недоступен: предупреждение не критично
     pass
+
+
+@pytest.fixture(params=[
+    pytest.param(False, id="local"),
+    pytest.param(True, id="community", marks=pytest.mark.optional),
+])
+def rule_sample(request, tmp_path):
+    """Локальный пример проверяет политику всегда. Сторонний файл проверяется отдельно."""
+    def sample(relative, source):
+        if request.param:
+            path = Path(__file__).resolve().parents[1] / "signatures/rules/community" / relative
+            if not path.is_file():
+                pytest.skip(f"Не скачано стороннее правило YARA: {relative}")
+        else:
+            path = tmp_path / Path(relative).name
+            path.write_text(source, encoding="utf-8")
+        return path
+    return sample
 
 
 @pytest.fixture(autouse=True)

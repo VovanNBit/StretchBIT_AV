@@ -111,6 +111,7 @@ def test_memory_batches_join_small_regions():
     assert blocks[0].count(b"a") == 10_000 and blocks[1] == b"b" * memscan.BATCH
 
 
+@pytest.mark.native
 @pytest.mark.skipif(memscan._read_native is None, reason="нет собранного модуля C++")
 def test_native_reader_finds_marker():
     import os
