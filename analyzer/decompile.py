@@ -54,6 +54,10 @@ def find_java() -> str | None:
 
 def decompile(node: Node) -> tuple[str, str, str]:
     """(текст, язык подсветки, пояснение). Медленная функция — не из GUI-потока."""
+    if node.kind == "aot_scope":
+        from analyzer.nativeaot import catalog
+        return (catalog(node.owner, node.aot_offset, node.name), "",
+                "Сохранённые имена типов и методов. Обфусцированные имена показаны как есть.")
     if node.lang == "python" and node.path:
         return _python(Path(node.path))
     if node.lang == "java" and node.path:
@@ -74,15 +78,26 @@ def native_functions(node: Node) -> tuple[list[Node], str]:
     if not rizin.available():
         return [], "Декомпилятор машинного кода не найден (tools/bin/rizin)."
     funcs = rizin.session(node.path).functions()
+    return function_nodes(node, funcs)
+
+
+def function_nodes(node, funcs, digest="", check=lambda: None):
+    from analyzer.nativeaot import function_names
+    names = function_names(node, funcs, check)
     nodes = []
     for f in funcs:
-        name = f["name"]
+        name = names.get(f["addr"], f["name"])
         note = {0: "Точка входа или main — начните отсюда",
                 1: "Экспортируемая или известная по символам функция",
-                2: "Библиотечная функция, узнана по сигнатурам (sigdb)"}.get(f["rank"], "")
+                2: "Библиотечная функция, узнана по сигнатурам (sigdb)"}.get(f.get("rank"), "")
+        if f["addr"] in names:
+            note = f"Имя из метаданных NativeAOT. Имя в Rizin: {f['name']}. " + note
         nodes.append(Node(f"{name}  {f['addr']:#x}", "function", size=f["size"], note=note,
-                          lang="c", ref=f"{f['addr']:#x}", owner=node.path))
-    return nodes, f"Функций: {len(nodes)}"
+                          lang="c", ref=f"{f['addr']:#x}", owner=node.path, native_sha256=digest))
+    summary = f"Функций: {len(nodes)}"
+    if names:
+        summary += f" · Имен из NativeAOT: {len(names)}"
+    return nodes, summary
 
 
 def native_function(node: Node) -> tuple[str, str, str]:
@@ -91,8 +106,7 @@ def native_function(node: Node) -> tuple[str, str, str]:
     result = s.decompile_result(int(node.ref, 16))
     text = result.code
     note = "Стандартная декомпиляция Ghidra (rz-ghidra), baseline rizin-standard-v1. " \
-           "Имена вида fcn.*, var_*, uVar — восстановленные: " \
-           "настоящих имён в программе нет."
+           "Имена вида fcn.*, var_*, uVar назначены декомпилятором."
     if result.warnings:
         note += f" Предупреждений: {len(result.warnings)}; показаны без удаления."
     if not text.strip():

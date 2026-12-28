@@ -265,7 +265,7 @@ class DecompileTab(QWidget):
         item = self._add(None, root)
         item.setExpanded(True)
         for i in range(item.childCount()):
-            item.child(i).setExpanded(item.childCount() <= 4)
+            item.child(i).setExpanded(item.childCount() <= 4 and self._node(item.child(i)).kind != "nativeaot")
         self.tree.setCurrentItem(item)
         files = counts.get("files", 0)
         parts = [f"Частей: {sum(1 for _ in root.walk()) - 1}", f"извлечено файлов: {files}"]
@@ -345,6 +345,10 @@ class DecompileTab(QWidget):
             self.btn_export.hide()
             self.self_notice.show()
             return
+        if node.kind == "aot_scope":
+            self._show("Читаю метаданные NativeAOT…", "", "")
+            self._pending = self._executor.submit(self._code_job, self._request, node)
+            return
         if node.lang == "native" and node.path and id(node) not in self._analyzed:
             self._analyzed.add(id(node))
             self._show(decompile.describe(node) + "\n\nИщу функции (rizin, анализ один раз на "
@@ -400,10 +404,11 @@ class DecompileTab(QWidget):
                                 note="Код каждой функции на C — декомпилятор Ghidra")
             group.children = nodes
             self._groups[id(node)] = self._groups[id(group)] = group
-            node.children.insert(0, group)
+            index = next((i + 1 for i, child in enumerate(node.children) if child.kind == "nativeaot"), 0)
+            node.children.insert(index, group)
             group_item = self._add(None, group)
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(group_item))
-            item.insertChild(0, group_item)
+            item.insertChild(index, group_item)
             group_item.setExpanded(True)
             item.setExpanded(True)
         else:

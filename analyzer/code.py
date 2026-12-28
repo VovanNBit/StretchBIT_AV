@@ -227,7 +227,9 @@ def _pe_view(path: Path, pe) -> CodeView:
     import pefile
     dotnet = pe is not None and any(d.lower() == "mscoree.dll" for d in pe.imports)
     note = ""
-    if dotnet:
+    if getattr(pe, "nativeaot", False):
+        note = ".NET NativeAOT. Сохранённые имена ищите в дереве декомпилятора. "
+    elif dotnet:
         note = (".NET-программа: исходный код восстанавливают ILSpy или dnSpy (бесплатные "
                 "декомпиляторы). Ниже код точки входа. ")
     image = pefile.PE(str(path), fast_load=True)

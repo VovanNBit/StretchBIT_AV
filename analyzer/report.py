@@ -102,6 +102,7 @@ class PEDetails:
     sections: list[dict] = field(default_factory=list)
     imports: dict[str, list[str]] = field(default_factory=dict)
     exports: list[str] = field(default_factory=list)
+    nativeaot: bool = False
 
 
 def _section_flags(characteristics: int) -> str:
@@ -175,7 +176,14 @@ def read_pe(path: Path, file_size: int) -> PEDetails | None:
                 details.exports.append(sym.name.decode("ascii", "ignore") if sym.name
                                        else f"#{sym.ordinal}")
 
-        if any(dll.lower() == "mscoree.dll" for dll in details.imports):
+        from analyzer import nativeaot
+        image, scopes = nativeaot.inspect(pe)
+        if image:
+            details.nativeaot = True
+            details.header.insert(1, (".NET", "NativeAOT (машинный код)"))
+            versions = nativeaot.frameworks(scopes)
+            details.header.insert(2, ("Целевые версии сборок .NET", versions or "Не определены"))
+        elif any(dll.lower() == "mscoree.dll" for dll in details.imports):
             details.header.insert(1, (".NET", "Да (управляемый код)"))
         return details
     except Exception:

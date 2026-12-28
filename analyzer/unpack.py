@@ -64,7 +64,7 @@ KIND_TEXT = {
     "pyz": "Архив PYZ", "pyc": "Python (.pyc)", "zip": "Архив ZIP", "class": "Java (.class)",
     "namespace": "Пространство имён", "type": ".NET тип", "resource": "Ресурс", "overlay":
     "Оверлей", "upx": "Распаковано из UPX", "folder": "Папка", "file": "Файл", "note": "Сведения",
-    "function": "Функция (C)",
+    "function": "Функция (C)", "nativeaot": "Метаданные .NET NativeAOT", "aot_scope": "Сборка NativeAOT",
 }
 
 
@@ -82,6 +82,7 @@ class Node:
     level: str = ""           # threat | suspicious | clean | error — после проверки
     verdict: str = ""
     native_sha256: str = ""  # образ, из которого получен адрес функции
+    aot_offset: int = 0  # смещение сборки в NativeFormat, не адрес функции
 
     def add(self, child: Node) -> Node:
         self.children.append(child)
@@ -101,6 +102,7 @@ class Budget:
 
     def __init__(self, cancel=None, progress=None):
         self.files = 0
+        self.aot_nodes = 0
         self.total = 0
         self.cancel = cancel
         self.progress = progress
@@ -411,11 +413,39 @@ def _explore_pe(node: Node, path: Path, work: Path, budget: Budget, depth: int) 
         if is_dotnet:
             node.lang = "csharp"
             _explore_dotnet(node, path, work, budget, depth)
+        else:
+            _explore_aot(node, pe, path, budget)
         _explore_resources(node, pe, path, work, budget, depth)
     finally:
         pe.close()
     if overlay_at and overlay_end > overlay_at:
         _explore_overlay(node, path, overlay_at, overlay_end, work, budget, depth)
+
+
+def _explore_aot(node, pe, path, budget):
+    from analyzer import nativeaot
+
+    image, scopes = nativeaot.inspect(pe)
+    if not image:
+        return
+    versions = nativeaot.frameworks(scopes)
+    text = ".NET NativeAOT · машинный код, псевдокод на C"
+    if versions:
+        text += "\nЦелевые версии .NET по атрибутам сборок: " + versions
+    else:
+        text += "\nЦелевая версия .NET не определена."
+    node.note = "\n".join(filter(None, (node.note, text)))
+    group = node.add(Node(f"Метаданные NativeAOT ({len(scopes)})", "nativeaot", note=text))
+    if not scopes:
+        group.note += "\nИмена отсутствуют или формат метаданных не поддерживается."
+        return
+    group.note += "\nВыберите сборку, чтобы посмотреть сохранённые имена типов и методов."
+    for offset, scope in sorted(scopes.items(), key=lambda pair: pair[1].name.casefold()):
+        if budget.aot_nodes >= MAX_FILES:
+            group.note += "\nДостигнут предел числа сборок в дереве."
+            break
+        group.add(Node(scope.label, "aot_scope", owner=str(path), aot_offset=offset))
+        budget.aot_nodes += 1
 
 
 def _unpack_upx(node: Node, path: Path, work: Path, budget: Budget, depth: int) -> None:

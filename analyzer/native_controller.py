@@ -8,7 +8,6 @@ import threading
 
 from analyzer import native_integration, rizin
 from analyzer.native_profile import BASELINE, sha256_file
-from analyzer.unpack import Node
 
 STANDARD = "standard"
 IMPROVED = "improved"
@@ -140,22 +139,20 @@ class NativeController:
         return rizin.ANSI.sub("", engine.diagnostics).strip()
 
     def functions(self, node, cancel):
+        from analyzer.decompile import function_nodes
         cancel.check()
         path = Path(node.path).resolve()
         digest = sha256_file(path)
         engine = self._standard_session(path, digest, cancel)
         with cancel.bind(engine.abort):
             funcs = engine.functions()
+        cancel.check()
+        result = function_nodes(node, funcs, digest, cancel.check)
         if sha256_file(path) != digest:
             raise rizin.RizinError("Файл изменился во время поиска функций")
         cancel.check()
         node.native_sha256 = digest
-        notes = {0: "Точка входа или main — начните отсюда",
-                 1: "Экспортируемая или известная по символам функция",
-                 2: "Библиотечная функция, узнана по сигнатурам (sigdb)"}
-        nodes = [Node(f"{f['name']}  {f['addr']:#x}", "function", size=f["size"], note=notes.get(f.get("rank"), ""),
-                      lang="c", ref=f"{f['addr']:#x}", owner=node.path, native_sha256=digest) for f in funcs]
-        return nodes, f"Функций: {len(nodes)}"
+        return result
 
     def _try_improve(self, path, digest, address, shown, cancel):
         engine = self._standard_session(path, digest, cancel)
