@@ -15,12 +15,22 @@ def dispatch(argv: list[str]) -> int | None:
     if "--broker-approve" in argv:
         from service.toolclient import approve_main
         return approve_main(argv)
+    if "--archive-maintenance" in argv:
+        from ui.archive_wizard import main
+        return main(argv)
+    if "--archive-probe" in argv:
+        from archive_windows import probe_main
+        return probe_main() if argv[1:] == ["--archive-probe"] else 5
+    if "--archive-remove" in argv or "--uninstall" in argv and getattr(sys, "frozen", False):
+        import deployment
+        if not deployment.installed_with_service():
+            from archive_user import remove
+            return remove()
     if "--archive-host" in argv:
         from archive_runtime import main
         return main(argv)
     if "--archive-finalize" in argv:
-        from archive_setup import elevated_main
-        return elevated_main() if argv[1:] == ["--archive-finalize"] else 2
+        return 5  # Прямое создание задачи в обход мастера запрещено.
     if "--archive-setup" in argv:
         return 5  # Старый запуск helper из доступного на запись архива запрещён.
     if "--archive-resume" in argv:

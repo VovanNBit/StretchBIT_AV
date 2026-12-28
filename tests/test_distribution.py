@@ -1,4 +1,5 @@
 """Сборка форка, локальная выдача ZIP и смена сервера. Без компиляции и сети."""
+from pathlib import Path
 import hashlib
 import json
 import runpy
@@ -66,6 +67,9 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
                 assert config["FEEDS_REPO"] == PUBLIC_FEEDS
                 assert config["FEEDS_PUBLIC_KEY"] == updater.FEEDS_PUBLIC_KEY
             return
+        if str(cmd[0]).endswith("csc.exe"):
+            Path(next(arg[5:] for arg in cmd if arg.startswith("/out:"))).write_bytes(b"launcher")
+            return
         calls.append(cmd)
 
     monkeypatch.setattr(build.subprocess, "run", simulate)
@@ -91,12 +95,12 @@ def test_distribution_staging(tmp_path, monkeypatch, mode):
         assert not any("myav-private" in n or n.endswith((".json.tmp", "distribution.json", "unrelated.txt"))
                        for n in z.namelist())
         for name in distribution.DOCUMENTS:
-            outer = folder.name + "/" + name
+            outer = folder.name + "/package/" + name
             if mode == "fork":
                 assert outer not in z.namelist()
                 assert shown == "MIT"
             else:
-                assert z.read(outer) == z.read(folder.name + "/app/docs/" + name)
+                assert z.read(outer) == z.read(folder.name + "/package/app/docs/" + name)
 
 
 @pytest.mark.parametrize("bad", [

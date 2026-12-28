@@ -103,6 +103,12 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
     settings = {}
 
     def compile_app(cmd, **kwargs):
+        if str(cmd[0]).endswith("csc.exe"):
+            output = Path(next(arg[5:] for arg in cmd if arg.startswith("/out:")))
+            assert output.name == "StretchBIT-Setup.exe"
+            assert " StretchBIT.exe" in output.with_suffix(".txt").read_text(encoding="utf-8")
+            output.write_bytes(b"launcher")
+            return
         assert cmd[1:3] == ["-m", "PyInstaller"]
         args = cmd[cmd.index(str(tmp_path / "StretchBIT.spec")) + 1:]
         assert args[:-2] == (["--", "--test"] if editions == ("test",) else ["--"])
@@ -163,10 +169,12 @@ def test_build_selection(tmp_path, monkeypatch, editions, formats, opened, isola
         assert archive.exists() == ("--zip" in formats)
         if archive.exists():
             with zipfile.ZipFile(archive) as z:
-                assert z.read(f"{name}/app/edition.txt") == edition.encode()
-                assert z.read(f"{name}/app/archive-files.json") == raw
-                assert not {f"{name}/archive-files.json", f"{name}/release.json"} & set(z.namelist())
-                assert f"{name}/{build.DIST_MARKER}" not in z.namelist()
+                launcher = f"{name}/StretchBIT-Setup.exe"
+                assert hashlib.sha256(z.read(launcher)).hexdigest() == manifest["setup"]
+                assert z.read(f"{name}/package/app/edition.txt") == edition.encode()
+                assert z.read(f"{name}/package/app/archive-files.json") == raw
+                files = {f"{name}/package/{entry}" for entry in manifest["files"]}
+                assert set(z.namelist()) == files | {launcher, f"{name}/package/app/archive-files.json"}
     sums = (out / "SHA256SUMS").read_text().splitlines()
     expected = [f for f in out.iterdir() if f.name != "SHA256SUMS"]
     if "--sha_R" in formats:

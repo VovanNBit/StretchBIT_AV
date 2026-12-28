@@ -13,6 +13,7 @@ MODE_FILE = "install-mode.json"
 MANIFEST = "app/archive-files.json"
 _OLD_MANIFEST = "archive-files.json"
 READY_FILE = "archive-ready.json"
+PENDING_FILE = "archive-pending.json"
 MAX_MANIFEST = 16 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 
@@ -59,7 +60,7 @@ def _unique_fields(pairs: list[tuple]) -> dict:
     return result
 
 
-def _metadata(raw: bytes, *, legacy: bool = False) -> dict:
+def _metadata(raw: bytes, *, legacy: bool = False, previous: bool = False) -> dict:
     if len(raw) > MAX_MANIFEST:
         raise ValueError("Слишком большой список файлов архива")
     try:
@@ -69,8 +70,12 @@ def _metadata(raw: bytes, *, legacy: bool = False) -> dict:
     fields = {"format", "edition", "version", "files"}
     if not legacy:
         fields.add("signature")
+        if isinstance(data, dict) and "setup" in data:
+            if not isinstance(data["setup"], str) or not SHA256.fullmatch(data["setup"]):
+                raise ValueError("Неверная подпись загрузчика")
+            fields.add("setup")
     if not isinstance(data, dict) or set(data) != fields or type(data["format"]) is not int or \
-            data["format"] != (1 if legacy else 2) or data["version"] != appinfo.VERSION or \
+            data["format"] != (1 if legacy else 2) or (not previous and data["version"] != appinfo.VERSION) or \
             data["edition"] not in ("release", "test") or not isinstance(data["files"], dict):
         raise ValueError("Неверные метаданные архивной сборки")
     if not 1 <= len(data["files"]) <= 100_000:
@@ -180,11 +185,13 @@ def pipe_name(root: Path | None = None) -> str:
     return r"\\.\pipe\sbit-archive-" + root_id(root)
 
 
-def ready(root: Path | None = None) -> bool:
+def ready(root: Path | None = None, *, pending=False) -> bool:
     """Ready лишь выбирает режим: реальный запуск дополнительно проверяет ACL и SYSTEM."""
     root = root or package_root()
     try:
         path = root / READY_FILE
+        if pending and not path.exists():
+            path = root / PENDING_FILE
         if path.stat().st_size > 4096:
             return False
         value = json.loads(path.read_text(encoding="utf-8"))

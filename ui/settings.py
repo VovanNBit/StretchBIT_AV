@@ -282,6 +282,11 @@ def set_(key: str, value) -> None:
             data = dict(_secure_data())
             data[key] = value
             _write_secure(data)
+        if key == "startup/autostart":
+            from archive_user import preferences
+            choice = preferences()
+            if choice:
+                store().setValue("startup/changed_after_zip", choice["id"])
         store().remove(key)  # прежнее место — чтобы не путало
         return
     store().setValue(key, value)
@@ -329,6 +334,10 @@ def machine_startup_current() -> bool:
 
 def autostart_gui_enabled() -> bool:
     """Личный выбор имеет приоритет над исходным выбором администратора установки."""
+    from archive_user import preferences
+    choice = preferences()
+    if choice is not None:
+        return bool(choice["flags"] & 1)
     if store().contains("startup/autostart"):
         return bool(get("startup/autostart"))
     if winreg is not None and getattr(sys, "frozen", False):

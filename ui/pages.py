@@ -434,6 +434,12 @@ class SettingsPage(_UiPage):
             group.setProperty("section", True)
             group.layout().setSpacing(7)
             group.layout().setContentsMargins(16, 12, 16, 12)
+        import sys
+        import deployment
+        if getattr(sys, "frozen", False) and deployment.ready() and not deployment.installed_with_service():
+            self.archive_remove = QPushButton("Удалить StretchBIT…")
+            self.archive_remove.clicked.connect(self._remove_archive)
+            self.general_panel.layout().addWidget(self.archive_remove, 0, Qt.AlignmentFlag.AlignRight)
         self.group_startup.layout().addStretch()
         self.cmb_scan_mode.setMinimumHeight(36)
         self._theme_timer = QTimer(self)
@@ -729,6 +735,14 @@ class SettingsPage(_UiPage):
     def _save(self, key: str, value) -> None:
         cfg.set_(key, value)
         self.changed.emit(key, value)
+
+    def _remove_archive(self):
+        import subprocess
+        import sys
+        try:
+            subprocess.Popen([sys.executable, "--archive-remove"], close_fds=True)
+        except OSError as error:
+            QMessageBox.warning(self, "Удаление StretchBIT", str(error))
 
     def _on_autostart(self, checked: bool) -> None:
         previous = cfg.autostart_gui_enabled()

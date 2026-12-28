@@ -777,6 +777,18 @@ if __name__ == "__main__":
     features.begin("app.start")
 
     window = MainWindow()
+    import deployment
+    if getattr(sys, "frozen", False) and not deployment.installed_with_service() and deployment.ready():
+        import archive_windows
+        _maintenance = QTimer(window)
+
+        def _maintenance_tick():
+            if archive_windows.stopping(deployment.package_root()):
+                _maintenance.stop()
+                window.quit_app(force=True)
+
+        _maintenance.timeout.connect(_maintenance_tick)
+        _maintenance.start(1000)
     from diag import delivery
     delivery.start(app)
     window.guard = guard
@@ -861,4 +873,15 @@ if __name__ == "__main__":
     features.end("app.start", True, окно="скрыто" if quiet_start else "показано")
     diag_log.session_details()
     resources.start()
+    if service_client is not None and getattr(sys, "frozen", False):
+        import archive_setup
+        if archive_setup.pending_source is not None:
+            def _finish_archive():
+                try:
+                    archive_setup.cleanup_source(archive_setup.pending_source, deployment.package_root())
+                except (OSError, ValueError):
+                    _dlog.warning("Не удалось убрать исходную папку ZIP")
+
+            window.show_main()
+            threading.Thread(target=_finish_archive, name="archive-cleanup", daemon=True).start()
     sys.exit(app.exec())

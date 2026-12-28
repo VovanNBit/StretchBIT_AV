@@ -6,7 +6,7 @@ import json
 import secrets
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -375,7 +375,12 @@ def test_cancelled_uac_does_not_move_files_or_launch_admin_gui(sandbox, monkeypa
     monkeypatch.setattr(archive_setup.sys, "frozen", True, raising=False)
     monkeypatch.setattr(archive_setup, "_message", lambda *args: 6)
     monkeypatch.setattr(archive_setup, "_start_provisioner", lambda *args: None)
-    assert archive_setup.ensure(["app"]) is None
+    import archive_user
+    monkeypatch.setattr(archive_user, "verify_setup", lambda *_: None)
+    monkeypatch.setattr(archive_user, "defaults", lambda *_: 6)
+    monkeypatch.setattr(archive_user.windows, "exclusive", lambda *_: nullcontext())
+    monkeypatch.setattr(archive_user.windows, "probe_event", lambda *_: nullcontext())
+    assert archive_setup.ensure(["app", "--zip-wizard"]) == 1
     assert list(sandbox.pf.iterdir()) == [] and (sandbox.source / "StretchBIT.exe").exists()
 
 
@@ -393,13 +398,11 @@ def test_prepared_archive_gui_rejects_elevated_user_before_profile_initializatio
 def test_prepared_archive_relaunches_from_original_parent_without_runas(sandbox, monkeypatch):
     target = archive_setup.provision(sandbox.source)
     monkeypatch.setattr(archive_setup.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(archive_setup, "make_shortcut", lambda *args: None)
+    monkeypatch.setattr(deployment, "package_root", lambda: target)
     monkeypatch.setattr(archive_setup, "_start_provisioner", lambda *args: pytest.fail("Уже настроено"))
-    calls = []
-    monkeypatch.setattr(archive_setup.subprocess, "Popen", lambda args, **kw: calls.append((args, kw)))
-    assert archive_setup.ensure(["app"]) == 0
-    assert calls[0][0][:2] == [str(target / "StretchBIT.exe"), "--archive-resume"]
-    assert calls[0][1] == {"close_fds": True}  # Токен/профиль администратора сюда не передаются.
+    monkeypatch.setattr(archive_setup.subprocess, "Popen", lambda *a, **k: pytest.fail("Второе окно"))
+    assert archive_setup.ensure(["app"]) is None
+
 
 
 def test_archive_server_requires_system_even_with_matching_image(monkeypatch):
@@ -438,6 +441,14 @@ def test_archive_is_zip_without_rar_dependency(tmp_path, monkeypatch):
     monkeypatch.setattr(build_release.Scanner, "_pyinstaller", lambda self, path: None)
     result = build_release.make_zip(folder, archive_key=TEST_KEY)
     assert result.suffix == ".zip" and result.is_file()
+    import zipfile
+    with zipfile.ZipFile(result) as z:
+        prefix = "StretchBIT/"
+        setup = z.read(prefix + "StretchBIT-Setup.exe")
+        assert setup.startswith(b"MZ") and len(setup) < 1024 * 1024
+        assert deployment.read_manifest(folder)["setup"] == hashlib.sha256(setup).hexdigest()
+        assert z.read(prefix + "package/StretchBIT.exe") == b"not-an-executable"
+        assert prefix + "StretchBIT.exe" not in z.namelist()
     assert not hasattr(build_release, "make_rar")
 
 
@@ -511,15 +522,11 @@ def test_staging_uses_system_powershell_encoded_text_and_safe_cwd(sandbox, monke
     assert len(executable) + len(parameters) + 4 < 32767
     assert "OpenSource 'app/archive-files.json'" in text
     assert r"Combine($stage,'app\archive-files.json')" in text
-    assert r"OpenRead([IO.Path]::Combine($target,'app\archive-files.json'))" in text
-    assert "--archive-finalize" in text
-    assert "__FAILED_TASK__" not in text and "$prior=''" in text
-    target = deployment.archive_base(sandbox.data)
-    package(target)
-    assert archive_setup._start_provisioner(sandbox.source, sandbox.data) == 123
-    retry = base64.b64decode(captured[1][2].split()[-1]).decode("utf-16-le")
-    assert f"$prior='{deployment.task_name(target)}'" in retry
-    assert "Existing archive task found" in retry and "$target+='-retry'" in retry
+    assert "--archive-maintenance install 6" in text
+    assert "StretchBIT-maint-" in text and "__NONCE__" not in text
+    assert "--archive-finalize" not in text
+    assert "StretchBIT-archive" not in text  # PowerShell готовит только временный мастер.
+
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell / NTFS")
@@ -631,3 +638,253 @@ def test_fallback_elevates_only_the_selected_packaged_tool(sandbox, monkeypatch,
     monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: shell)
     assert elevate.start(elevate.tool_arguments(tool)) == 123
     assert calls == [(exe, "runas", f"--tool {tool}")]
+
+
+@pytest.fixture
+def maintenance(sandbox, monkeypatch):
+    import archive_install as install
+    import archive_windows as windows
+    monkeypatch.setattr(install.consent, "revision", lambda: "test")
+    monkeypatch.setattr(install.appinfo, "REPORTS_PUBLIC_KEY", "")
+    monkeypatch.setattr(install.appinfo, "REPORTS_URL", "")
+    monkeypatch.setattr(install, "check_conflicts", lambda *_: None)
+    tasks = {}
+    registrations = {}
+    monkeypatch.setattr(windows, "tasks", lambda: tasks)
+    monkeypatch.setattr(windows, "detach", lambda *_: None)
+    monkeypatch.setattr(windows, "stop", lambda *_a, **_kw: None)
+    monkeypatch.setattr(windows, "delete_task", lambda r: tasks.pop(deployment.task_name(r).lower(), None))
+    monkeypatch.setattr(windows, "probe", lambda *_: None)
+
+    def register(root, data, remove=False):
+        if remove:
+            registrations.pop(root, None)
+        else:
+            registrations[root] = data["version"]
+
+    def task(root, _state):
+        tasks[deployment.task_name(root).lower()] = archive_runtime.task_xml(root)
+
+    monkeypatch.setattr(windows, "register", register)
+    monkeypatch.setattr(archive_runtime, "register_task", task)
+    sandbox.data["setup"] = "a" * 64
+    signed_manifest(sandbox.source, sandbox.data)
+    sandbox.target = deployment.archive_base(sandbox.data)
+    sandbox.change = install.Change(sandbox.source, sandbox.data, sandbox.target)
+    sandbox.tasks = tasks
+    sandbox.registrations = registrations
+    sandbox.install = lambda: sandbox.change.install(6, "S-1-5-21-99", lambda *_: None)
+    return sandbox
+
+
+def test_zip_repair_and_remove_preserves_quarantine(maintenance):
+    s = maintenance
+    s.install()
+    assert deployment.ready(s.target)
+    quarantine = s.target / "app/quarantine_data/protected.quar"
+    quarantine.write_bytes(b"keep")
+    (s.target / "app/library.dll").write_bytes(b"broken")
+    (s.target / "notes.txt").write_text("mine")
+    s.install()
+    assert (s.target / "app/library.dll").read_bytes() == b"fake-library"
+    assert quarantine.read_bytes() == b"keep"
+    assert len(s.tasks) == len(s.registrations) == 1
+    assert next(s.pf.glob("*.backup-*/notes.txt")).read_text() == "mine"
+    results = []
+    s.change.remove(0, results.append, lambda *_: None)
+    assert results == [0] and not s.tasks and not s.registrations
+    assert not s.target.exists()
+    assert (s.change.saved / "app/quarantine_data/protected.quar").read_bytes() == b"keep"
+    s.install()
+    assert quarantine.read_bytes() == b"keep"
+
+
+def test_failed_zip_update_rolls_back_exe_data_task_and_owner(maintenance, monkeypatch):
+    import archive_install as install
+    s = maintenance
+    s.install()
+    previous = deployment.read_manifest(s.target)
+    (s.target / "app/quarantine_data/kept").write_bytes(b"history")
+    (s.source / "StretchBIT.exe").write_bytes(b"new")
+    s.data["files"]["StretchBIT.exe"] = hashlib.sha256(b"new").hexdigest()
+    signed_manifest(s.source, s.data)
+    monkeypatch.setattr(install.windows, "probe", lambda *_: (_ for _ in ()).throw(OSError("offline")))
+    with pytest.raises(OSError, match="offline"):
+        s.install()
+    assert deployment.ready(s.target)
+    assert (s.target / "StretchBIT.exe").read_bytes() == b"not-an-executable"
+    assert (s.target / "app/quarantine_data/kept").read_bytes() == b"history"
+    assert install.previous(s.target, s.data) == previous
+    assert not s.change.journal.exists()
+    assert len(s.tasks) == 1
+
+
+def test_old_retry_task_after_manual_removal(maintenance):
+    import archive_install as install
+    s = maintenance
+    retry = install.roots(s.data)[1]
+    s.change = install.Change(s.source, s.data, retry)
+    s.install()
+    retry.rename(s.pf / "simulated-manual-removal")
+    assert install.choose(s.data, s.tasks) == retry
+    s.install()
+    assert deployment.ready(retry) and len(s.tasks) == 1 and not s.target.exists()
+
+
+def test_never_take_over_task_with_other_action_or_without_owner(maintenance):
+    import archive_install as install
+    s = maintenance
+    name = deployment.task_name(s.target).lower()
+    xml = archive_runtime.task_xml(s.target)
+    for candidate in (xml.replace("--archive-host", "--other"),
+                      xml.replace("</Actions>", "<Exec/></Actions>"), xml):
+        s.tasks[name] = candidate
+        with pytest.raises(PermissionError):
+            install.choose(s.data, s.tasks)
+        assert s.tasks[name] == candidate
+
+
+def test_update_rejects_different_issuer(maintenance, monkeypatch):
+    import archive_install as install
+    s = maintenance
+    s.install()
+    monkeypatch.setattr(appinfo, "REPORTS_PUBLIC_KEY", "a" * 64)
+    with pytest.raises(PermissionError, match="Издатель"):
+        install.choose(s.data, s.tasks)
+
+
+@pytest.mark.parametrize("old,new,expected", [
+    ("2.0.0-rc.4", "2.0.0-rc.5", "Обновить"),
+    ("2.0.0", "2.0.0-rc.5", "Понизить версию"),
+    ("2.0.0-rc.5", "2.0.0-rc.5", "Заменить сборку"),
+])
+def test_zip_modes(old, new, expected):
+    from archive_install import action
+    assert action({"version": new}, {"version": old, "setup": "previous"}, False) == expected
+    assert action({}, None, True) == "Восстановить"
+    assert action({}, None, False) == "Установить"
+
+
+def test_direct_open_only_verified_setup(tmp_path, monkeypatch):
+    import archive_user
+    calls = []
+    source = tmp_path / "package"
+    source.mkdir()
+    setup = tmp_path / "StretchBIT-Setup.exe"
+    setup.write_bytes(b"fixture")
+    data = {"setup": hashlib.sha256(b"fixture").hexdigest()}
+    monkeypatch.setattr(archive_user.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    archive_user.verify_setup(source, data, True)
+    setup.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        archive_user.verify_setup(source, data, True)
+    assert calls == [[str(setup)]]
+
+
+def test_zip_steps_consent_and_no_quarantine_checkbox(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from ui.archive_wizard import Wizard
+    from diag import consent
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(consent, "text", lambda: "TEST")
+    calls = []
+    wizard = Wizard(tmp_path, "test", "Установить", 6, lambda flags, report: calls.append(flags))
+    wizard.show()
+    wizard.next.click()
+    assert wizard.pages.currentIndex() == 1 and not wizard.next.isEnabled()
+    wizard.back.click()
+    wizard.boxes[0].click()
+    wizard.next.click()
+    wizard.agreement.click()
+    wizard.next.click()
+    assert wizard.pages.currentIndex() == 2
+    assert wizard.worker.wait(2000)
+    app.processEvents()
+    assert calls == [7]
+    wizard.close()
+    remove = Wizard(tmp_path, "release", "Удалить", 3, None, removing=True)
+    assert len(remove.boxes) == 2 and remove.pages.count() == 2
+    assert all("карантин" not in box.text().lower() for box in remove.boxes)
+    remove.close()
+
+
+def test_ready_waits_for_normal_user_and_persists_databases(maintenance):
+    s = maintenance
+    s.install()
+    feeds = s.target / "app/signatures/feeds"
+    feeds.mkdir(parents=True)
+    (feeds / "database").write_bytes(b"local")
+    observations = []
+
+    def during():
+        observations.append((deployment.ready(s.target), deployment.ready(s.target, pending=True)))
+
+    s.change.install(6, "S-1-5-21-99", lambda *_: None, during)
+    assert observations == [(False, True)]
+    assert deployment.ready(s.target)
+    assert (feeds / "database").read_bytes() == b"local"
+
+
+def test_recover_after_interruption_at_registration(maintenance, monkeypatch):
+    s = maintenance
+    s.install()
+    (s.target / "app/quarantine_data/kept").write_bytes(b"history")
+    with monkeypatch.context() as patch:
+        def interrupt(*args):
+            raise KeyboardInterrupt
+        patch.setattr(archive_runtime, "register_task", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            s.install()
+    assert s.change.journal.exists()
+    s.install()
+    assert (s.target / "app/quarantine_data/kept").read_bytes() == b"history"
+    assert deployment.ready(s.target) and not s.change.journal.exists()
+    assert len(s.tasks) == 1
+
+
+def test_bad_update_cannot_erase_old_archive(maintenance):
+    s = maintenance
+    s.install()
+    (s.source / "app/library.dll").write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        s.install()
+    assert deployment.ready(s.target) and len(s.tasks) == 1
+    assert (s.target / "app/library.dll").read_bytes() == b"fake-library"
+
+
+def test_legacy_to_current_with_other_ephemeral_key(maintenance, monkeypatch):
+    s = maintenance
+    s.data.pop("setup")
+    signed_manifest(s.source, s.data)
+    archive_setup.provision(s.source)
+    key = secrets.token_bytes(32)
+    monkeypatch.setattr(appinfo, "ARCHIVE_PUBLIC_KEY", ed25519.public_key(key).hex())
+    s.data["setup"] = "2" * 64
+    signed_manifest(s.source, s.data, key)
+    s.install()
+    assert deployment.ready(s.target)
+    assert len(s.tasks) == 1
+
+
+def test_per_user_probe_event_without_uac():
+    import archive_windows as windows
+    import uuid
+    if sys.platform == "win32":
+        from service import winapi
+        with windows.probe_event(uuid.uuid4().hex) as event:
+            windows.signal_probe(event)
+            assert winapi.k32().WaitForSingleObject(event, 0) == 0
+
+
+def test_zip_request_published_only_after_acl(tmp_path, monkeypatch, sandbox):
+    import archive_windows as windows
+
+    request = tmp_path / "probe-user"
+
+    def publish(path):
+        assert not request.exists()
+        assert path.read_bytes() == b"1"
+
+    monkeypatch.setattr(windows.programfiles, "publish_acl", publish)
+    windows.publish_request(tmp_path, request.name, 1)
+    assert request.read_bytes() == b"1"

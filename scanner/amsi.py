@@ -680,12 +680,12 @@ def _delete_tree(root, path: str, view: int) -> None:
         pass
 
 
-def uninstall(forget: bool = True) -> None:
+def uninstall(forget: bool = True, *, server: str | None = None) -> None:
     """Снимает регистрацию и удаляет библиотеки (занятые — после перезагрузки).
     forget — убрать запись журнала (снято галочкой в настройках, а не отменой в журнале)."""
     import winreg
-    own = set(server_paths())
-    others = [s for s in registered_servers() if s not in own and os.path.isfile(s)]
+    own = {server} if server is not None else set(server_paths())
+    others = [s for s in registered_servers() if os.path.normcase(s) not in own and os.path.isfile(s)]
     if others:  # провайдером пользуется и другая версия: убрать только себя из списка
         with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, SERVERS_KEY, 0,
                                 winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:

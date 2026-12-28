@@ -79,9 +79,7 @@ try {
   $names=@($data.files.PSObject.Properties)
   if ($names.Count -gt 100000 -or !$names.Count) {throw 'Invalid file count'}
   $pf=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
-  $suffix=if($data.edition -eq 'test') {'-test'} else {''}
-  $target=[IO.Path]::Combine($pf,'StretchBIT-archive'+$suffix)
-  if ($source.Equals($target,[StringComparison]::OrdinalIgnoreCase)) {$target+='-protected'}
+  $target=[IO.Path]::Combine($pf,'StretchBIT-maint-__NONCE__')
   $ds=New-Object Security.AccessControl.DirectorySecurity
   $ds.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
   $fs=New-Object Security.AccessControl.FileSecurity
@@ -119,84 +117,44 @@ try {
     Trusted $ancestor.FullName 0x100c0040
     $ancestor=$ancestor.Parent
   }
-  $prior='__FAILED_TASK__'
-  if ($prior) {
-    Trusted $target
-    Trusted ([IO.Path]::Combine($target,'app'))
-    $old=[IO.Path]::Combine($target,'app\archive-files.json')
-    if (![IO.File]::Exists($old)) {$old=[IO.Path]::Combine($target,'archive-files.json')}
-    Trusted $old
-    if ([IO.File]::Exists([IO.Path]::Combine($target,'archive-ready.json'))) {throw 'Existing archive is configured'}
-    $scheduler=New-Object -ComObject Schedule.Service
-    $scheduler.Connect()
-    foreach ($task in $scheduler.GetFolder('\').GetTasks(1)) {
-      if ($task.Name -eq $prior) {throw 'Existing archive task found'}
-    }
-    $target+='-retry'
+  if ([IO.Directory]::Exists($target)) {throw 'Maintenance directory exists'}
+  $stage=$target+'.setup-'+[Guid]::NewGuid().ToString('N')
+  [void][IO.Directory]::CreateDirectory($stage,$ds)
+  $total=[int64]0
+  foreach($item in $names) {
+    if ($item.Value -notmatch '^[0-9a-f]{64}$') {throw 'Invalid package digest'}
+    $relative=SafeName $item.Name
+    $s=OpenSource $item.Name
+    try {
+      $total+=$s.Length
+      if ($total -gt 21474836480 -or (Digest $s) -ne $item.Value) {throw 'Package bytes changed'}
+      $s.Position=0
+      $path=[IO.Path]::Combine($stage,$relative)
+      [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path),$ds)
+      $out=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,
+        [Security.AccessControl.FileSystemRights]::FullControl,[IO.FileShare]::None,
+        65536,[IO.FileOptions]::None,$fs)
+      try {$s.CopyTo($out);$out.Flush($true)} finally {$out.Dispose()}
+    } finally {$s.Dispose()}
   }
-  if ([IO.Directory]::Exists($target)) {
-    Trusted $target
-    $pending=New-Object 'Collections.Generic.Queue[string]'
-    $pending.Enqueue($target)
-    while ($pending.Count) {
-      $directory=$pending.Dequeue()
-      foreach($entry in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
-        Trusted $entry
-        if (([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::Directory) -ne 0) {
-          $pending.Enqueue($entry)
-        }
-      }
-    }
-    $s=[IO.File]::OpenRead([IO.Path]::Combine($target,'app\archive-files.json'))
-    try {if ((Digest $s) -ne $expected) {throw 'Destination manifest differs'}}
-    finally {$s.Dispose()}
-    foreach($item in $names) {
-      $path=[IO.Path]::Combine($target,(SafeName $item.Name))
-      if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Target link'}
-      Trusted $path
-      $s=[IO.File]::OpenRead($path)
-      try {if ((Digest $s) -ne $item.Value) {throw 'A different program already occupies the destination'}}
-      finally {$s.Dispose()}
-    }
-  } else {
-    $stage=$target+'.setup-'+[Guid]::NewGuid().ToString('N')
-    [void][IO.Directory]::CreateDirectory($stage,$ds)
-    $total=[int64]0
-    foreach($item in $names) {
-      if ($item.Value -notmatch '^[0-9a-f]{64}$') {throw 'Invalid package digest'}
-      $relative=SafeName $item.Name
-      $s=OpenSource $item.Name
-      try {
-        $total+=$s.Length
-        if ($total -gt 21474836480 -or (Digest $s) -ne $item.Value) {throw 'Package bytes changed'}
-        $s.Position=0
-        $path=[IO.Path]::Combine($stage,$relative)
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path),$ds)
-        $out=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,
-          [Security.AccessControl.FileSystemRights]::FullControl,[IO.FileShare]::None,
-          65536,[IO.FileOptions]::None,$fs)
-        try {$s.CopyTo($out);$out.Flush($true)} finally {$out.Dispose()}
-      } finally {$s.Dispose()}
-    }
-    $out=New-Object IO.FileStream([IO.Path]::Combine($stage,'app\archive-files.json'),
-      [IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::FullControl,
-      [IO.FileShare]::None,65536,[IO.FileOptions]::None,$fs)
-    try {$out.Write($raw,0,$raw.Length);$out.Flush($true)} finally {$out.Dispose()}
-    $mode=[IO.File]::ReadAllText([IO.Path]::Combine($stage,'app\install-mode.json')) | ConvertFrom-Json
-    if ($mode.installed_with_service -ne $false) {throw 'Installer build is not an archive'}
-    foreach($f in [IO.Directory]::EnumerateFiles($stage,'*',[IO.SearchOption]::AllDirectories)) {
-      PublishAccess $f $false
-    }
-    foreach($d in [IO.Directory]::EnumerateDirectories($stage,'*',[IO.SearchOption]::AllDirectories)) {
-      PublishAccess $d $true
-    }
-    PublishAccess $stage $true
-    [IO.Directory]::Move($stage,$target)
-    $stage=$null
+  $out=New-Object IO.FileStream([IO.Path]::Combine($stage,'app\archive-files.json'),
+    [IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::FullControl,
+    [IO.FileShare]::None,65536,[IO.FileOptions]::None,$fs)
+  try {$out.Write($raw,0,$raw.Length);$out.Flush($true)} finally {$out.Dispose()}
+  $mode=[IO.File]::ReadAllText([IO.Path]::Combine($stage,'app\install-mode.json')) | ConvertFrom-Json
+  if ($mode.installed_with_service -ne $false) {throw 'Installer build is not an archive'}
+  foreach($f in [IO.Directory]::EnumerateFiles($stage,'*',[IO.SearchOption]::AllDirectories)) {
+    PublishAccess $f $false
   }
+  foreach($d in [IO.Directory]::EnumerateDirectories($stage,'*',[IO.SearchOption]::AllDirectories)) {
+    PublishAccess $d $true
+  }
+  PublishAccess $stage $true
+  [IO.Directory]::Move($stage,$target)
+  $stage=$null
   $start=New-Object Diagnostics.ProcessStartInfo
   $start.FileName=[IO.Path]::Combine($target,'StretchBIT.exe')
-  $start.Arguments='--archive-finalize'
+  $start.Arguments='--archive-maintenance __MODE__ __OPTIONS__ __PARENT__'
   $start.WorkingDirectory=$target
   $start.UseShellExecute=$false
   # Не переносить настройки загрузчика Python/Qt из исходной среды в helper.
@@ -209,7 +167,12 @@ try {
   $start.EnvironmentVariables['PATH']=[Environment]::SystemDirectory+';'+$windows
   $process=[Diagnostics.Process]::Start($start)
   $process.WaitForExit()
-  exit $process.ExitCode
+  $code=$process.ExitCode
+  $process.Dispose()
+  for ($i=0;$i -lt 12;$i++) {
+    try {[IO.Directory]::Delete($target,$true);break} catch {Start-Sleep -Milliseconds 250}
+  }
+  exit $code
 } catch {
   if ($stage -and [IO.Directory]::Exists($stage)) {[IO.Directory]::Delete($stage,$true)}
   if ($native) {[void]$native::MessageBoxW([IntPtr]::Zero,('Archive setup failed: '+$_.Exception.Message),'StretchBIT',16)}

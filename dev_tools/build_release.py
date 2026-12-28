@@ -58,6 +58,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -328,7 +329,22 @@ def prepare_archive_key(settings: dict, scanner: Scanner) -> bytes:
     return key
 
 
-def prepare_archive(folder: Path, *, archive_key: bytes, scanner: Scanner | None = None, signer=None) -> None:
+def build_setup(output: Path, files: dict, scanner: Scanner) -> None:
+    """Самостоятельный загрузчик .NET Framework. В ресурсе только список хэшей."""
+    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    source = Path(__file__).with_name("archive_setup.cs")
+    scanner.file(source)
+    resource = output.with_suffix(".txt")
+    resource.write_text("".join(f"{digest} {path}\n" for path, digest in files.items()), encoding="utf-8")
+    subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+                    "/codepage:65001", "/r:System.Windows.Forms.dll", f"/resource:{resource},checksums",
+                    f"/out:{output}", str(source)], check=True)
+    sign([output])
+    scanner.file(output)
+
+
+def prepare_archive(folder: Path, *, archive_key: bytes, scanner: Scanner | None = None, signer=None,
+                    setup: Path | None = None) -> None:
     import deployment
     import ed25519
     from diag import release
@@ -374,6 +390,9 @@ def prepare_archive(folder: Path, *, archive_key: bytes, scanner: Scanner | None
         (folder / release.FILE).write_bytes(passport)
         files[release.FILE] = hashlib.sha256(passport).hexdigest()
     manifest = {"format": 2, "edition": edition, "version": appinfo.VERSION, "files": files}
+    if setup is not None:
+        build_setup(setup, files, scanner)
+        manifest["setup"] = hashlib.sha256(setup.read_bytes()).hexdigest()
     manifest["signature"] = ed25519.sign(archive_key, deployment.manifest_message(manifest)).hex()
     raw = json.dumps(manifest, ensure_ascii=False, sort_keys=True).encode("utf-8")
     scanner.check_bytes(raw, "манифесте ZIP")
@@ -383,10 +402,20 @@ def prepare_archive(folder: Path, *, archive_key: bytes, scanner: Scanner | None
 
 def make_zip(folder: Path, *, archive_key: bytes, destination: Path | None = None,
              scanner: Scanner | None = None, signer=None) -> Path:
-    prepare_archive(folder, archive_key=archive_key, scanner=scanner, signer=signer)
-    out = (destination or output_dir()) / f"{folder.name}-{appinfo.VERSION}"
+    import deployment
+    import ed25519
+    out = (destination or output_dir()) / f"{folder.name}-{appinfo.VERSION}.zip"
     out.parent.mkdir(exist_ok=True)
-    return Path(shutil.make_archive(str(out), "zip", folder.parent, folder.name))
+    with tempfile.TemporaryDirectory(prefix="sbit-bootstrap-") as work:
+        setup = Path(work) / "StretchBIT-Setup.exe"
+        prepare_archive(folder, archive_key=archive_key, scanner=scanner, signer=signer, setup=setup)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(setup, f"{folder.name}/{setup.name}")
+            data = deployment.parse_manifest((folder / deployment.MANIFEST).read_bytes(),
+                                             ed25519.public_key(archive_key).hex())
+            for name in [*data["files"], deployment.MANIFEST]:
+                archive.write(folder / name, f"{folder.name}/package/{name}")
+    return out
 
 
 def find_iscc() -> Path | None:

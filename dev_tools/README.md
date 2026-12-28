@@ -4,7 +4,7 @@
 
 ## Сборка под Windows x64
 
-Выполняйте команды из корня проекта в PowerShell. Нужны Git, Python 3.12 x64, MSVC с Windows SDK и .NET SDK 10. Для установщика нужен Inno Setup 6.
+Выполняйте команды из корня проекта в PowerShell. Нужны Git, Python 3.12 x64, MSVC с Windows SDK и .NET SDK 10. Для установщика нужен Inno Setup 6. Для ZIP используется штатный компилятор Windows .NET Framework 4.x (Framework64, csc.exe). Он собирает отдельный загрузчик StretchBIT-Setup.exe. Папка package в ZIP содержит саму программу.
 
 1. Создайте виртуальное окружение и установите зависимости.
 

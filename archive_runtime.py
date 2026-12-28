@@ -2,7 +2,7 @@
 import os
 import subprocess
 import sys
-import threading
+import time
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -18,8 +18,24 @@ def server_check(pid: int) -> bool:
     """В клиенте SID дополнительно подтверждается владельцем самого pipe handle."""
     from service import winapi
     image = winapi.process_image(pid)
-    return bool(image) and os.path.normcase(os.path.abspath(image)) == \
-        os.path.normcase(os.path.abspath(sys.executable)) and winapi.process_sid(pid) == "S-1-5-18"
+    sid = winapi.process_sid(pid)
+    if sid and sid != "S-1-5-18":
+        return False
+    if image and os.path.normcase(os.path.abspath(image)) != os.path.normcase(os.path.abspath(sys.executable)):
+        return False
+    if sid and image:
+        return True
+    # Ограниченный пользователь иногда не может открыть токен SYSTEM. В этом
+    # случае сверяем защищённую запись хоста. Клиент дополнительно проверяет
+    # владельца открытого дескриптора канала (обязательно SYSTEM).
+    import winacl
+    root = deployment.package_root()
+    stamp = root / "archive-host.pid"
+    try:
+        return (deployment.ready(root, pending=True) and winacl.admin_only(stamp)[0]
+                and stamp.stat().st_size <= 12 and stamp.read_bytes() == str(pid).encode())
+    except OSError:
+        return False
 
 
 def task_xml(root: Path) -> str:
@@ -52,7 +68,10 @@ def task_matches(text: str, root: Path) -> bool:
         return False
     def value(path):
         return task.findtext(path, "", ns)
-    return (value("t:Principals/t:Principal/t:UserId") == "S-1-5-18"
+    return (len(task.findall("t:Actions/*", ns)) == 1
+            and len(task.findall("t:Principals/*", ns)) == 1
+            and len(task.findall("t:Triggers/*", ns)) == 1
+            and value("t:Principals/t:Principal/t:UserId") == "S-1-5-18"
             and value("t:Principals/t:Principal/t:RunLevel") == "HighestAvailable"
             and value("t:Actions/t:Exec/t:Command").casefold() ==
             str(root / "StretchBIT.exe").casefold()
@@ -99,7 +118,7 @@ def main(argv: list[str]) -> int:
     if argv[1:] != ["--archive-host"] or not getattr(sys, "frozen", False) or \
             deployment.installed_with_service(root) or winapi.current_sid() != "S-1-5-18":
         return 5
-    if not deployment.ready(root) or not root.is_relative_to(deployment.program_files()) or \
+    if not deployment.ready(root, pending=True) or not root.is_relative_to(deployment.program_files()) or \
             not winacl.admin_only(sys.executable)[0]:
         return 5
     if conflicting_service():
@@ -113,11 +132,20 @@ def main(argv: list[str]) -> int:
     log.LOG_FILE = folder / "archive-host.log"
     log.setup(worker=True)
     from service.core import ServiceCore
+    from service import pipeserver
+    from archive_windows import stopping
+    import programfiles
     core = ServiceCore(folder)
+    stamp = root / "archive-host.pid"
     try:
+        stamp.unlink(missing_ok=True)
+        programfiles.write_new(stamp, str(os.getpid()).encode())
+        programfiles.publish_acl(stamp)
         core.start(pipe=False)
-        core.start_pipe(deployment.pipe_name(root))
-        threading.Event().wait()
+        core.start_pipe(deployment.pipe_name(root), sddl="O:SY" + pipeserver.PIPE_SDDL)
+        while not stopping(root):
+            time.sleep(1)
     finally:
         core.stop()
+        stamp.unlink(missing_ok=True)
     return 0

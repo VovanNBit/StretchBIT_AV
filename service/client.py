@@ -258,7 +258,7 @@ def connect(verify_server=None) -> ServiceClient | None:
     if getattr(sys, "frozen", False):
         import deployment
         if not deployment.installed_with_service():
-            if not deployment.ready():
+            if not deployment.ready(pending=sys.argv[1:] == ["--archive-probe"]):
                 return None
             import archive_runtime
             client = ServiceClient(deployment.pipe_name(), verify_server or archive_runtime.server_check)
