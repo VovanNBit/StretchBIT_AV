@@ -33,7 +33,10 @@ class ServiceLink(QObject):
         if self.drain is not None:
             self._drain()
             return
-        if busy_reason(window):
+        from diag import core_status
+        reason = busy_reason(window)
+        core_status.deferred(reason)
+        if reason:
             return
         self.pending = True
         def job():
@@ -60,6 +63,8 @@ class ServiceLink(QObject):
         if window._quitting or window.service is not None or window.passive_other or reason:
             client.close()
             if reason:
+                from diag import core_status
+                core_status.deferred(reason)
                 window.statusBar().showMessage("Ядро найдено; переход отложен: " + reason, 6000)
             return
         self.client = client

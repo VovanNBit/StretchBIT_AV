@@ -578,15 +578,17 @@ def test_op_bases_update_runs_forced_in_background(core, monkeypatch):
     done = threading.Event()
     seen = {}
 
-    def fake(now=None, force=False):
-        seen["force"] = force
+    def fake(now=None, force=False, missing=False):
+        seen.update(force=force, missing=missing)
         done.set()
         return True
 
     monkeypatch.setattr(core, "update_bases_if_due", fake)
-    assert core.op_bases_update(user(), {}) is True
-    assert done.wait(5)
-    assert seen["force"] is True
+    for args, expected in (({}, False), ({"missing": True}, True), ({"missing": "false"}, False)):
+        done.clear()
+        assert core.op_bases_update(user(), args) is True
+        assert done.wait(5)
+        assert seen["force"] is True and seen["missing"] is expected
 
 
 def test_machine_dismiss_is_private_and_expires_on_repeat(core, stores):

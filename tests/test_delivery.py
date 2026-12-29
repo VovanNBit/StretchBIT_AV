@@ -79,6 +79,20 @@ def test_only_new_error_after_consent_and_no_replays(env):
     assert not delivery.grants()
 
 
+def test_unsent_tail_survives_daily_interval(env):
+    consent.accept()
+    env.advance()
+    for code in range(303):
+        env.add(code=code)
+    env.advance()
+    delivery.process()
+    env.advance(delivery.INTERVAL)
+    delivery.process()
+    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
+        assert [json.loads(row)["code"] for row in z.read("events.jsonl").splitlines()] == [300, 301, 302]
+    assert not delivery._read("essential")["pending"]
+
+
 def test_no_empty_registration_limited_batch_and_expired_key(env):
     consent.accept()
     env.advance()
@@ -90,7 +104,8 @@ def test_no_empty_registration_limited_batch_and_expired_key(env):
     delivery.process()
     with zipfile.ZipFile(io.BytesIO(env.calls[1][1])) as z:
         rows = z.read("events.jsonl").splitlines()
-        assert [json.loads(row)["code"] for row in rows] == list(range(5, 305))
+        assert [json.loads(row)["code"] for row in rows] == list(range(300))
+    assert [r["code"] for r in delivery._read("essential")["pending"]] == list(range(300, 305))
     env.advance(transport.LIFETIME)
     env.add(code=306)
     env.advance()

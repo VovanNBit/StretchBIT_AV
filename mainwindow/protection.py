@@ -849,6 +849,7 @@ class ProtectionMixin:
             self._reset_service_bases()
         self._service_db_partial = status.get("db_partial", False)
         self._db_issues = status.get("db_issues", [])
+        self._db_sources = status.get("db_sources", {})
         self._service_db_progress = status.get("db_progress")  # окно открыли посреди обновления
         remote = getattr(self.monitor, "remote", False)
         if status["running"]:
@@ -884,7 +885,9 @@ class ProtectionMixin:
     def _on_service_event(self, ev: dict) -> None:
         kind, text = ev.get("kind", ""), ev.get("text", "")
         if kind == "link":
+            from diag import core_status
             self._backend_offline = text == "down"
+            core_status.link(not self._backend_offline)
             label = getattr(self, "_backend_label", None)
             if label is not None:
                 label.setText("Ядро: нет связи" if text == "down" else "Ядро: подключено")
@@ -913,6 +916,14 @@ class ProtectionMixin:
         if kind == "state":
             self._sync_service_state_async()
             return
+        if kind == "feed_trace":
+            from diag import events
+            meta = events.fields(ev.get("data"))
+            if meta.get("event", "").startswith("DB_"):
+                import logging
+                level = logging.INFO if meta.get("result") == "ok" else logging.WARNING
+                events.emit("updater", level=level, **meta)
+            return
         if kind == "db":
             if text == "start":
                 self._service_db_progress = 0.0
@@ -921,6 +932,10 @@ class ProtectionMixin:
                 self._service_db_progress = None
                 data = ev.get("data") or {}
                 self._db_issues = data.get("issues", [])
+                self._db_sources = data.get("sources", {})
+                if self._db_sources:
+                    import feedstate
+                    feedstate.report(self._db_sources)
                 if text == "ok":
                     updated = data.get("last_update", time.time())
                     if updated != self._service_db_last_update:

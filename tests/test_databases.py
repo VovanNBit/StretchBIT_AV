@@ -285,5 +285,5 @@ def test_c2_partial_and_transient_errors(tmp_path, monkeypatch):
     with updater.collect_issues() as issues:
         assert updater.update_ips() == "partial"
     assert issues == ["C2 (two)"]
-    assert calls == ["one", "one", "two", "two"]
+    assert calls == ["one", "one", "two", "two", "two"]
     assert "9.9.9.9" in (tmp_path / "one.txt").read_text()

@@ -21,7 +21,34 @@ import traceback
 from diag.log import get
 import datadirs
 
+from diag import events
+
 log = get("crash")
+screen = "home"
+
+
+def freeze_fields(seconds, frame=None):
+    """Только счётчики GUI и известные категории. Qt из потока сторожа не вызываем."""
+    import psutil
+    from diag import features
+    level = "critical" if seconds >= 15 else "serious" if seconds >= 5 else "warning" if seconds >= 2 else "delay"
+    data = {"duration_ms": int(seconds * 1000), "severity": level, "screen": screen}
+    if frame:
+        data["line"] = frame.f_lineno
+    try:
+        # Не ждать блокировки главного потока при зависании.
+        active = tuple(features._active)
+        if active:
+            feature = active[-1].feature.split(".")[0]
+            data["operation"] = {"db": "update", "tools": "tool", "net": "network"}.get(feature, feature)
+        proc = psutil.Process()
+        data["ram_mb"] = proc.memory_info().rss // 1048576
+        data["cpu"] = min(100, int(proc.cpu_percent(0.05) / (os.cpu_count() or 1)))
+    except (OSError, psutil.Error, RuntimeError, IndexError):
+        pass
+    return data
+
+
 SESSION = datadirs.LOGS / "session.json"
 CRASH_LOG = datadirs.LOGS / "crash.log"
 FREEZE_SEC = 0.5
@@ -61,8 +88,8 @@ def _excepthook(kind, value, tb):
     if issubclass(kind, KeyboardInterrupt):
         log.info("Получен KeyboardInterrupt: прерывание консолью/IDE, не доказанный краш GUI")
         return
-    log.critical("Необработанная ошибка: %s",
-                 "".join(traceback.format_exception(kind, value, tb)).rstrip())
+    log.critical("Необработанная ошибка", exc_info=(kind, value, tb),
+                 extra=events.extra("PROCESS_PYTHON_ERROR"))
     try:
         from diag import features
         features.on_exception(value)
@@ -74,8 +101,9 @@ def _thread_excepthook(args):
     if args.exc_type in (SystemExit, KeyboardInterrupt):
         return
     name = args.thread.name if args.thread else "?"
-    log.critical("Необработанная ошибка в потоке %s: %s", name, "".join(
-        traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)).rstrip())
+    log.critical("Необработанная ошибка в потоке %s", name,
+                 exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+                 extra=events.extra("PROCESS_PYTHON_ERROR"))
     try:
         from diag import features
         features.on_exception(args.exc_value)
@@ -104,7 +132,7 @@ def _check_previous_session() -> None:
     started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(old.get("started", 0)))
     if _closed_by_setup(float(old.get("started", 0) or 0)):
         log.info("Прошлый запуск (с %s, PID %s) закрыт установщиком или удалением программы",
-                 started, pid)
+                 started, pid, extra=events.extra("PROCESS_SETUP_EXIT"))
         return
     tail = ""
     try:
@@ -115,7 +143,8 @@ def _check_previous_session() -> None:
         pass
     log.error("Прошлый запуск (с %s, PID %s) завершился аварийно: не было обычного выхода "
               "(снятие задачи, сбой, выключение питания).%s", started, pid,
-              f"\nПоследнее из crash.log:\n{tail}" if "Fatal" in tail or "Error" in tail else "")
+              f"\nПоследнее из crash.log:\n{tail}" if "Fatal" in tail or "Error" in tail else "",
+              extra=events.extra("PROCESS_UNEXPECTED_EXIT"))
 
 
 def _closed_by_setup(started: float) -> bool:
@@ -156,7 +185,7 @@ def begin_exit() -> None:
 
 def mark_clean_exit() -> None:
     took = f" (остановка заняла {time.monotonic() - _exit_started:.1f} с)" if _exit_started else ""
-    log.info("Обычный выход из программы%s", took)
+    log.info("Обычный выход из программы%s", took, extra=events.extra("PROCESS_EXIT"))
     try:
         # Сначала durable clean marker; если unlink не удался, сторож всё равно видит штатный выход.
         data = json.loads(SESSION.read_text(encoding="utf-8"))
@@ -203,11 +232,13 @@ class FreezeWatch:
                 frame = sys._current_frames().get(self._main)
                 stack = "".join(traceback.format_stack(frame, limit=12)) if frame else ""
                 log.warning("Интерфейс не отвечает %.1f с, главный поток сейчас здесь:\n%s",
-                            lag, stack.rstrip())
-                reported = time.monotonic()
+                            lag, stack.rstrip(), extra=events.extra("GUI_FREEZE", **freeze_fields(lag, frame)))
+                reported = now - lag
+                del frame
             elif lag <= FREEZE_SEC and reported:
-                total = time.monotonic() - reported + FREEZE_SEC
-                log.warning("Интерфейс снова отвечает (зависание ~%.1f с)", total)
+                total = now - reported
+                log.warning("Интерфейс снова отвечает (зависание ~%.1f с)", total,
+                            extra=events.extra("GUI_RECOVERED", **freeze_fields(total)))
                 reported = 0.0
 
 

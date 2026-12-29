@@ -101,6 +101,7 @@ DEFAULTS = {
     "process/interval": 2,          # обновление диспетчера процессов, сек
     "stats/last_scan": "",
     "db/last_update": 0.0,          # время последнего обновления баз (секунды с 1970 года)
+    "db/sources": "",
     "db/partial": 0.0,              # когда обновилась только часть источников
     "update/last_check": 0.0,       # последняя проверка выпуска программы (updatecheck.py)
     "update/skipped": "",           # версия, которую пользователь решил пропустить
@@ -292,7 +293,7 @@ def set_(key: str, value) -> None:
     store().setValue(key, value)
 
 
-KEEP_ON_RESET = ("stats/last_scan", "db/last_update", "db/partial", "schedule/last_run", "advanced/warned",
+KEEP_ON_RESET = ("stats/last_scan", "db/last_update", "db/partial", "db/sources", "schedule/last_run", "advanced/warned",
                  "privacy/eula_revision", "privacy/essential_since", "privacy/essential_disabled")
 
 

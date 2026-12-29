@@ -174,3 +174,30 @@ def test_explicit_and_system_caption_colors():
         expected = tuple(int.from_bytes(bytes.fromhex(c[1:]), "little") for c in (spec.window, spec.text))
         assert theme._caption_colors(name) == expected
     assert theme._caption_colors("system") == (0xFFFFFFFF, 0xFFFFFFFF)
+
+
+def test_missing_sources_and_offline_controls(qapp, monkeypatch):
+    from unittest.mock import Mock
+    from diag import core_status
+    from ui.diagnostic_status import DiagnosticStatus
+
+    monkeypatch.setattr(core_status, "inspect_async", Mock())
+    window = Mock(service=None, _backend_offline=True)
+    view = DiagnosticStatus(window)
+    sources = {"feeds": {"virusshare": {"result": "partial", "reason": "timeout", "items": 32, "total": 50}}}
+    try:
+        view.display(sources, False, True)
+        view.toggle.click()
+        assert not view.resume.isEnabled() and not view.update_all.isEnabled()
+        assert view.table.item(0, 2).text() == "32/50" and "Таймаут" in view.table.item(0, 4).text()
+        view.reconnect.click()
+        window._backend_link.probe.assert_called_once()
+        window._backend_offline = False
+        view.display(sources, False, False)
+        view.resume.click()
+        window.update_databases_manual.assert_called_once_with(True)
+        view.display({}, False, False)
+        assert not view.resume.isEnabled() and view.table.item(0, 4).text() == "—"
+    finally:
+        view.close()
+        view.deleteLater()

@@ -163,16 +163,28 @@ def _note(text: str) -> None:
         pass
 
 
+_exit_code = None
+
+
 def _wait(pid: int) -> bool:
+    global _exit_code
+    _exit_code = None
     k32 = ctypes.windll.kernel32
     k32.OpenProcess.restype = ctypes.c_void_p
-    handle = k32.OpenProcess(SYNCHRONIZE, False, pid)
+    handle = k32.OpenProcess(SYNCHRONIZE | 0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        handle = k32.OpenProcess(SYNCHRONIZE, False, pid)
     if not handle:
         # Отказ в доступе не означает смерть процесса: не показываем ложный crash-report.
         import psutil
         return not psutil.pid_exists(pid)
     try:
-        return k32.WaitForSingleObject(ctypes.c_void_p(handle), 0xFFFFFFFF) == 0
+        if k32.WaitForSingleObject(ctypes.c_void_p(handle), 0xFFFFFFFF) != 0:
+            return False
+        code = ctypes.c_uint32()
+        if k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)):
+            _exit_code = code.value
+        return True
     finally:
         k32.CloseHandle(ctypes.c_void_p(handle))
 
@@ -248,6 +260,8 @@ def watch(pid: int, restart: bool = True, recover: bool = True) -> None:
         return
     if _forbidden() or _installer_running():
         return  # установку/удаление не выдаём за сбой
+    if _exit_code is not None:
+        _note(f"PID={pid} exit={_exit_code}")
     _offer_crash_report(pid)  # до длительного возврата сети и до возможного перезапуска
     try:  # сначала сеть: без этого интернет перекрыт, пока программу не запустят вручную
         done = recover_network() if recover else []

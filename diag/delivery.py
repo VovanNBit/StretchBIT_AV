@@ -16,6 +16,8 @@ from diag import consent, edition, install_key, release, support, transport
 from service.secretstore import crypt
 from ui import settings as cfg
 
+from diag import events as diagnostics
+
 INTERVAL = 24 * 60 * 60
 MANUAL_INTERVAL = 15 * 60
 MAX_AGE = 7 * 86400
@@ -69,7 +71,7 @@ def _read(name):
     privatefiles._check_path(path)
     if not path.exists():
         return {}
-    if path.stat().st_size > 2 * MAX_PACKET:
+    if path.stat().st_size > 4 * MAX_PACKET:
         raise ValueError("Размер очереди")
     value = json.loads(crypt(path.read_bytes(), False, purpose_name=_purpose(name)))
     if not isinstance(value, dict):
@@ -79,7 +81,7 @@ def _read(name):
 
 def _save(name, data, *, create_only=False):
     raw = json.dumps(data, separators=(",", ":")).encode()
-    if len(raw) > 2 * MAX_PACKET - 4096:
+    if len(raw) > 4 * MAX_PACKET - 4096:
         raise ValueError("Превышен лимит очереди")
     privatefiles.write_bytes(_path(name), crypt(raw, True, purpose_name=_purpose(name)), create_only=create_only)
 
@@ -122,17 +124,33 @@ def queue_crash(pid: int):
     now = int(time.time())
     frames = support.crash_frames([datadirs.LOGS], pid=pid)
     rows = [e for e in support.records(datadirs.LOGS, "essential") if now - 600 <= e["time"] <= now]
-    packet = _packet("crash", rows[-300:], (consent.revision(), now), now, frames)
+    exit_info = diagnostics.exit_event(datadirs.LOGS / "crash.log", pid, now)
+    if exit_info:
+        rows.insert(0, exit_info)
+    packet = _packet("crash", diagnostics.partition(rows)[0], (consent.revision(), now), now, frames)
     _save("crash", packet, create_only=True)
 
 
-def _batch(kind, grant, since, now):
+def _batch(kind, grant, since, now, pending=()):
     # Только журнал этого пользователя. Не читать каталоги SYSTEM и прошлые профили.
     rows = [e for e in support.records(datadirs.LOGS, kind)
             if since <= e["time"] < now and (kind != "extra" or e["level"] not in ("ERROR", "CRITICAL"))]
-    if not rows:
+    # Отложенные события принадлежат тому же согласию и категории. Не дублируем хвост журнала.
+    retained = [row for row in pending if max(grant[1], now - MAX_AGE) <= row["time"] < since]
+    if not rows and not retained:
         return {}
-    return _packet(kind, rows[-300:], grant, now)
+    selected, tail = diagnostics.partition(retained + rows)
+    packet = _packet(kind, selected, grant, now)
+    # Ограниченная зашифрованная очередь. Сначала сохраняем ошибки и предупреждения.
+    if tail:
+        budget = 2 * MAX_PACKET
+        packet["pending"] = []
+        for row in tail:
+            budget -= len(json.dumps(row)) + 1
+            if budget < 0:
+                break
+            packet["pending"].append(row)
+    return packet
 
 
 def _eligible(kind, packet):
@@ -225,7 +243,8 @@ def _deliver(kind, packet, now, stopped, verified):
     if kind == "crash":
         _drop(kind)
     else:
-        _save(kind, {"grant": packet["grant"], "until": packet["until"], "next": int(time.time()) + INTERVAL})
+        _save(kind, {"grant": packet["grant"], "until": packet["until"],
+                     "pending": packet.get("pending", []), "next": int(time.time()) + INTERVAL})
     return outcome
 
 
@@ -281,7 +300,7 @@ def process(stopped=lambda: False, *, manual=False):
                     continue
                 grant = active[kind]
                 since = max(grant[1], packet.get("until", 0), now - MAX_AGE)
-                packet = _batch(kind, grant, since, now)
+                packet = _batch(kind, grant, since, now, packet.get("pending", ()))
                 if not packet or not _eligible(kind, packet):
                     continue
                 _save(kind, packet)

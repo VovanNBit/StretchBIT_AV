@@ -167,6 +167,15 @@ class DashboardPage(_UiPage):
         self._db_timer = QTimer(self)
         self._db_timer.setInterval(450)
         self._db_timer.timeout.connect(self._tick_db_dots)
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setInterval(1000)
+        self._retry_timer.timeout.connect(self._tick_retry)
+
+    def _tick_retry(self):
+        from ui.diagnostic_status import remaining
+        left = remaining(self._retry_data)
+        suffix = "Повтор через " + left if left != "00:00:00" else "Ожидается повтор"
+        self.labels["databases"].setText(self._retry_text + suffix)
 
     def _tick_db_dots(self) -> None:
         self._db_dots = self._db_dots % 3 + 1
@@ -209,6 +218,11 @@ class DashboardPage(_UiPage):
         updating = bool(info.get("db_updating"))
         self._show_db_updating(updating, info.get("db_progress") or 0.0)
         offline = info.get("backend_offline", False)
+        import feedstate
+        self._retry_timer.stop()
+        data = info.get("db_sources", {})
+        pending = feedstate.pending(data)
+        self.btn_update.setText("Докачать" if pending else "Обновить")
         self.btn_update.setEnabled(not updating and not offline)
         self.btn_update.setToolTip("Дождитесь подключения ядра" if offline else "")
         issues = info.get("db_issues")
@@ -234,6 +248,20 @@ class DashboardPage(_UiPage):
                 cards.tone(self.labels["protection"], "warn")
             self.labels["databases"].setText("Ожидание подключения ядра")
             fresh.setText("")
+        elif pending and not updating:
+            vs = data["feeds"].get("virusshare", {})
+            detail = f"Не обновились источники · {len(pending)}. "
+            if "virusshare" in pending and vs.get("total"):
+                detail += f"VirusShare · {vs['items']}/{vs['total']}. "
+            fresh.setText("Частично" if partial else "Ошибка")
+            self._retry_text, self._retry_data = detail, data
+            self._tick_retry()
+            self._retry_timer.start()
+            if info["protection"]:
+                self.hero.set_state("Базы требуют обновления", "Некоторые источники недоступны. "
+                                    "Сохранённые данные используются до докачки.", "warn", "warning")
+            else:
+                self.hero.set_state("Защита выключена", "Файловая защита отключена.", "bad", "warning")
         elif not info["protection"]:
             self.hero.set_state("Защита выключена", "Новые и изменённые файлы не проверяются. "
                                 "Включите защиту для автоматической проверки.", "bad", "warning")
@@ -916,6 +944,9 @@ class DebugPage(_UiPage):
         self.feed_hint.setWordWrap(True)
         self.feed_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.feed_schedule = self.feed_hint.text()
+        from ui.diagnostic_status import DiagnosticStatus
+        self.diagnostic = DiagnosticStatus(window)
+        child(self.ui, QFrame, "cardDatabases").layout().addWidget(self.diagnostic)
         self.lbl_password = child(self.ui, QLabel, "lblPasswordState")
         self.btn_set_password = child(self.ui, QPushButton, "btnSetPassword")
         self.btn_remove_password = child(self.ui, QPushButton, "btnRemovePassword")

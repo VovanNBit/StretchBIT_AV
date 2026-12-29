@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import threading
+import feedstate
 import time
 import uuid
 from collections import deque
@@ -248,6 +249,7 @@ class ServiceCore:
                 "lock_protection": bool(data.get("lock_protection", False)),
                 "db_last_update": float(data.get("db_last_update", 0.0) or 0.0),
                 "db_partial": float(data.get("db_partial", 0.0) or 0.0),
+                "db_sources": feedstate.clean(data.get("db_sources")),
                 "db_issues": [v[:80] for v in data["db_issues"][:24] if isinstance(v, str)]
                 if isinstance(data.get("db_issues"), list) else [],
                 "db_incomplete": bool(data.get("db_incomplete", data.get("db_partial") and
@@ -317,11 +319,15 @@ class ServiceCore:
             # 14.11.2026) — повторить вскоре, а не через 15 минут
             failed = failed + 1 if result is False else 0
             retry = result is False and failed <= self.DB_RETRIES
-            self._db_stop.wait(self.DB_RETRY if retry else self.DB_CHECK_INTERVAL)
+            delay = self.DB_RETRY if retry else self.DB_CHECK_INTERVAL
+            sources = self.config.get("db_sources", {})
+            if feedstate.pending(sources):
+                delay = min(delay, max(5, sources["next"] - time.time()))
+            self._db_stop.wait(delay)
 
-    def update_bases_if_due(self, now: float | None = None, force: bool = False) -> bool | None:
+    def update_bases_if_due(self, now: float | None = None, force: bool = False, missing=False) -> bool | None:
         """Одна проверка: прошли UPDATE_INTERVAL (12 ч) — обновить базы; если часть
-        источников не ответила — докачать через RETRY_INTERVAL (4 ч). force — по кнопке
+        источников не ответила — повторять через 15, 30, 60 и 240 минут. force — по кнопке
         «Обновить», не дожидаясь расписания. None — не пора, нет прав или уже идёт другое
         обновление; True/False — удалось ли (событие «db» уходит окнам)."""
         import updater
@@ -331,6 +337,12 @@ class ServiceCore:
         if not self._db_lock.acquire(blocking=False):  # фон или кнопка уже обновляют
             return None
         try:
+            sources = self.config.get("db_sources", {})
+            retry_due = feedstate.due(sources, now)
+            if not force and retry_due is False:
+                return None
+            if missing or (not force and retry_due):
+                return self._run_update(now, missing=True)
             if force or self._update_due(now):
                 return self._run_update(now)  # LOLDrivers уже входит в полное обновление
             if not updater.drivers_need_refresh():
@@ -355,7 +367,7 @@ class ServiceCore:
         return updater.needs_update(self.config.get("db_last_update", 0.0), now,
                                     partial=self.config.get("db_partial", 0.0))
 
-    def _run_update(self, now: float) -> bool:
+    def _run_update(self, now: float, missing=False) -> bool:
         import contextlib
         import io
 
@@ -365,8 +377,17 @@ class ServiceCore:
         output = io.StringIO()
         self._db_progress = 0.0   # окна показывают шкалу (op_status, события db_progress)
         self.emit("db", "start")
+        previous = self.config.get("db_sources", {})
+        sources = feedstate.clean(previous)
+        issues = []
+
+        def notify(data):
+            self.emit("feed_trace", data=data)
+            log = self.log.info if data.get("result") == "ok" else self.log.warning
+            log("Источник: %s", data)
         try:
-            with contextlib.redirect_stdout(output), updater.collect_issues() as issues:
+            with contextlib.redirect_stdout(output), updater.collect_issues() as issues, \
+                    feedstate.run(previous, missing, notify) as sources:
                 ok = updater.update_all(progress=self._log_db_step,
                                         fraction=self._report_db_progress)
         except Exception:  # noqa: BLE001 — сбой обновления не должен остановить службу
@@ -374,27 +395,29 @@ class ServiceCore:
             self.log.exception("Базы: автообновление упало")
         finally:
             self._db_progress = None
+        feedstate.complete(sources, ok)
         for line in output.getvalue().splitlines():   # раньше — только в service-stdout.log
             if line.strip():
                 self.log.info("Базы: %s", line.strip()[:300])
         if ok is False:
-            self.log.warning("Базы: автообновление не удалось — ни один источник не ответил "
-                             "(причины — строками выше)")
+            self.log.warning("Базы: не удалось обновить выбранные источники (причины выше)")
             with self._lock:
+                self.config["db_sources"] = sources
                 self.config["db_issues"] = issues
                 self.config["db_partial"] = now   # не долбить чаще RETRY_INTERVAL
                 self._save_config()
-            self.emit("db", "fail", data={"issues": issues})
+            self.emit("db", "fail", data={"issues": issues, "sources": sources})
             return False
         with self._lock:
+            self.config["db_sources"] = sources
             self.config["db_issues"] = issues
             self.config["db_last_update"] = now
             self.config["db_partial"] = 0.0 if ok is True else now
             self.config["db_incomplete"] = ok == "partial"
             self._save_config()
         if ok == "partial":
-            self.log.warning("Базы: часть источников не ответила — докачаю через %d ч",
-                             updater.RETRY_INTERVAL // 3600)
+            self.log.warning("Базы: часть источников не ответила. Повтор через %d мин",
+                             (sources["next"] - sources["last"]) // 60)
         try:
             from analyzer.folderview import reset_bases
             from processmanager.memscan import reset_cache
@@ -409,7 +432,8 @@ class ServiceCore:
             if self._monitor is not None:
                 self._monitor.reload_bases()
         self.log.info("Базы обновлены" if ok is True else "Базы обновлены частично")
-        self.emit("db", "ok", data={"last_update": now, "partial": ok == "partial", "issues": issues})
+        self.emit("db", "ok", data={"last_update": now, "partial": ok == "partial",
+                                         "issues": issues, "sources": sources})
         return True
 
     def _report_db_progress(self, value: float) -> None:
@@ -610,6 +634,7 @@ class ServiceCore:
                     "seq": self._seq, "db_last_update": self.config["db_last_update"],
                     "db_partial": self.config["db_incomplete"],
                     "db_issues": self.config["db_issues"],
+                    "db_sources": self.config.get("db_sources", {}),
                     "db_progress": self._db_progress}
 
     def op_events(self, client, args):
@@ -673,7 +698,8 @@ class ServiceCore:
     def op_bases_update(self, client, args):
         """Кнопка «Обновить» в окне: обновить базы сейчас (в фоне, не блокируя канал).
         Ход и итог уходят окнам обычными событиями «db» / «db_progress»."""
-        threading.Thread(target=self.update_bases_if_due, kwargs={"force": True},
+        threading.Thread(target=self.update_bases_if_due,
+                         kwargs={"force": True, "missing": args.get("missing") is True},
                          daemon=True, name="svc-dbupdate-manual").start()
         return True
 

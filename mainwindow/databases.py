@@ -1,6 +1,7 @@
 """Базы и события работы: обновление баз, счётчики, запись о запуске. Часть главного окна: методы
 MainWindow (gui.py)."""
 import threading
+import feedstate
 import time
 
 from PySide6.QtCore import QTimer, QUrl
@@ -90,7 +91,7 @@ class DatabasesMixin:
         if appinfo.RELEASES_URL:
             QDesktopServices.openUrl(QUrl(appinfo.RELEASES_URL))
 
-    def update_databases_manual(self):
+    def update_databases_manual(self, missing=False):
         """Кнопка «Обновить» на главной: обновить базы сейчас. Со службой просим её (окно без
         прав не пишет в папку баз), без службы — качаем сами."""
         if getattr(self, "_backend_offline", False):
@@ -99,7 +100,7 @@ class DatabasesMixin:
         if self.service is not None:
             from service.client import ServiceError
             try:
-                self.service.call("bases.update")
+                self.service.call("bases.update", missing=bool(missing))
                 self.add_event("Запрошено обновление баз (служба)")
             except ServiceError as e:
                 self.statusBar().showMessage(f"Служба не начала обновление: {e}", 12000)
@@ -109,11 +110,11 @@ class DatabasesMixin:
                            "(папка баз закрыта от записи)", "warning")
             self.statusBar().showMessage("Обновление баз требует прав администратора", 8000)
             return
-        self.update_databases(silent=False)
+        self.update_databases(silent=False, missing=missing)
 
     def start_auto_update(self):
-        """Автообновление баз: при запуске и затем каждые полчаса проверяется, прошли ли
-        12 часов с последнего обновления (см. updater.update_due). Там же каждые 5 минут —
+        """Автообновление баз: при запуске и затем каждую минуту проверяется, прошли ли
+        12 часов с последнего обновления или срок докачки. Там же каждые 5 минут —
         новый выпуск программы (updatecheck.py)."""
         self.auto_update_timer.start()
         QTimer.singleShot(5000, self.auto_update_check)  # окно успевает открыться
@@ -213,7 +214,10 @@ class DatabasesMixin:
             return  # базы обновляет служба (service/core.py): окно без прав — не может
         if self._updating:
             return
-        full = updater.needs_update(cfg.get("db/last_update"), partial=cfg.get("db/partial"))
+        retry = feedstate.due(getattr(self, "_db_sources", {}), time.time())
+        if retry is False:
+            return
+        full = retry or updater.needs_update(cfg.get("db/last_update"), partial=cfg.get("db/partial"))
         if not full and not updater.drivers_need_refresh():
             return
         if not updater.can_update():
@@ -222,9 +226,9 @@ class DatabasesMixin:
                 self.add_event("Базы не обновлены: программа запущена без прав "
                                "администратора (папка баз закрыта от записи)", "warning")
             return
-        self.update_databases(silent=True, drivers_only=not full)
+        self.update_databases(silent=True, drivers_only=not full, missing=bool(retry))
 
-    def update_databases(self, silent: bool = True, *, drivers_only=False):
+    def update_databases(self, silent: bool = True, *, drivers_only=False, missing=False):
         """Обновляет базы в фоне; silent подавляет сообщения об успешном автообновлении."""
         if getattr(self, "_service_handoff", False):
             return
@@ -232,6 +236,7 @@ class DatabasesMixin:
             return
         self._updating = True
         self._drivers_only = drivers_only
+        self._db_missing = missing
         self._db_fraction = 0.0
         features.begin("db.update")
         self._update_silent = silent
@@ -251,8 +256,10 @@ class DatabasesMixin:
                 if getattr(self, "_drivers_only", False):
                     ok = updater.update_drivers()
                 else:
-                    ok = updater.update_all(progress=self.update_progress.emit,
-                                            fraction=self.update_fraction.emit)
+                    with feedstate.run(getattr(self, "_db_sources", {}), getattr(self, "_db_missing", False)) as data:
+                        ok = updater.update_all(progress=self.update_progress.emit,
+                                                fraction=self.update_fraction.emit)
+                    self._db_sources = feedstate.complete(data, ok)
         except Exception as e:
             buffer.write(f"Ошибка: {e}\n")
         if not getattr(self, "_drivers_only", False):
@@ -277,6 +284,10 @@ class DatabasesMixin:
             self._drivers_only = False
             message = "База LOLDrivers обновлена" if ok else "Обновление LOLDrivers отложено"
         else:
+            if getattr(self, "_db_sources", None):
+                import json
+                cfg.set_("db/sources", json.dumps(self._db_sources))
+                feedstate.report(self._db_sources)
             if ok:
                 now = time.time()
                 cfg.set_("db/last_update", now)
@@ -300,11 +311,11 @@ class DatabasesMixin:
             self.add_event(message, "warning" if partial else "info")
             self._update_retries = 0
         else:
-            # частый случай — сеть перестраивается: обновление при запуске совпало с
-            # подключением VPN (sing-box, WSAEACCES 10013 в журнале 11.11.2026); повтор через
-            # 3 минуты, трижды, дальше — обычная проверка раз в полчаса
+            if feedstate.pending(getattr(self, "_db_sources", {})):
+                self.add_event(message, "warning")
+            # Для прежнего формата без расписания повторяем через три минуты.
             self._update_retries = getattr(self, "_update_retries", 0) + 1
-            if self._update_retries <= 3:
+            if self._update_retries <= 3 and not feedstate.pending(getattr(self, "_db_sources", {})):
                 QTimer.singleShot(3 * 60 * 1000, self.auto_update_check)
         if not silent or ok is not True:
             self.statusBar().showMessage(message, 8000)

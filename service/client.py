@@ -24,6 +24,10 @@ class ServiceError(OSError):
 class ServiceUnavailable(ServiceError):
     """Службы нет, канал занят чужим процессом или связь оборвалась."""
 
+    def __init__(self, message="", reason="timeout"):
+        super().__init__(message)
+        self.reason = reason
+
 
 class Refused(PermissionError):
     """Служба отказала: операция ослабляет защиту, а она запрещена (lock_protection)."""
@@ -90,7 +94,8 @@ class ServiceClient:
                 break
             err = winapi.last_error()
             if err != winapi.ERROR_PIPE_BUSY or time.monotonic() >= deadline:
-                raise ServiceUnavailable(f"нет связи со службой ({err})")
+                raise ServiceUnavailable(f"нет связи со службой ({err})",
+                                         {2: "missing", 5: "access", 231: "busy"}.get(err, "unknown"))
             k.WaitNamedPipeW(self.name, 200)
         import ctypes
         from ctypes import wintypes
@@ -99,10 +104,10 @@ class ServiceClient:
         pid = winapi.server_pid(h)
         if not pid or not self.verify_server(pid):
             winapi.close(h)
-            raise ServiceUnavailable(f"канал {self.name} создан не службой (PID {pid})")
+            raise ServiceUnavailable(f"канал {self.name} создан не службой (PID {pid})", "identity")
         if self.name.startswith(r"\\.\pipe\sbit-archive-") and winapi.handle_owner_sid(h) != "S-1-5-18":
             winapi.close(h)
-            raise ServiceUnavailable("Архивный launcher не принадлежит SYSTEM")
+            raise ServiceUnavailable("Архивный launcher не принадлежит SYSTEM", "identity")
         import ownproc
         ownproc.remember(pid)  # Только после проверки сервера; его память содержит наши YARA-базы.
         self._h = h
@@ -239,14 +244,16 @@ def _ready_client(client, wait=10.0):
     deadline = time.monotonic() + wait
     while True:
         try:
-            client.call("hello", timeout=min(3.0, max(0.05, deadline - time.monotonic())),
+            hello = client.call("hello", timeout=min(3.0, max(0.05, deadline - time.monotonic())),
                         protocol=protocol.PROTOCOL)
+            from diag import core_status
+            core_status.connected(hello)
             return client
         except ServiceError as error:
             client.close()
             if time.monotonic() >= deadline:
-                from diag.log import get
-                get("service").warning("Ядро защиты недоступно: %s", error)
+                from diag import core_status
+                core_status.failed(getattr(error, "reason", "unknown"))
                 return None
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
@@ -259,6 +266,8 @@ def connect(verify_server=None) -> ServiceClient | None:
         import deployment
         if not deployment.installed_with_service():
             if not deployment.ready(pending=sys.argv[1:] == ["--archive-probe"]):
+                from diag import core_status
+                core_status.failed("identity")
                 return None
             import archive_runtime
             client = ServiceClient(deployment.pipe_name(), verify_server or archive_runtime.server_check)
@@ -269,12 +278,16 @@ def connect(verify_server=None) -> ServiceClient | None:
         from service import scm
         info = scm.query(protocol.service_name())
         if not info or info["state"] not in (scm.RUNNING, scm.START_PENDING):
+            from diag import core_status
+            core_status.failed("stopped" if info and not info.get("pid") else "unknown")
             return None
         if info["state"] == scm.START_PENDING:
             try:
                 scm.wait_running(protocol.service_name(), wait=15.0)
             except OSError as error:
                 from diag.log import get
+                from diag import core_status
+                core_status.failed("timeout")
                 get("service").warning("Ядро защиты не запустилось: %s", error)
                 return None
     client = ServiceClient(verify_server=verify_server)

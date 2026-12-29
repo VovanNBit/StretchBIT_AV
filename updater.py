@@ -36,6 +36,7 @@ import zipfile
 from pathlib import Path
 
 import appinfo
+import feedstate as fs
 
 BASE_DIR = Path(__file__).resolve().parent
 SIG_DIR = BASE_DIR / "signatures"
@@ -61,7 +62,7 @@ KEY_FILE = SIG_DIR / ".abusech_key"
 
 UPDATE_INTERVAL = 12 * 3600  # автообновление раз в 12 часов
 RETRY_INTERVAL = 4 * 3600    # часть источников не ответила — докачать через столько
-DOWNLOAD_TIMEOUT = 30        # с: таймаут сокета на одну загрузку (зависшее соединение)
+DOWNLOAD_TIMEOUT = 60        # с: таймаут сокета на одну загрузку (зависшее соединение)
 SHA256_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 MD5_LINE_RE = re.compile(rb"^[0-9a-fA-F]{32}$")
 MB_URL = "https://mb-api.abuse.ch/v2/files/exports/{key}/{name}"
@@ -137,7 +138,7 @@ def _retry_read(read):
     try:
         return read()
     except urllib.error.HTTPError as error:
-        if error.code not in (408, 500, 502, 503, 504):
+        if error.code not in (408, 500, 502, 503, 504) or (error.headers or {}).get("Retry-After"):
             raise
     except urllib.error.URLError as error:
         if not isinstance(error.reason, (ConnectionError, TimeoutError)):
@@ -157,7 +158,9 @@ def _read_limited(resp, limit: int) -> bytes:
     if len(raw) > limit:
         raise ValueError(f"ответ больше {limit // 2**20} МБ")
     if declared and declared.isdigit() and len(raw) < int(declared):
-        raise ConnectionError("неполный ответ сервера")
+        error = ConnectionError("неполный ответ сервера")
+        error.received, error.expected = len(raw), int(declared)
+        raise error
     return raw
 
 
@@ -208,28 +211,74 @@ def _verify_feeds_signature(data: dict) -> None:
         raise MirrorError("подпись манифеста баз не сошлась")
 
 
+def _validate_manifest(data):
+    if data.get("version") != MIRROR_MANIFEST_VERSION or not isinstance(
+            data.get("files"), dict):
+        raise MirrorError("незнакомый manifest.json")
+    _verify_feeds_signature(data)
+    age = time.time() - float(data.get("generated", 0))
+    if age < -300:
+        raise MirrorError("время манифеста баз находится в будущем")
+    if age > MIRROR_MAX_AGE:
+        raise MirrorError(f"зеркало не обновлялось {int(age // 86400)} дн.")
+
+
+def probe_sources():
+    """Проверка из GUI. Не трогает кэш обновления и не использует API-ключи."""
+    files = {}
+    try:
+        base = mirror_base()
+        data = json.loads(_download(base + "manifest.json", timeout=12, limit=1024 * 1024))
+        _validate_manifest(data)
+        files = data["files"]
+        yield "Манифест · подпись и срок проверены"
+    except Exception as error:
+        yield "Манифест · " + fs.REASONS[fs.error_kind(error)]
+    targets = [(fs.NAMES[k], url, b"PK") for k, (url, _) in RULE_SOURCES.items()]
+    targets.extend((fs.NAMES[Path(k).stem], url, b"") for k, (url, _) in C2_TEXT_FEEDS.items())
+    targets.extend([("JA3", SSLBL_JA3, b""), ("LOLDrivers", LOLDRIVERS_URL, b"")])
+    lists = sorted((k for k in files if re.fullmatch(r"virusshare_\d{5}", k)), reverse=True)[:50]
+    last = int(lists[0][-5:]) if lists else VIRUSSHARE_FIRST_GUESS
+    targets.append((f"VirusShare {last}", VIRUSSHARE_URL.format(n=last), b""))
+    for key in ["malwarebazaar", "threatfox", "urlhaus", "feodo", "sslbl", "ja3", *lists]:
+        item = files.get(key)
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]+-\d{12}\.[a-z0-9]+\.gz", name):
+            yield f"Зеркало · {key} · нет файла"
+            continue
+        targets.append(("Зеркало · " + key, base + name, b"\x1f\x8b"))
+    for title, url, prefix in targets:
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "StretchBIT-updater/1.0"})
+            with urllib.request.urlopen(request, timeout=12) as response:
+                sample = response.read(512)
+                if not sample or not sample.startswith(prefix) or sample.lstrip().lower().startswith(b"<"):
+                    raise ValueError()
+                yield f"{title} · HTTP {response.status}"
+        except Exception as error:
+            yield f"{title} · {fs.REASONS[fs.error_kind(error)]} {getattr(error, 'code', '')}"
+
+
 def _mirror_manifest() -> dict:
     if "data" in _manifest_cache:
         return _manifest_cache["data"]
     if "error" in _manifest_cache:
-        raise MirrorError(_manifest_cache["error"])
+        error = MirrorError(_manifest_cache["error"])
+        error.cached = True
+        error.feed_reason = _manifest_cache.get("reason")
+        raise error
     try:
         data = json.loads(_retry_read(lambda: _download(mirror_base() + "manifest.json", timeout=DOWNLOAD_TIMEOUT)))
-        if data.get("version") != MIRROR_MANIFEST_VERSION or not isinstance(
-                data.get("files"), dict):
-            raise MirrorError("незнакомый manifest.json")
-        _verify_feeds_signature(data)
-        age = time.time() - float(data.get("generated", 0))
-        if age < -300:
-            raise MirrorError("время манифеста баз находится в будущем")
-        if age > MIRROR_MAX_AGE:
-            raise MirrorError(f"зеркало не обновлялось {int(age // 86400)} дн.")
+        _validate_manifest(data)
     except MirrorError as e:
         _manifest_cache["error"] = str(e)
         raise
     except Exception as e:  # нет сети, 404 (выпуска ещё нет), битый JSON
         _manifest_cache["error"] = _error(e)
-        raise MirrorError(_manifest_cache["error"]) from e
+        error = MirrorError(_manifest_cache["error"])
+        error.cached = True
+        error.feed_reason = _manifest_cache["reason"] = fs.error_kind(e)
+        raise error from e
     _manifest_cache["data"] = data
     return data
 
@@ -264,24 +313,23 @@ def _fetch(kind: str, direct, check=None, prefer_direct: bool = False) -> tuple[
     если напрямую нельзя: нет ключа). check(raw) поднимает исключение на чужой ответ — тогда
     пробуется следующий путь. (данные, откуда). Ошибки прямого пути — только тип: в адресе
     MalwareBazaar и URLhaus ключ."""
-    ways = [("напрямую", direct), ("зеркало", lambda: mirror_file(kind))]
-    if not prefer_direct:
+    def validate(read):
+        raw = read()
+        if check:
+            check(raw)
+        return raw
+
+    ways = [("mirror", lambda: validate(lambda: mirror_file(kind)))]
+    if direct:
+        ways.append(("direct", partial(validate, direct)))
+    if prefer_direct:
         ways.reverse()
-    errors = []
-    for where, get in ways:
-        if get is None:
-            continue
-        try:
-            raw = get()
-            if check is not None:
-                check(raw)
-            return raw, where
-        except MirrorError as e:
-            errors.append(f"{where}: {e}")
-        except Exception as e:  # noqa: BLE001 — любой сбой пути: пробуем следующий
-            errors.append(f"{where}: {type(e).__name__}" if where == "напрямую"
-                          else f"{where}: {_error(e)}")
-    raise MirrorError("; ".join(errors) or "нет источника")
+    try:
+        raw, channel = fs.request(kind, ways)
+    except Exception as exc:
+        # Не раскрывать URL прямой загрузки с ключом.
+        raise MirrorError(str(exc) if isinstance(exc, MirrorError) else type(exc).__name__) from None
+    return raw, "зеркало" if channel == "mirror" else "напрямую"
 
 
 def _marker(text: str, where: int = 4096):
@@ -333,7 +381,10 @@ def update_hashes(export_name: str = "recent.csv") -> bool:
     key = _get_key()
     direct = (lambda: _download(MB_URL.format(key=key, name=export_name))) if key else None
     try:
-        raw, where = _fetch("malwarebazaar", direct, prefer_direct=bool(key))
+        def check(raw):
+            if not re.search(rb"(?im)^[^#\r\n]*?\b[a-f0-9]{64}\b", raw):
+                raise ValueError("список не содержит SHA-256")
+        raw, where = _fetch("malwarebazaar", direct, check, prefer_direct=bool(key))
     except MirrorError as e:  # ключ в сообщение не выводим: в адресе он есть, в тексте ошибки нет
         print(f"MalwareBazaar: не удалось скачать ({e})")
         return False
@@ -345,6 +396,7 @@ def update_hashes(export_name: str = "recent.csv") -> bool:
         if m:
             new.add(m.group(0).lower())
     added, total = _merge_hashes(FEEDS_DIR / "malwarebazaar.txt", "MalwareBazaar (abuse.ch)", new)
+    fs.note("malwarebazaar", items=total)
     print(f"MalwareBazaar ({where}): получено {len(new)}, новых {added}, всего {total}")
     return True
 
@@ -390,6 +442,7 @@ def update_threatfox() -> bool:
             if host:
                 domains[host] = today
     added, total = _merge_hashes(FEEDS_DIR / "threatfox.txt", "ThreatFox (abuse.ch)", hashes)
+    fs.note("threatfox", items=total)
     print(f"ThreatFox: хэшей новых {added}, всего {total}")
 
     # адреса C2 живут недолго: храним, пока их упоминали за последние C2_KEEP_DAYS дней
@@ -532,6 +585,10 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
         print(f"VirusShare: последний список не найден около {hint} — "
               "сайт сменил нумерацию или не отвечает; пробую зеркало")
         return _virusshare_from_mirror(files, progress, part)
+    return _load_lists(last, files, progress, part)
+
+
+def _load_lists(last, files, progress, part, mirror_lists=None):
     if progress:
         progress(f"VirusShare: последний список {last}")
     wanted = list(range(last, max(-1, last - files), -1))
@@ -539,7 +596,7 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
     have = _available_lists()
     missing = [n for n in wanted if n not in have]
     deadline = time.monotonic() + VIRUSSHARE_BUDGET
-    prefer_mirror = False
+    prefer_mirror = mirror_lists is not None
     loaded, failed = 0, 0
     for i, n in enumerate(missing, 1):
         if progress:
@@ -547,21 +604,25 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
         if part:
             part((i - 1) / len(missing))
         if time.monotonic() >= deadline:
+            fs.note("virusshare", reason="budget")
             print(f"VirusShare: не успел за {VIRUSSHARE_BUDGET // 60} мин — "
                   f"осталось {len(missing) - i + 1}, докачаю в следующий раз")
             break
-        # После первого тайм-аута не тратить весь бюджет на тот же недоступный сайт.
-        sources = ("зеркало", "сайт") if prefer_mirror else ("сайт", "зеркало")
-        for source in sources:
-            try:
-                raw = (mirror_file(f"virusshare_{n:05d}") if source == "зеркало"
-                       else _download(VIRUSSHARE_URL.format(n=n), timeout=DOWNLOAD_TIMEOUT))
-                data = _md5_list(raw)
-                prefer_mirror = source == "зеркало"
-                break
-            except Exception as error:
-                print(f"VirusShare {n:05d} ({source}): {_error(error)}")
-        else:
+        # Доверяем только номерам из проверенного манифеста или собственного поиска на сайте.
+        if mirror_lists is not None and n not in mirror_lists:
+            failed += 1
+            fs.note("virusshare", reason="missing")
+            continue
+        options = [("direct", lambda n=n: _md5_list(_download(VIRUSSHARE_URL.format(n=n),
+                                                               timeout=DOWNLOAD_TIMEOUT))),
+                   ("mirror", lambda n=n: _md5_list(mirror_file(f"virusshare_{n:05d}")))]
+        if prefer_mirror:
+            options.reverse()
+        try:
+            data, channel = fs.request("virusshare", options, number=n, deadline=deadline)
+            prefer_mirror = channel == "mirror"
+        except Exception as error:
+            print(f"VirusShare {n:05d}: {type(error).__name__}")
             failed += 1
             continue
         _write_atomic(FEEDS_DIR / f"virusshare_{n:05d}.md5.bin", data)
@@ -574,13 +635,14 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
             (FEEDS_DIR / f"virusshare_{n:05d}.md5.bin").unlink()
         except OSError:
             pass  # файл открыт сканером: удалится при следующем обновлении
-    _write_atomic(state_file, json.dumps({"last": last}))
+    _write_atomic(FEEDS_DIR / "virusshare.json", json.dumps({"last": last}))
     total = sum(p.stat().st_size // 16 for p in FEEDS_DIR.glob("virusshare_*.md5.bin"))
     if not missing:
         print(f"VirusShare: все списки на месте, MD5 всего {total}")
     else:
         print(f"VirusShare: списков скачано {loaded}"
               + (f", с ошибкой {failed}" if failed else "") + f", MD5 всего {total}")
+    fs.note("virusshare", items=len(present), total=len(wanted))
     if len(present) < len(wanted):
         _missing(f"VirusShare ({len(present)}/{len(wanted)})")
     return True if len(present) == len(wanted) else ("partial" if loaded else False)
@@ -593,42 +655,16 @@ def _virusshare_from_mirror(files: int, progress, part) -> bool | str:
     try:
         manifest = _mirror_manifest()
     except MirrorError as e:
+        fs.failure("virusshare", e)
         print(f"VirusShare: зеркало недоступно: {e}")
         return False
     lists = {int(m.group(1)): key for key in manifest["files"]
              if (m := re.match(r"virusshare_(\d+)$", key))}
     if not lists:
+        fs.note("virusshare", reason="missing")
         print("VirusShare: в зеркале нет списков (задание зеркала не скачало)")
         return False
-    last = max(lists)
-    wanted = list(range(last, max(-1, last - files), -1))
-    FEEDS_DIR.mkdir(parents=True, exist_ok=True)
-    have = _available_lists()
-    missing = [n for n in wanted if n not in have]
-    loaded, failed = 0, 0
-    for i, n in enumerate(missing, 1):
-        if progress:
-            progress(f"VirusShare (зеркало): список {i} из {len(missing)}")
-        if part:
-            part((i - 1) / len(missing))
-        try:
-            if n not in lists:
-                raise MirrorError("в зеркале отсутствует ожидаемый список")
-            raw = mirror_file(lists[n])
-            data = _md5_list(raw)
-        except Exception as e:
-            failed += 1
-            print(f"VirusShare (зеркало) {n:05d}: {_error(e)}")
-            continue
-        _write_atomic(FEEDS_DIR / f"virusshare_{n:05d}.md5.bin", data)
-        loaded += 1
-    _write_atomic(FEEDS_DIR / "virusshare.json", json.dumps({"last": last}))
-    total = sum(p.stat().st_size // 16 for p in FEEDS_DIR.glob("virusshare_*.md5.bin"))
-    print(f"VirusShare (зеркало): списков скачано {loaded}"
-          + (f", с ошибкой {failed}" if failed else "") + f", MD5 всего {total}")
-    if failed:
-        _missing(f"VirusShare ({len(wanted) - failed}/{len(wanted)})")
-    return True if not failed else ("partial" if loaded else False)
+    return _load_lists(max(lists), files, progress, part, lists)
 
 
 # ---------- правила YARA ----------
@@ -744,10 +780,14 @@ def update_rules(part=None) -> bool | str:
     for index, (name, (url, inner)) in enumerate(RULE_SOURCES.items()):
         if part:
             part(index / len(RULE_SOURCES))
+        if not fs.wanted(name):
+            successes += 1
+            continue
+        fs.start(name)
         target = COMMUNITY_RULES_DIR / name
         try:
             known = etags.get(name, "") if _has_rules(target) else ""
-            data, etag = _retry_read(partial(_download_changed, url, known))
+            (data, etag), _ = fs.request(name, [("direct", partial(_download_changed, url, known))])
             if data is None:
                 if not known:
                     raise ValueError("нет локальных правил для ответа 304")
@@ -758,8 +798,12 @@ def update_rules(part=None) -> bool | str:
                 if etag:
                     etags[name] = etag
                 print(f"Правила {name}: файлов {count}")
+            fs.finish(name, True, items=count if data is not None else sum(1 for _ in target.glob("*.yar*")))
             successes += 1
         except Exception as error:
+            if isinstance(error, (ValueError, zipfile.BadZipFile)):
+                fs.note(name, reason="invalid")
+            fs.failure(name, error)
             _missing(f"YARA ({name})")
             print(f"Правила {name}: не удалось обновить: {_error(error)}")
     try:
@@ -787,7 +831,7 @@ def _update_ip_feed(filename, url, marker):
     if kind:
         raw, _ = _fetch(kind, lambda: _download(url), _marker(marker, 1 << 20))
     else:
-        raw = _download(url)
+        raw, _ = fs.request(Path(filename).stem, [("direct", partial(_download, url))])
     text = raw.decode("utf-8", errors="ignore")
     if marker not in text:
         raise ValueError("неожиданный ответ сервера")
@@ -799,16 +843,23 @@ def _update_ip_feed(filename, url, marker):
             if ip:
                 ips.add(ip)
     _write_atomic(NETFEEDS_DIR / filename, f"# {url}\n" + "\n".join(sorted(ips)) + "\n")
+    fs.finish(Path(filename).stem, True, items=len(ips))
     print(f"C2 {filename}: адресов {len(ips)}")
 
 
 def update_ips() -> bool | str:
     successes = 0
     for filename, (url, marker) in C2_TEXT_FEEDS.items():
+        name = Path(filename).stem
+        if not fs.wanted(name):
+            successes += 1
+            continue
+        fs.start(name)
         try:
-            _retry_read(partial(_update_ip_feed, filename, url, marker))
+            _update_ip_feed(filename, url, marker)
             successes += 1
         except Exception as error:
+            fs.failure(name, error)
             _missing(f"C2 ({Path(filename).stem})")
             print(f"C2 {filename}: не удалось обновить: {_error(error)}")
     return _group_result(successes, len(C2_TEXT_FEEDS))
@@ -820,45 +871,57 @@ def update_domains() -> bool | str:
     SSLBL: отпечатки JA3 вредоносных TLS-клиентов (зеркало, затем напрямую)."""
     successes = 0
     key = _get_key()
-    direct = (lambda: _download(URLHAUS_EXPORT.format(key=key), timeout=DOWNLOAD_TIMEOUT)) if key else None
-    try:
-        raw, where = _fetch("urlhaus", direct, _marker("URLhaus", 500),
-                            prefer_direct=bool(key))
-    except MirrorError as e:  # ключ в адресе: в тексте ошибки только тип
-        _missing("URLhaus")
-        print(f"Домены URLhaus: не удалось скачать ({e})")
+    if not fs.wanted("urlhaus"):
+        successes += 1
     else:
+        fs.start("urlhaus")
+        direct = (lambda: _download(URLHAUS_EXPORT.format(key=key), timeout=DOWNLOAD_TIMEOUT)) if key else None
         try:
+            raw, where = _fetch("urlhaus", direct, _marker("URLhaus", 500),
+                                prefer_direct=bool(key))
+        except MirrorError as e:  # ключ в адресе: в тексте ошибки только тип
+            _missing("URLhaus")
+            print(f"Домены URLhaus: не удалось скачать ({e})")
+        else:
+            try:
+                text = raw.decode("utf-8", errors="ignore")
+                hosts = set()
+                rows = csv.reader(line for line in text.splitlines() if not line.startswith("#"))
+                for row in rows:  # id, dateadded, url, url_status, ...
+                    if len(row) > 2:
+                        host = _host(row[2])
+                        if host:
+                            hosts.add(host)
+                _write_atomic(DOMAINS_DIR / "urlhaus.txt",
+                              "# URLhaus (abuse.ch), домены из ссылок online\n"
+                              + "\n".join(sorted(hosts)) + "\n")
+                fs.finish("urlhaus", True, items=len(hosts))
+                print(f"Домены URLhaus ({where}): {len(hosts)}")
+                successes += 1
+            except Exception as e:
+                fs.failure("urlhaus", e)
+                _missing("URLhaus")
+                print(f"Домены URLhaus: не удалось разобрать: {type(e).__name__}")
+    if not fs.wanted("ja3"):
+        successes += 1
+    else:
+        fs.start("ja3")
+        try:
+            raw, _where = _fetch("ja3", lambda: _download(SSLBL_JA3), _marker("ja3_md5", 1 << 20))
             text = raw.decode("utf-8", errors="ignore")
-            hosts = set()
-            rows = csv.reader(line for line in text.splitlines() if not line.startswith("#"))
-            for row in rows:  # id, dateadded, url, url_status, ...
-                if len(row) > 2:
-                    host = _host(row[2])
-                    if host:
-                        hosts.add(host)
-            _write_atomic(DOMAINS_DIR / "urlhaus.txt",
-                          "# URLhaus (abuse.ch), домены из ссылок online\n"
-                          + "\n".join(sorted(hosts)) + "\n")
-            print(f"Домены URLhaus ({where}): {len(hosts)}")
+            rows = []
+            for line in text.splitlines():
+                parts = line.strip().split(",")
+                if len(parts) >= 4 and re.fullmatch(r"[0-9a-f]{32}", parts[0]):
+                    rows.append(f"{parts[0]}\t{parts[3].strip()}")
+            _write_atomic(JA3_DIR / "sslbl.txt", f"# {SSLBL_JA3}\n" + "\n".join(sorted(rows)) + "\n")
+            fs.finish("ja3", True, items=len(rows))
+            print(f"Отпечатки JA3 SSLBL: {len(rows)}")
             successes += 1
         except Exception as e:
-            _missing("URLhaus")
-            print(f"Домены URLhaus: не удалось разобрать: {type(e).__name__}")
-    try:
-        raw, _where = _fetch("ja3", lambda: _download(SSLBL_JA3), _marker("ja3_md5", 1 << 20))
-        text = raw.decode("utf-8", errors="ignore")
-        rows = []
-        for line in text.splitlines():
-            parts = line.strip().split(",")
-            if len(parts) >= 4 and re.fullmatch(r"[0-9a-f]{32}", parts[0]):
-                rows.append(f"{parts[0]}\t{parts[3].strip()}")
-        _write_atomic(JA3_DIR / "sslbl.txt", f"# {SSLBL_JA3}\n" + "\n".join(sorted(rows)) + "\n")
-        print(f"Отпечатки JA3 SSLBL: {len(rows)}")
-        successes += 1
-    except Exception as e:
-        _missing("SSLBL JA3")
-        print(f"Отпечатки JA3 SSLBL: не удалось скачать: {_error(e)}")
+            fs.failure("ja3", e)
+            _missing("SSLBL JA3")
+            print(f"Отпечатки JA3 SSLBL: не удалось скачать: {_error(e)}")
     return _group_result(successes, 2)
 
 
@@ -882,8 +945,11 @@ def update_drivers() -> bool:
     """LOLDrivers: уязвимые и вредоносные драйверы (без ключа) → feeds/loldrivers.tsv."""
     from scanner.drivers import convert_loldrivers
     try:
-        items = json.loads(_download(LOLDRIVERS_URL, timeout=DOWNLOAD_TIMEOUT))
+        read = partial(_download, LOLDRIVERS_URL, timeout=DOWNLOAD_TIMEOUT)
+        raw = fs.request("loldrivers", [("direct", read)])[0] if fs.tracking() else read()
+        items = json.loads(raw)
     except Exception as e:
+        fs.failure("loldrivers", e)
         print(f"LOLDrivers: не удалось скачать: {_error(e)}")
         return False
     text = convert_loldrivers(items) if isinstance(items, list) else ""
@@ -891,6 +957,7 @@ def update_drivers() -> bool:
         print("LOLDrivers: нет пригодных образцов, прежняя база сохранена")
         return False
     _write_atomic(FEEDS_DIR / "loldrivers.tsv", text)
+    fs.note("loldrivers", items=text.count(chr(10)) - 1)
     print(f"LOLDrivers: драйверов {len(items)}, образцов {text.count(chr(10)) - 1}")
     return True
 
@@ -898,7 +965,7 @@ def update_drivers() -> bool:
 # ---------- всё сразу ----------
 def update_all(progress=None, fraction=None):
     """Обновляет все базы. True — всё скачалось; "partial" — часть источников не ответила
-    (докачиваем через RETRY_INTERVAL); False — не ответил ни один (нет сети).
+    (интервалы докачки в feedstate); False — не ответил ни один (нет сети).
     progress(текст) — что делается; fraction(доля 0..1) — для шкалы на главной: шаги с
     весами по объёму при первом скачивании (VirusShare — ~110 МБ, правила — десятки МБ),
     внутри правил и VirusShare — по архивам и спискам."""
@@ -921,7 +988,15 @@ def update_all(progress=None, fraction=None):
     total = float(sum(weight for _t, _s, weight in steps))
     ok = False
     failed = False
-    for title, step, weight in steps:
+    groups = [tuple(Path(k).stem for k in C2_TEXT_FEEDS), ("urlhaus", "ja3"), tuple(RULE_SOURCES),
+              ("loldrivers",), ("malwarebazaar",), ("threatfox",), ("virusshare",)]
+    for (title, step, weight), group in zip(steps, groups, strict=True):
+        targets = [name for name in group if fs.wanted(name)]
+        if not targets:
+            done[0] += weight
+            continue
+        for name in targets:
+            fs.start(name)
         if progress:
             progress(f"Обновляю: {title}...")
         part(weight)(0.0)
@@ -931,7 +1006,13 @@ def update_all(progress=None, fraction=None):
             step_ok = step(part(weight))
         except Exception as e:  # сбой одного источника не мешает остальным
             step_ok = False
+            for name in targets:
+                fs.failure(name, e)
             print(f"{title}: ошибка {_error(e)}")
+        if len(group) == 1:
+            if not step_ok:
+                fs.failure(group[0], None)
+            fs.finish(group[0], step_ok)
         ok = step_ok or ok
         if step_ok is not True and issues is not None and len(issues) == before:
             _missing(title)

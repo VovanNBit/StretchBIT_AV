@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import appinfo
+from diag import events as diagnostics
 import datadirs
 
 REPORTS_URL = appinfo.REPORTS_URL
@@ -23,19 +24,21 @@ LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARNING", 40: "ERROR", 50: "CRITICAL"}
 ERRORS = {"OSError", "ValueError", "TypeError", "RuntimeError", "PermissionError",
           "FileNotFoundError", "TimeoutError", "MemoryError", "KeyError", "IndexError"}
 ESSENTIAL_DETAILS = (
-    "Версия и редакция StretchBIT, версия и разрядность Windows. Только новые ошибки "
+    "Версия и редакция StretchBIT, версия и разрядность Windows. Тип установки, код события, этап и "
+    "длительность операции. Только новые ошибки "
     "ERROR и CRITICAL без VPN. Время, раздел, уровень, тип исключения, числовой код "
     "и известные SHA-256 файлов. Без текстов ошибок, имён, путей и содержимого файлов. "
     "Кадры аварийного завершения отправляются только после отдельного подтверждения.")
 EXTRA_DETAILS = (
     "Версия и издание StretchBIT, версия/разрядность Windows. Дополнительные технические "
-    "события программы: время, раздел, уровень, тип и числовой код ошибки (если известны), "
+    "события программы, источник баз, попытки, задержки, раздел окна, "
+    "нагрузка GUI, номер строки, тип запуска, время, раздел, уровень, тип и числовой код ошибки (если известны), "
     "известные SHA-256 файлов. Обычные события без ERROR и CRITICAL.\n\n"
     "Не передаются сырые строки app.log, тексты команд, содержимое файлов, имена и пути, "
     "имя пользователя/компьютера, IP/MAC, URL, ключи, снимки и комментарии. "
     "VPN-диагностика не включается без отдельного согласия.")
 VPN_DETAILS = (
-    "Версия и издание StretchBIT, версия/разрядность Windows. Отдельная диагностика VPN: "
+    "Версия и издание StretchBIT, версия/разрядность Windows. Тип установки. Отдельная диагностика VPN: "
     "время события, уровень и числовой код/тип ошибки (если известны), "
     "известные SHA-256 файлов. Только техническая сводка из отдельного журнала.\n\n"
     "Без сырых строк VPN-ядер, серверов, IP, доменов, истории посещений, профилей, "
@@ -47,6 +50,7 @@ def summary(record: logging.LogRecord) -> dict:
     component = record.name.removeprefix("sbit.").split(".", 1)[0]
     data = {"time": int(record.created), "component": component if component in COMPONENTS else "other",
             "level": LEVELS.get(record.levelno, "INFO")}
+    data.update(diagnostics.fields(getattr(record, "diagnostic", {})))
     # Не копируем message, args, traceback, threadName и прочие произвольные строки.
     if record.exc_info and record.exc_info[0]:
         name = record.exc_info[0].__name__
@@ -68,7 +72,7 @@ class SummaryFormatter(logging.Formatter):
         return json.dumps(summary(record), ensure_ascii=True, separators=(",", ":"))
 
 
-def valid_record(raw) -> dict | None:
+def valid_record(raw, kind="extra") -> dict | None:
     """Повторный allowlist при экспорте, даже если локальный JSONL был изменён."""
     if not isinstance(raw, dict):
         return None
@@ -91,6 +95,7 @@ def valid_record(raw) -> dict | None:
                  if isinstance(s, str) and re.fullmatch(r"[a-fA-F0-9]{64}", s)]
         if clean:
             result["sha256"] = clean
+    result.update(diagnostics.fields(raw, kind))
     return result
 
 
@@ -104,7 +109,7 @@ def records(folder: Path, kind: str) -> list[dict]:
             # Обрезанная первая строка отбросится JSON-парсером.
             for line in stream.read(MAX_BYTES).decode("utf-8", "replace").splitlines()[-MAX_RECORDS:]:
                 try:
-                    value = valid_record(json.loads(line))
+                    value = valid_record(json.loads(line), kind)
                 except (ValueError, TypeError):
                     continue
                 if value is not None:
@@ -183,12 +188,15 @@ def collect(target: Path, kind: str = "essential") -> dict:
 def archive(kind, events, frames=()):
     """Одинаковый формат для локального экспорта и фоновой отправки."""
     from diag import edition
+    events = [r for raw in events if (r := valid_record(raw, kind)) is not None
+              and (kind == "vpn") == (r["component"] == "vpn")
+              and (kind not in ("essential", "crash") or r["level"] in ("ERROR", "CRITICAL"))]
     version = platform.version()
     safe_version = version if re.fullmatch(r"\d+(?:\.\d+){1,4}", version) else ""
     parts = safe_version.split(".")
     manifest = {"app": "StretchBIT", "version": appinfo.VERSION, "kind": kind,
                 "edition": "test" if edition.is_test() else "release",
-                "created": int(time.time()), "schema": 1,
+                "created": int(time.time()), "schema": 2, "installation": diagnostics.installation(),
                 "windows_build": safe_version,
                 "arch": "64" if platform.machine().lower() in ("amd64", "x86_64", "arm64", "aarch64")
                 else "32", "events": len(events)}

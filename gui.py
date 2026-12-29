@@ -152,6 +152,12 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.passive_other = ""
         self._service_pump = None
         self._service_db_last_update = 0.0  # db_last_update из последнего op_status службы
+        import feedstate
+        import json
+        try:
+            self._db_sources = feedstate.clean(json.loads(cfg.get("db/sources") or "{}"))
+        except (ValueError, TypeError):
+            self._db_sources = {}
         self._service_db_partial = False
         self._service_db_progress = None    # служба обновляет базы: доля готовности
         self._db_fraction = 0.0             # окно само обновляет базы (без службы)
@@ -214,7 +220,7 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self._updating = False
         self._update_silent = False
         self.auto_update_timer = QTimer(self)
-        self.auto_update_timer.setInterval(30 * 60 * 1000)
+        self.auto_update_timer.setInterval(60 * 1000)
         self.auto_update_timer.timeout.connect(self.auto_update_check)
 
         self.setAcceptDrops(True)
@@ -275,7 +281,8 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.dashboard.quick_scan.connect(self.quick_scan)
         self.dashboard.toggle_protection.connect(self.toggle_protection)
         self.dashboard.check_updates.connect(self.check_updates)
-        self.dashboard.update_databases.connect(self.update_databases_manual)
+        self.dashboard.update_databases.connect(
+            lambda: self.update_databases_manual(bool(feedstate.pending(self._db_sources))))
         self.dashboard.open_processes.connect(self.open_process_manager)
         self.dashboard.open_scan.connect(lambda: self.shell.show_page(SCAN_PAGE))
         self.dashboard.open_journal.connect(lambda: self.show_log("Журнал защиты"))
@@ -305,6 +312,10 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         self.shell.page_changed.connect(self.test_panel.set_area)
 
     def _on_page_changed(self, title: str):
+        from diag import crash
+        crash.screen = {"Главная": "home", SCAN_PAGE: "scan", "Защита": "protection", "Сеть": "network",
+                        LOG_PAGE: "journal", "Инструменты": "tools", "Настройки": "settings",
+                        "О программе": "about", "Отладка": "debug"}.get(title, "other")
         diag_log.get("ui").info("Страница «%s»", title)
         if title in ("Главная", "Отладка"):
             self.refresh_dashboard()
@@ -463,12 +474,14 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
             "db_updated": db_updated,
             "db_partial": partial,
             "db_issues": issues,
+            "db_sources": self._db_sources,
             "db_updating": updating,
             "db_progress": (self._service_db_progress if self._service_db_progress is not None
                             else self._db_fraction),
             "protection_text": protection_text,
             "events": self.recent_events,
         })
+        self.debug_page.diagnostic.display(self._db_sources, updating, getattr(self, "_backend_offline", False))
         stats = self._database_stats() if self.debug_mode else None
         if stats is not None:  # подробные счётчики баз нужны только на вкладке отладки
             self.debug_page.refresh(stats["hashes"], stats["rules"], stats["rule_files"],
