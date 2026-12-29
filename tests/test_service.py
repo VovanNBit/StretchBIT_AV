@@ -606,3 +606,97 @@ def test_machine_dismiss_is_private_and_expires_on_repeat(core, stores):
     threatlog.set_status(rid, threatlog.QUARANTINED, "q1")
     with pytest.raises(ValueError):
         core.handle(user("A"), "threats.dismiss", {"id": rid})
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_machine_whitelist_needs_active_grant_before_any_write(core, monkeypatch, locked):
+    from recovery import threatlog
+    from scanner import whitelist
+    from service.core import Refused
+    core.config["lock_protection"] = locked
+    auth = core.password_auth
+    now = [40]
+    monkeypatch.setattr(auth, "principal", lambda c: (c.sid, c.pid))
+    monkeypatch.setattr(auth, "clock", lambda: now[0])
+    client = user("A", pid=42)
+    rid = threatlog.add("example.jar", "suspicious", "check")
+    args = {"id": rid, "path": "example.jar", "sha256": "a" * 64}
+    assert protocol.OPS["threats.whitelist"] == protocol.WEAKEN
+    with pytest.raises((Refused, PermissionError)):
+        core.handle(client, "threats.whitelist", args)
+    auth._grant(auth.principal(client), 300)
+    with pytest.raises((Refused, PermissionError)):
+        core.handle(user("A", pid=43), "threats.whitelist", args)
+    with pytest.raises(ValueError):
+        core.handle(client, "threats.whitelist", dict(args, path="different"))
+    foreign = threatlog.add("example.jar", "suspicious", "check", sid="B")
+    with pytest.raises(PermissionError):
+        core.handle(client, "threats.whitelist", dict(args, id=foreign))
+    assert whitelist.load_whitelist() == {}
+    assert core.handle(client, "threats.whitelist", args)
+    assert args["sha256"] in whitelist.load_whitelist()
+    assert threatlog.get(rid)["status"] == threatlog.WHITELISTED
+    assert threatlog.get(foreign)["status"] == threatlog.FOUND
+    now[0] += 301
+    rid = threatlog.add("next.jar", "suspicious", "check")
+    with pytest.raises((Refused, PermissionError)):
+        core.handle(client, "threats.whitelist", dict(args, id=rid, path="next.jar", sha256="b" * 64))
+    assert "b" * 64 not in whitelist.load_whitelist()
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_whitelist_journal_failure_rolls_back_only_fresh_hash(core, monkeypatch, existing):
+    from recovery import threatlog
+    from scanner import whitelist
+    client = user("A")
+    rid = threatlog.add("local.jar", "suspicious", "check", sid=client.sid)
+    args = {"id": rid, "path": "local.jar", "sha256": "c" * 64}
+    if existing:
+        whitelist.add_to_whitelist(args["sha256"], args["path"])
+
+    def broken(records):
+        raise OSError("disk")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threatlog, "_write", broken)
+        with pytest.raises(OSError, match="disk"):
+            core.handle(client, "threats.whitelist", args)
+    assert (args["sha256"] in whitelist.load_whitelist()) == existing
+    assert threatlog.get(rid)["status"] == threatlog.FOUND
+    assert core.handle(client, "threats.whitelist", args) is not existing
+    assert threatlog.get(rid)["status"] == threatlog.WHITELISTED
+
+
+def test_partial_sources_reported_and_cleared(core, monkeypatch):
+    import updater
+    monkeypatch.setattr(updater, "can_update", lambda: True)
+
+    def update(**kwargs):
+        updater._missing("YARA (one)")
+        return "partial"
+
+    monkeypatch.setattr(updater, "update_all", update)
+    assert core.update_bases_if_due(force=True)
+    assert core.op_status(user(), {})["db_issues"] == ["YARA (one)"]
+    assert core.op_events(user(), {"since": 0})["events"][-1]["data"]["issues"] == ["YARA (one)"]
+    monkeypatch.setattr(updater, "update_all", lambda **kwargs: True)
+    assert core.update_bases_if_due(force=True)
+    assert core.op_status(user(), {})["db_issues"] == []
+
+
+def test_journal_whitelist_one_remote_call(tmp_path, stores, monkeypatch):
+    from unittest.mock import Mock
+    import hashlib
+    from analyzer import fileops
+    from recovery import threatlog
+    from service.remote import Remote
+    path = tmp_path / "demo.jar"
+    path.write_bytes(b"test")
+    client = Mock()
+    client.call.return_value = True
+    monkeypatch.setattr(fileops.journal, "log_action", Mock())
+    backend = Remote(client)
+    monkeypatch.setattr(threatlog, "_remote", backend)
+    assert fileops.whitelist_file(str(path), record_id="one")
+    client.call.assert_called_once_with("threats.whitelist", id="one", path=str(path),
+                                        sha256=hashlib.sha256(b"test").hexdigest())

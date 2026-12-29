@@ -208,16 +208,33 @@ class DashboardPage(_UiPage):
         stale = not updated or time.time() - updated > 3 * 86400
         updating = bool(info.get("db_updating"))
         self._show_db_updating(updating, info.get("db_progress") or 0.0)
-        self.btn_update.setEnabled(not updating)
+        offline = info.get("backend_offline", False)
+        self.btn_update.setEnabled(not updating and not offline)
+        self.btn_update.setToolTip("Дождитесь подключения ядра" if offline else "")
+        issues = info.get("db_issues")
+        hint = "Не обновились: " + ", ".join(issues) if issues and not updating else ""
+        self.labels["databases"].setToolTip(hint)
+        self._label("lblFresh").setToolTip(hint)
         if not updating:
             label = "обновлены частично" if partial else "обновлены"
+            if issues and not partial:
+                label = "последнее обновление"
             self.labels["databases"].setText(
                 time.strftime(f"{label} %d.%m.%Y %H:%M", time.localtime(updated)) if updated
                 else "ещё не обновлялись")
         fresh = self._label("lblFresh")
-        fresh.setText("" if updating else "Частично" if partial else "Требуют обновления" if stale else "Актуальны")
-        cards.tone(fresh, "warn" if stale or partial else "good")
-        if not info["protection"]:
+        fresh.setText("" if updating else "Частично" if partial else "Ошибка" if issues
+                      else "Требуют обновления" if stale else "Актуальны")
+        cards.tone(fresh, "warn" if stale or partial or issues else "good")
+        if offline:
+            self.hero.set_state("Нет связи с ядром", "Обновление баз приостановлено. "
+                                "Подключение повторится автоматически.", "warn", "warning")
+            if info.get("remote_monitor"):
+                self.labels["protection"].setText("Нет данных")
+                cards.tone(self.labels["protection"], "warn")
+            self.labels["databases"].setText("Ожидание подключения ядра")
+            fresh.setText("")
+        elif not info["protection"]:
             self.hero.set_state("Защита выключена", "Новые и изменённые файлы не проверяются. "
                                 "Включите защиту для автоматической проверки.", "bad", "warning")
         elif stale and not updating:
@@ -895,6 +912,10 @@ class DebugPage(_UiPage):
         self.lbl_rules = child(self.ui, QLabel, "lblRules")
         self.lbl_c2 = child(self.ui, QLabel, "lblC2")
         self.lbl_updated = child(self.ui, QLabel, "lblUpdated")
+        self.feed_hint = self._label("hintUpdate")
+        self.feed_hint.setWordWrap(True)
+        self.feed_hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.feed_schedule = self.feed_hint.text()
         self.lbl_password = child(self.ui, QLabel, "lblPasswordState")
         self.btn_set_password = child(self.ui, QPushButton, "btnSetPassword")
         self.btn_remove_password = child(self.ui, QPushButton, "btnRemovePassword")
@@ -984,12 +1005,19 @@ class DebugPage(_UiPage):
             self.password_changed.emit(False)
 
     def refresh(self, hashes: int, rules: int, rule_files: int, c2: int = 0,
-                updated: float = 0, md5: int = 0) -> None:
+                updated: float = 0, md5: int = 0, *, issues=(), updating=False, partial=False) -> None:
         for label, number in ((self.lbl_hashes, hashes), (self.lbl_rules, rules), (self.lbl_c2, c2)):
             label.setText(f"{number:,}".replace(",", " "))
         self._label("hintHashes").setText("Хэшей файлов")
         self.lbl_hashes.setToolTip(f"Из них MD5 VirusShare: {md5:,}".replace(",", " "))
         self.lbl_rules.setToolTip(f"Файлов с правилами YARA: {rule_files}")
-        self.lbl_updated.setText(time.strftime("Обновлено %d.%m.%Y %H:%M", time.localtime(updated))
-                                 if updated else "Базы ещё не обновлялись")
-        cards.tone(self.lbl_updated, "good" if updated else "warn")
+        label = "Частично" if partial else "Последнее обновление" if issues else "Обновлено"
+        stamp = time.strftime(f"{label} %d.%m.%Y %H:%M", time.localtime(updated)) if updated else ""
+        self.lbl_updated.setText("Обновление…" if updating else stamp or "Базы ещё не обновлялись")
+        if updating:
+            self.feed_hint.setText("После обновления счётчики будут пересчитаны.")
+        elif issues:
+            self.feed_hint.setText("Не обновились: " + ", ".join(issues) + ". Повторить можно на главной.")
+        else:
+            self.feed_hint.setText(self.feed_schedule)
+        cards.tone(self.lbl_updated, "good" if updated and not (issues or partial or updating) else "warn")

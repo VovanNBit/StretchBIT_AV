@@ -740,9 +740,11 @@ class ProtectionMixin:
         подменены (service.remote.install в gui.py — до создания окна)."""
         from service.client import EventPump, ServiceClient
         self.service = client
+        self._backend_offline = False
         label = getattr(self, "_backend_label", None)
         if label is not None:
             label.setText("Ядро: подключено")
+            label.setToolTip("")
         if not getattr(self, "_service_signals_connected", False):
             self.service_event.connect(self._on_service_event)
             self.service_status_ready.connect(self._on_service_status_ready)
@@ -846,6 +848,7 @@ class ProtectionMixin:
             self._service_db_last_update = status["db_last_update"]
             self._reset_service_bases()
         self._service_db_partial = status.get("db_partial", False)
+        self._db_issues = status.get("db_issues", [])
         self._service_db_progress = status.get("db_progress")  # окно открыли посреди обновления
         remote = getattr(self.monitor, "remote", False)
         if status["running"]:
@@ -870,8 +873,8 @@ class ProtectionMixin:
         from analyzer.folderview import reset_bases
         from processmanager.memscan import reset_cache
         from scanner import pool as scan_pool
-        self._db_stats = None  # счётчики на главной — заново (раньше оставались нулевыми после
-        # первой закачки баз службой: окно считало их при запуске, когда баз ещё не было)
+        self._db_generation = getattr(self, "_db_generation", 0) + 1
+        self._db_stats = None
         reset_cache()
         reset_bases()
         scan_pool.reset()
@@ -881,14 +884,14 @@ class ProtectionMixin:
     def _on_service_event(self, ev: dict) -> None:
         kind, text = ev.get("kind", ""), ev.get("text", "")
         if kind == "link":
+            self._backend_offline = text == "down"
             label = getattr(self, "_backend_label", None)
             if label is not None:
                 label.setText("Ядро: нет связи" if text == "down" else "Ядро: подключено")
             if text == "down":
                 self._protect_line("[Служба] нет связи со службой защиты", "", "darkorange")
-                if self._service_db_progress is not None:  # шкала не висит до переподключения
-                    self._service_db_progress = None
-                    self.refresh_dashboard()
+                self._service_db_progress = None
+                self.refresh_dashboard()
             else:
                 self._sync_service_state_async()
             return
@@ -916,8 +919,9 @@ class ProtectionMixin:
                 self.refresh_dashboard()
             else:
                 self._service_db_progress = None
+                data = ev.get("data") or {}
+                self._db_issues = data.get("issues", [])
                 if text == "ok":
-                    data = ev.get("data") or {}
                     updated = data.get("last_update", time.time())
                     if updated != self._service_db_last_update:
                         self._service_db_last_update = updated

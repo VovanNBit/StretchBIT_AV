@@ -86,3 +86,91 @@ def test_dashboard_card(qapp):
     assert label.text().startswith("обновлены частично")
     page.refresh(dict(info, db_updating=False, db_updated=1_800_000_001, db_partial=False))
     assert "частично" not in label.text()
+
+
+def test_dashboard_disconnected_then_back_online(qapp):
+    from ui.pages import DashboardPage
+    page = DashboardPage()
+    info = dict(protection=True, network=True, quarantine=0, whitelist=0, last_scan="",
+                db_updating=False, db_updated=0, backend_offline=True)
+    page.refresh(info)
+    assert page.hero.title.text() == "Нет связи с ядром"
+    assert not page.btn_update.isEnabled() and page.labels["protection"].text() == "Включена"
+    page.refresh(dict(info, remote_monitor=True))
+    assert page.labels["protection"].text() == "Нет данных"
+    page.refresh(dict(info, backend_offline=False))
+    assert page.btn_update.isEnabled() and page.labels["protection"].text() == "Включена"
+    assert page.hero.title.text() == "Компьютер под защитой"
+
+
+def test_disconnected_gui_skips_local_database_writes(monkeypatch):
+    from unittest.mock import Mock
+    from mainwindow.databases import DatabasesMixin
+    win = DatabasesMixin()
+    win._backend_offline = True
+    win.statusBar = Mock()
+    win.service = None
+    win._updating = False
+    win.update_databases = Mock()
+    can_write = Mock(return_value=True)
+    monkeypatch.setattr(updater, "can_update", can_write)
+    win.auto_update_check()
+    win.update_databases_manual()
+    can_write.assert_not_called()
+    win.update_databases.assert_not_called()
+    win.statusBar.return_value.showMessage.assert_called_once()
+
+
+def test_link_loss_refreshes_even_without_a_database_job():
+    from unittest.mock import Mock
+    from mainwindow.protection import ProtectionMixin
+    win = ProtectionMixin()
+    win._service_db_progress = None
+    win._protect_line = Mock()
+    win.refresh_dashboard = Mock()
+    win._sync_service_state_async = Mock()
+    win._on_service_event({"kind": "link", "text": "down"})
+    assert win._backend_offline
+    win.refresh_dashboard.assert_called_once()
+    win._on_service_event({"kind": "link", "text": "up"})
+    assert not win._backend_offline
+    win._sync_service_state_async.assert_called_once()
+
+
+def test_debug_page_clears_previous_details(qapp):
+    from ui.pages import DebugPage
+    page = DebugPage(None)
+    page.refresh(140, 50, 25, 4, 1_798_482_065, partial=True, issues=["YARA (one)", "C2 (two)"])
+    assert "Частично" in page.lbl_updated.text()
+    assert "YARA (one)" in page.feed_hint.text() and "C2 (two)" in page.feed_hint.text()
+    page.refresh(140, 50, 25, updating=True)
+    assert "YARA (one)" not in page.feed_hint.text()
+    page.refresh(200, 80, 31, 8, 1_798_482_066)
+    assert "12" in page.feed_hint.text() and "4" in page.feed_hint.text()
+    assert page.lbl_updated.text().startswith("Обновлено")
+
+
+def test_late_counter_result_cannot_replace_refreshed_bases():
+    from unittest.mock import Mock
+    from mainwindow.databases import DatabasesMixin
+    page = DatabasesMixin()
+    page._db_generation = 2
+    page._db_stats = None
+    page._db_counting = True
+    page._database_stats = Mock()
+    page.refresh_dashboard = Mock()
+    page._on_db_stats((1, {"hashes": 1}))
+    assert page._db_stats is None and not page._db_counting
+    page._database_stats.assert_called_once()
+    page._on_db_stats((2, {"hashes": 2}))
+    assert page._db_stats == {"hashes": 2}
+    page.refresh_dashboard.assert_called_once()
+
+
+def test_explicit_and_system_caption_colors():
+    from ui import theme
+    for name in theme.SPECS:
+        spec = theme.SPECS[name]
+        expected = tuple(int.from_bytes(bytes.fromhex(c[1:]), "little") for c in (spec.window, spec.text))
+        assert theme._caption_colors(name) == expected
+    assert theme._caption_colors("system") == (0xFFFFFFFF, 0xFFFFFFFF)

@@ -159,6 +159,10 @@ class Remote:
                 return dict(self._white[1]) if self._white else {}
         return dict(self._white[1])
 
+    def whitelist_record(self, record_id: str, path: str, sha256: str) -> bool:
+        self._white = None
+        return bool(self.client.call("threats.whitelist", id=record_id, path=path, sha256=sha256))
+
     def add_to_whitelist(self, sha256: str, path: str) -> bool:
         self._white = None
         return bool(self.client.call("whitelist.add", sha256=sha256, path=path))

@@ -96,7 +96,7 @@ def test_direct_whitelist_without_quarantine(qapp, tmp_path, monkeypatch, confir
     monkeypatch.setattr("quarantine.list_quarantine", lambda **kw: [])
     key = threatlog.add(str(path), "threat", "test finding")
     trusted, actions = [], []
-    monkeypatch.setattr(fileops, "add_to_whitelist",
+    monkeypatch.setattr("scanner.whitelist.add_to_whitelist",
                         lambda sha, name: trusted.append((sha, name)) or True)
     monkeypatch.setattr(fileops.journal, "log_action", lambda *a: actions.append(a))
     monkeypatch.setattr(fileops, "quarantine",

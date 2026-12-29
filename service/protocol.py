@@ -34,6 +34,7 @@ OPS = {
     "threats.get": READ,
     "threats.add": CONTROL,
     "threats.set_status": CONTROL,
+    "threats.whitelist": WEAKEN,
     "threats.mark_path": CONTROL,
     "threats.dismiss": CONTROL,
     "whitelist.list": READ,

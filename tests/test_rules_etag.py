@@ -95,3 +95,21 @@ def test_rules_too_large_keeps_previous(server, monkeypatch):
     updater.update_rules()
     assert (updater.COMMUNITY_RULES_DIR / "one" / "a.yar").read_text() == \
         "rule a { condition: true }"
+
+
+def test_broken_archive_keeps_previous_rules_and_processes_next_source(server, monkeypatch):
+    assert updater.update_rules() is True
+    second = ("https://example.invalid/two.zip", "/rules/")
+    monkeypatch.setitem(updater.RULE_SOURCES, "two", second)
+    good = _zip("rule two { condition: true }")
+
+    def read(url, tag):
+        return (good if url == second[0] else b"not a zip"), '"v2"'
+
+    monkeypatch.setattr(updater, "_download_changed", read)
+    with updater.collect_issues() as issues:
+        assert updater.update_rules() == "partial"
+    assert issues == ["YARA (one)"]
+    assert updater._load_etags() == {"one": '"v1"', "two": '"v2"'}
+    assert "rule a" in (updater.COMMUNITY_RULES_DIR / "one" / "a.yar").read_text()
+    assert "rule two" in (updater.COMMUNITY_RULES_DIR / "two" / "a.yar").read_text()

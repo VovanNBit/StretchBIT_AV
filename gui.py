@@ -67,7 +67,7 @@ if _transfer_now():
 
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QLabel, QMainWindow, QMessageBox, QSystemTrayIcon,
+    QApplication, QLabel, QMainWindow, QSystemTrayIcon,
     QVBoxLayout,
 )
 
@@ -449,15 +449,21 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         # базы обновляет служба (service/core.py), если она есть: окно без прав — не может
         db_updated = self._service_db_last_update if self.service is not None else \
             cfg.get("db/last_update")
+        issues = getattr(self, "_db_issues", [])
+        updating = self._updating or self._service_db_progress is not None
+        partial = self._service_db_partial if self.service is not None else bool(cfg.get("db/partial"))
         self.dashboard.refresh({
+            "backend_offline": getattr(self, "_backend_offline", False),
+            "remote_monitor": getattr(self.monitor, "remote", False),
             "protection": self.monitor is not None,
             "network": self.net_monitor is not None,
             "quarantine": len(list_quarantine()),
             "whitelist": len(load_whitelist()),
             "last_scan": cfg.get("stats/last_scan"),
             "db_updated": db_updated,
-            "db_partial": self._service_db_partial if self.service is not None else bool(cfg.get("db/partial")),
-            "db_updating": self._updating or self._service_db_progress is not None,
+            "db_partial": partial,
+            "db_issues": issues,
+            "db_updating": updating,
             "db_progress": (self._service_db_progress if self._service_db_progress is not None
                             else self._db_fraction),
             "protection_text": protection_text,
@@ -466,7 +472,8 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
         stats = self._database_stats() if self.debug_mode else None
         if stats is not None:  # подробные счётчики баз нужны только на вкладке отладки
             self.debug_page.refresh(stats["hashes"], stats["rules"], stats["rule_files"],
-                                    stats["c2"], db_updated, stats["md5"])
+                                    stats["c2"], db_updated, stats["md5"], issues=issues,
+                                    updating=updating, partial=partial)
 
     def on_setting_changed(self, key: str, value):
         activity.record("settings", f"{key} = {value}")
@@ -802,16 +809,11 @@ if __name__ == "__main__":
     if service_client is not None:
         window.attach_service(service_client)
     elif not passive and getattr(sys, "frozen", False):
-        window.statusBar().showMessage(
-            "Фоновое ядро недоступно: системные операции backend не работают.")
-        QTimer.singleShot(0, lambda: QMessageBox.warning(
-            window, "Фоновое ядро недоступно",
-            "Не удалось подключиться к ядру StretchBIT. Окно работает с правами вашего "
-            "пользователя; системные функции backend недоступны.\n\n"
-            "Сохраните расширенный диагностический архив в настройках. Для восстановления "
-            "службы повторите установку этой версии. Окно попробует подключиться автоматически, "
-            "когда нет активного VPN и незавершённых операций. "
-            "Повышать всё окно до администратора не нужно."))
+        # Модальный диалог сам блокирует ServiceLink через busy_reason.
+        window._backend_offline = True
+        window._backend_label.setToolTip(
+            "Повторяем подключение автоматически. Дождитесь завершения проверок и закройте диалоги.")
+        window.add_event("Нет связи с ядром. Обновление баз отложено до подключения.", "warning")
     elif not passive:
         _dlog.warning("Dev-ядро не подключено. Задайте STRETCHBIT_SERVICE_DEV=1 у GUI и "
                       "консольного backend, используйте один Python и одну рабочую копию.")
@@ -833,7 +835,7 @@ if __name__ == "__main__":
         window.add_event(text, "warning")
     if "--restarted" in sys.argv:
         activity.record("program", "Программа была завершена не штатно и перезапущена сторожем")
-        window.add_event("Программа была завершена не штатно — защита перезапущена", "warning")
+        window.add_event("Окно перезапущено после нештатного завершения программы", "warning")
 
     # автообновление в фоне: установщик закрыл и снова запустил программу — вернуть окно туда,
     # где оно было (в трей или на экран) и сообщить об установленном обновлении

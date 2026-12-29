@@ -238,3 +238,52 @@ def test_read_limited_rejects_oversized():
     with pytest.raises(ValueError):
         updater._read_limited(Resp(b"x" * 99), 10)                            # не помещается
     assert updater._read_limited(Resp(b"x" * 5), 10) == b"x" * 5
+
+
+def test_virusshare_retries_empty_file_and_uses_working_mirror(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "FEEDS_DIR", tmp_path)
+    monkeypatch.setattr(updater, "_virusshare_last", lambda hint: 8)
+    calls = []
+
+    def read(url, **kwargs):
+        calls.append(url)
+        return b"<html>not a list</html>"
+
+    monkeypatch.setattr(updater, "_download", read)
+    monkeypatch.setattr(updater, "mirror_file", lambda key: b"0" * 32)
+    (tmp_path / "virusshare_00008.md5.bin").write_bytes(b"")
+    (tmp_path / "virusshare_00007.md5.bin").write_bytes(b"broken")
+    assert updater.update_virusshare(2) is True
+    assert len(calls) == 1
+    assert updater._available_lists() == {7, 8}
+
+
+def test_incomplete_virusshare_preserves_previous_lists(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "FEEDS_DIR", tmp_path)
+    monkeypatch.setattr(updater, "_virusshare_last", lambda hint: 8)
+    monkeypatch.setattr(updater, "_download", lambda url, **kw: b"")
+    monkeypatch.setattr(updater, "mirror_file", lambda key: b"")
+    (tmp_path / "virusshare_00006.md5.bin").write_bytes(bytes(16))
+    with updater.collect_issues() as issues:
+        assert updater.update_virusshare(2) is False
+    assert issues == ["VirusShare (0/2)"]
+    assert updater._available_lists() == {6}
+
+
+def test_c2_partial_and_transient_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "NETFEEDS_DIR", tmp_path)
+    monkeypatch.setattr(updater, "C2_TEXT_FEEDS", {"one.txt": ("one", "#ip"), "two.txt": ("two", "#ip")})
+    calls = []
+
+    def read(url):
+        calls.append(url)
+        if url == "one" and calls.count("one") > 1:
+            return b"#ip,ioc\n9.9.9.9,x"
+        raise TimeoutError()
+
+    monkeypatch.setattr(updater, "_download", read)
+    with updater.collect_issues() as issues:
+        assert updater.update_ips() == "partial"
+    assert issues == ["C2 (two)"]
+    assert calls == ["one", "one", "two", "two"]
+    assert "9.9.9.9" in (tmp_path / "one.txt").read_text()

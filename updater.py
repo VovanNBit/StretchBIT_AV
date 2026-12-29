@@ -26,6 +26,10 @@ import re
 import shutil
 import sys
 import time
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import partial
 import urllib.error
 import urllib.request
 import zipfile
@@ -108,6 +112,41 @@ FEEDS_PUBLIC_KEY = appinfo.FEEDS_PUBLIC_KEY
 MAX_DOWNLOAD = 512 * 2**20   # байт: больше из одного ответа не читаем (архивы правил, URLhaus)
 
 
+_issues = ContextVar("feed_issues", default=None)
+
+
+@contextmanager
+def collect_issues():
+    """Названия недоступных источников одного обновления. Без URL, ключей и путей."""
+    issues = []
+    token = _issues.set(issues)
+    try:
+        yield issues
+    finally:
+        _issues.reset(token)
+
+
+def _missing(name):
+    issues = _issues.get()
+    if issues is not None and name not in issues:
+        issues.append(name)
+
+
+def _retry_read(read):
+    """Один повтор при обрыве связи или временной ошибке сервера."""
+    try:
+        return read()
+    except urllib.error.HTTPError as error:
+        if error.code not in (408, 500, 502, 503, 504):
+            raise
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, (ConnectionError, TimeoutError)):
+            raise
+    except (ConnectionError, TimeoutError):
+        pass
+    return read()
+
+
 def _read_limited(resp, limit: int) -> bytes:
     """Тело ответа целиком, но не больше limit байт. Без этого «бесконечный» ответ или
     ошибочная страница вместо файла занимала память, пока хватает соединения (21.11.2026)."""
@@ -117,6 +156,8 @@ def _read_limited(resp, limit: int) -> bytes:
     raw = resp.read(limit + 1)
     if len(raw) > limit:
         raise ValueError(f"ответ больше {limit // 2**20} МБ")
+    if declared and declared.isdigit() and len(raw) < int(declared):
+        raise ConnectionError("неполный ответ сервера")
     return raw
 
 
@@ -173,7 +214,7 @@ def _mirror_manifest() -> dict:
     if "error" in _manifest_cache:
         raise MirrorError(_manifest_cache["error"])
     try:
-        data = json.loads(_download(mirror_base() + "manifest.json", timeout=DOWNLOAD_TIMEOUT))
+        data = json.loads(_retry_read(lambda: _download(mirror_base() + "manifest.json", timeout=DOWNLOAD_TIMEOUT)))
         if data.get("version") != MIRROR_MANIFEST_VERSION or not isinstance(
                 data.get("files"), dict):
             raise MirrorError("незнакомый manifest.json")
@@ -455,7 +496,25 @@ def md5_bin(raw: bytes) -> bytes:
     return b"".join(sorted(items))
 
 
-def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -> bool:
+def _md5_list(raw):
+    data = md5_bin(raw)
+    if not data:
+        raise ValueError("список не содержит MD5")
+    return data
+
+
+def _available_lists():
+    result = set()
+    for path in FEEDS_DIR.glob("virusshare_*.md5.bin"):
+        match = re.fullmatch(r"virusshare_(\d+)\.md5\.bin", path.name)
+        if match and path.is_file():
+            size = path.stat().st_size
+            if size > 0 and size % 16 == 0:
+                result.add(int(match.group(1)))
+    return result
+
+
+def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -> bool | str:
     """VirusShare: списки MD5. Каждый список не меняется, поэтому качаем только новые.
     Хранятся двоичными файлами feeds/virusshare_NNNNN.md5.bin."""
     state_file = FEEDS_DIR / "virusshare.json"
@@ -477,10 +536,10 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
         progress(f"VirusShare: последний список {last}")
     wanted = list(range(last, max(-1, last - files), -1))
     FEEDS_DIR.mkdir(parents=True, exist_ok=True)
-    have = {int(m.group(1)) for p in FEEDS_DIR.glob("virusshare_*.md5.bin")
-            if (m := re.match(r"virusshare_(\d+)\.md5\.bin$", p.name))}
+    have = _available_lists()
     missing = [n for n in wanted if n not in have]
     deadline = time.monotonic() + VIRUSSHARE_BUDGET
+    prefer_mirror = False
     loaded, failed = 0, 0
     for i, n in enumerate(missing, 1):
         if progress:
@@ -491,19 +550,26 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
             print(f"VirusShare: не успел за {VIRUSSHARE_BUDGET // 60} мин — "
                   f"осталось {len(missing) - i + 1}, докачаю в следующий раз")
             break
-        try:
-            data = md5_bin(_download(VIRUSSHARE_URL.format(n=n), timeout=DOWNLOAD_TIMEOUT))
-        except Exception as e:
-            print(f"VirusShare {n:05d}: {_error(e)}, пробую зеркало")
+        # После первого тайм-аута не тратить весь бюджет на тот же недоступный сайт.
+        sources = ("зеркало", "сайт") if prefer_mirror else ("сайт", "зеркало")
+        for source in sources:
             try:
-                data = md5_bin(mirror_file(f"virusshare_{n:05d}"))
-            except Exception as fallback_error:
-                failed += 1
-                print(f"VirusShare {n:05d}: зеркало: {_error(fallback_error)}")
-                continue
+                raw = (mirror_file(f"virusshare_{n:05d}") if source == "зеркало"
+                       else _download(VIRUSSHARE_URL.format(n=n), timeout=DOWNLOAD_TIMEOUT))
+                data = _md5_list(raw)
+                prefer_mirror = source == "зеркало"
+                break
+            except Exception as error:
+                print(f"VirusShare {n:05d} ({source}): {_error(error)}")
+        else:
+            failed += 1
+            continue
         _write_atomic(FEEDS_DIR / f"virusshare_{n:05d}.md5.bin", data)
         loaded += 1
-    for n in have - set(wanted):  # вышедшие за окно старые списки
+    present = set(wanted) & _available_lists()
+    # Сохранять прежнее покрытие, пока замена не получена полностью.
+    obsolete = have - present if len(present) == len(wanted) else set()
+    for n in obsolete:
         try:
             (FEEDS_DIR / f"virusshare_{n:05d}.md5.bin").unlink()
         except OSError:
@@ -515,11 +581,12 @@ def update_virusshare(files: int = VIRUSSHARE_FILES, progress=None, part=None) -
     else:
         print(f"VirusShare: списков скачано {loaded}"
               + (f", с ошибкой {failed}" if failed else "") + f", MD5 всего {total}")
-    present = {n for n in wanted if (FEEDS_DIR / f"virusshare_{n:05d}.md5.bin").exists()}
+    if len(present) < len(wanted):
+        _missing(f"VirusShare ({len(present)}/{len(wanted)})")
     return True if len(present) == len(wanted) else ("partial" if loaded else False)
 
 
-def _virusshare_from_mirror(files: int, progress, part) -> bool:
+def _virusshare_from_mirror(files: int, progress, part) -> bool | str:
     """VirusShare из зеркала (ветка feeds): прямое обращение к virusshare.com у конечных
     пользователей часто отваливается по таймауту. Списки те же, что и прямые, только с
     raw.githubusercontent.com. Состояние (последний номер) пишется в virusshare.json."""
@@ -536,8 +603,7 @@ def _virusshare_from_mirror(files: int, progress, part) -> bool:
     last = max(lists)
     wanted = list(range(last, max(-1, last - files), -1))
     FEEDS_DIR.mkdir(parents=True, exist_ok=True)
-    have = {int(m.group(1)) for p in FEEDS_DIR.glob("virusshare_*.md5.bin")
-            if (m := re.match(r"virusshare_(\d+)\.md5\.bin$", p.name))}
+    have = _available_lists()
     missing = [n for n in wanted if n not in have]
     loaded, failed = 0, 0
     for i, n in enumerate(missing, 1):
@@ -549,7 +615,7 @@ def _virusshare_from_mirror(files: int, progress, part) -> bool:
             if n not in lists:
                 raise MirrorError("в зеркале отсутствует ожидаемый список")
             raw = mirror_file(lists[n])
-            data = md5_bin(raw)
+            data = _md5_list(raw)
         except Exception as e:
             failed += 1
             print(f"VirusShare (зеркало) {n:05d}: {_error(e)}")
@@ -560,6 +626,8 @@ def _virusshare_from_mirror(files: int, progress, part) -> bool:
     total = sum(p.stat().st_size // 16 for p in FEEDS_DIR.glob("virusshare_*.md5.bin"))
     print(f"VirusShare (зеркало): списков скачано {loaded}"
           + (f", с ошибкой {failed}" if failed else "") + f", MD5 всего {total}")
+    if failed:
+        _missing(f"VirusShare ({len(wanted) - failed}/{len(wanted)})")
     return True if not failed else ("partial" if loaded else False)
 
 
@@ -607,31 +675,17 @@ def _has_rules(folder: Path) -> bool:
     return folder.is_dir() and any(folder.glob("*.yar*"))
 
 
-def update_rules(part=None) -> bool:
-    """Архивы правил с GitHub. Каждый раз целиком они качались зря (десятки МБ в сутки):
-    теперь — только изменившиеся (ETag). Папки правил нет — качается без ETag.
-    part(доля 0..1) — ход по архивам (шкала на главной)."""
-    ok_any = False
-    COMMUNITY_RULES_DIR.mkdir(parents=True, exist_ok=True)
-    etags = _load_etags()
-    for index, (name, (url, inner)) in enumerate(RULE_SOURCES.items()):
-        if part:
-            part(index / len(RULE_SOURCES))
-        target = COMMUNITY_RULES_DIR / name
-        known = etags.get(name, "") if _has_rules(target) else ""
-        try:
-            data, etag = _download_changed(url, known)
-        except Exception as e:
-            print(f"Правила {name}: не удалось скачать: {_error(e)}")
-            continue
-        if data is None:
-            ok_any = True
-            print(f"Правила {name}: без изменений")
-            continue
-        etags.pop(name, None)
-        fresh = COMMUNITY_RULES_DIR / f".{name}.new"
-        shutil.rmtree(fresh, ignore_errors=True)
-        fresh.mkdir(parents=True)
+def _install_rules(target, data, inner):
+    # Временные файлы не должны попадать в подсчёт и компиляцию правил.
+    # Обычный mkdir наследует ACL баз. У закрытого TEMP службы GUI не сможет читать правила.
+    parent = target.parent.parent
+    if parent.name == "rules":
+        parent = parent.parent
+    staging = parent / (".rules-" + uuid.uuid4().hex)
+    staging.mkdir()
+    fresh, previous = staging / "new", staging / "previous"
+    try:
+        fresh.mkdir()
         count = total = 0
         too_big = False
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -651,25 +705,63 @@ def update_rules(part=None) -> bool:
                     break
                 # пишем под собственным именем, пути из архива не используем
                 out = fresh / Path(item.filename).name
+                if ":" in out.name:
+                    raise ValueError("недопустимое имя файла правила")
                 if out.exists():
-                    out = fresh / f"{Path(item.filename).parent.name}_{Path(item.filename).name}"
+                    out = fresh / f"{count}_{out.name}"
+                    while out.exists():
+                        out = fresh / ("_" + out.name)
                 out.write_bytes(body)
                 total += len(body)
                 count += 1
-        if too_big:
-            shutil.rmtree(fresh, ignore_errors=True)
-            print(f"Правила {name}: слишком много или крупных правил, оставлены прежние")
-            continue
-        if count == 0:
-            shutil.rmtree(fresh, ignore_errors=True)
-            print(f"Правила {name}: в архиве нет файлов правил, оставлены прежние")
-            continue
-        shutil.rmtree(target, ignore_errors=True)
-        fresh.rename(target)
-        ok_any = True
-        if etag:
-            etags[name] = etag
-        print(f"Правила {name}: файлов {count}")
+        if too_big or not count:
+            raise ValueError("архив пуст или превышает ограничения правил")
+        if target.exists():
+            target.rename(previous)
+        try:
+            fresh.rename(target)
+        except OSError:
+            if previous.exists():
+                previous.rename(target)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous)
+        return count
+    finally:
+        if not previous.exists():  # если даже откат не удался, сохранить старую копию
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _group_result(successes, total):
+    return False if not successes else True if successes == total else "partial"
+
+
+def update_rules(part=None) -> bool | str:
+    """Сбой одного архива не должен прерывать обновление остальных."""
+    successes = 0
+    COMMUNITY_RULES_DIR.mkdir(parents=True, exist_ok=True)
+    etags = _load_etags()
+    for index, (name, (url, inner)) in enumerate(RULE_SOURCES.items()):
+        if part:
+            part(index / len(RULE_SOURCES))
+        target = COMMUNITY_RULES_DIR / name
+        try:
+            known = etags.get(name, "") if _has_rules(target) else ""
+            data, etag = _retry_read(partial(_download_changed, url, known))
+            if data is None:
+                if not known:
+                    raise ValueError("нет локальных правил для ответа 304")
+                print(f"Правила {name}: без изменений")
+            else:
+                count = _install_rules(target, data, inner)
+                etags.pop(name, None)
+                if etag:
+                    etags[name] = etag
+                print(f"Правила {name}: файлов {count}")
+            successes += 1
+        except Exception as error:
+            _missing(f"YARA ({name})")
+            print(f"Правила {name}: не удалось обновить: {_error(error)}")
     try:
         _write_atomic(COMMUNITY_RULES_DIR / RULES_ETAGS, json.dumps(etags, indent=1))
     except OSError as e:
@@ -678,7 +770,7 @@ def update_rules(part=None) -> bool:
     for old in list(COMMUNITY_RULES_DIR.glob("*.yar")) + list(COMMUNITY_RULES_DIR.glob("*.yara")):
         if (COMMUNITY_RULES_DIR / "signature-base").is_dir():
             old.unlink()
-    return ok_any
+    return _group_result(successes, len(RULE_SOURCES))
 
 
 # ---------- адреса C2 ----------
@@ -690,46 +782,50 @@ def _parse_ip(text: str) -> str | None:
     return None if (ip.is_private or ip.is_loopback or ip.is_unspecified) else ip.compressed
 
 
-def update_ips() -> bool:
-    ok_any = False
+def _update_ip_feed(filename, url, marker):
+    kind = C2_MIRROR.get(filename)
+    if kind:
+        raw, _ = _fetch(kind, lambda: _download(url), _marker(marker, 1 << 20))
+    else:
+        raw = _download(url)
+    text = raw.decode("utf-8", errors="ignore")
+    if marker not in text:
+        raise ValueError("неожиданный ответ сервера")
+    ips = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            ip = _parse_ip(line.split(",")[0])
+            if ip:
+                ips.add(ip)
+    _write_atomic(NETFEEDS_DIR / filename, f"# {url}\n" + "\n".join(sorted(ips)) + "\n")
+    print(f"C2 {filename}: адресов {len(ips)}")
+
+
+def update_ips() -> bool | str:
+    successes = 0
     for filename, (url, marker) in C2_TEXT_FEEDS.items():
-        kind = C2_MIRROR.get(filename)
         try:
-            if kind:  # Feodo из РФ без VPN не открывается: сначала зеркало
-                raw, _where = _fetch(kind, lambda u=url: _download(u), _marker(marker, 1 << 20))
-                text = raw.decode("utf-8", errors="ignore")
-            else:
-                text = _download(url).decode("utf-8", errors="ignore")
-        except Exception as e:
-            print(f"C2 {filename}: не удалось скачать: {e if kind else _error(e)}")
-            continue
-        if marker not in text:  # защита: пришла не та страница
-            print(f"C2 {filename}: неожиданный ответ сервера, файл не изменён")
-            continue
-        ips = set()
-        for line in text.splitlines():
-            line = line.strip()
-            if line and not line.startswith("#"):
-                ip = _parse_ip(line.split(",")[0])
-                if ip:
-                    ips.add(ip)
-        _write_atomic(NETFEEDS_DIR / filename, f"# {url}\n" + "\n".join(sorted(ips)) + "\n")
-        ok_any = True
-        print(f"C2 {filename}: адресов {len(ips)}")
-    return ok_any
+            _retry_read(partial(_update_ip_feed, filename, url, marker))
+            successes += 1
+        except Exception as error:
+            _missing(f"C2 ({Path(filename).stem})")
+            print(f"C2 {filename}: не удалось обновить: {_error(error)}")
+    return _group_result(successes, len(C2_TEXT_FEEDS))
 
 
 # ---------- домены и отпечатки TLS ----------
-def update_domains() -> bool:
+def update_domains() -> bool | str:
     """URLhaus: домены, с которых раздают вредоносы (с ключом abuse.ch или из зеркала);
     SSLBL: отпечатки JA3 вредоносных TLS-клиентов (зеркало, затем напрямую)."""
-    ok = False
+    successes = 0
     key = _get_key()
     direct = (lambda: _download(URLHAUS_EXPORT.format(key=key), timeout=DOWNLOAD_TIMEOUT)) if key else None
     try:
         raw, where = _fetch("urlhaus", direct, _marker("URLhaus", 500),
                             prefer_direct=bool(key))
     except MirrorError as e:  # ключ в адресе: в тексте ошибки только тип
+        _missing("URLhaus")
         print(f"Домены URLhaus: не удалось скачать ({e})")
     else:
         try:
@@ -745,8 +841,9 @@ def update_domains() -> bool:
                           "# URLhaus (abuse.ch), домены из ссылок online\n"
                           + "\n".join(sorted(hosts)) + "\n")
             print(f"Домены URLhaus ({where}): {len(hosts)}")
-            ok = True
+            successes += 1
         except Exception as e:
+            _missing("URLhaus")
             print(f"Домены URLhaus: не удалось разобрать: {type(e).__name__}")
     try:
         raw, _where = _fetch("ja3", lambda: _download(SSLBL_JA3), _marker("ja3_md5", 1 << 20))
@@ -758,10 +855,11 @@ def update_domains() -> bool:
                 rows.append(f"{parts[0]}\t{parts[3].strip()}")
         _write_atomic(JA3_DIR / "sslbl.txt", f"# {SSLBL_JA3}\n" + "\n".join(sorted(rows)) + "\n")
         print(f"Отпечатки JA3 SSLBL: {len(rows)}")
-        ok = True
+        successes += 1
     except Exception as e:
+        _missing("SSLBL JA3")
         print(f"Отпечатки JA3 SSLBL: не удалось скачать: {_error(e)}")
-    return ok
+    return _group_result(successes, 2)
 
 
 # ---------- уязвимые драйверы ----------
@@ -827,12 +925,16 @@ def update_all(progress=None, fraction=None):
         if progress:
             progress(f"Обновляю: {title}...")
         part(weight)(0.0)
+        issues = _issues.get()
+        before = len(issues) if issues is not None else 0
         try:
             step_ok = step(part(weight))
         except Exception as e:  # сбой одного источника не мешает остальным
             step_ok = False
             print(f"{title}: ошибка {_error(e)}")
         ok = step_ok or ok
+        if step_ok is not True and issues is not None and len(issues) == before:
+            _missing(title)
         failed = failed or step_ok is not True
         done[0] += weight
         if fraction:

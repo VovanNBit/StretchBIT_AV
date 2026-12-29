@@ -347,11 +347,16 @@ def quarantine(path: str, reason: str) -> str:
 
 
 # ---------- белый список (с откатом) ----------
-def whitelist_file(path: str) -> bool:
+def whitelist_file(path: str, *, record_id: str | None = None) -> bool:
     """Добавляет хэш файла в белый список. False, если он уже был там."""
     with Path(path).open("rb") as stream:
         sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-    if not add_to_whitelist(sha256, path):
+    if record_id is None:
+        added = add_to_whitelist(sha256, path)
+    else:
+        from recovery import threatlog
+        added = threatlog.whitelist_record(record_id, path, sha256)
+    if not added:
         return False
     journal.log_action(f"Файл «{os.path.basename(path)}» добавлен в белый список",
                        "whitelist_remove", {"sha256": sha256, "path": path})

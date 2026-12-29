@@ -357,8 +357,7 @@ class ProtectJournalPage(QWidget):
         ok, failed = 0, []
         for r in records:
             try:
-                fileops.whitelist_file(r["path"])
-                threatlog.set_status(r["id"], threatlog.WHITELISTED)
+                fileops.whitelist_file(r["path"], record_id=r["id"])
                 ok += 1
             except (OSError, ValueError) as e:
                 failed.append(f"{os.path.basename(r['path'])}: {e}")

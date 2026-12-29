@@ -248,6 +248,8 @@ class ServiceCore:
                 "lock_protection": bool(data.get("lock_protection", False)),
                 "db_last_update": float(data.get("db_last_update", 0.0) or 0.0),
                 "db_partial": float(data.get("db_partial", 0.0) or 0.0),
+                "db_issues": [v[:80] for v in data["db_issues"][:24] if isinstance(v, str)]
+                if isinstance(data.get("db_issues"), list) else [],
                 "db_incomplete": bool(data.get("db_incomplete", data.get("db_partial") and
                                                data.get("db_partial") == data.get("db_last_update"))),
                 "guards": {k: k in WITH_FILE_PROTECTION or bool(guards.get(k, v))
@@ -364,7 +366,7 @@ class ServiceCore:
         self._db_progress = 0.0   # окна показывают шкалу (op_status, события db_progress)
         self.emit("db", "start")
         try:
-            with contextlib.redirect_stdout(output):  # updater пишет итог каждого источника
+            with contextlib.redirect_stdout(output), updater.collect_issues() as issues:
                 ok = updater.update_all(progress=self._log_db_step,
                                         fraction=self._report_db_progress)
         except Exception:  # noqa: BLE001 — сбой обновления не должен остановить службу
@@ -378,12 +380,14 @@ class ServiceCore:
         if ok is False:
             self.log.warning("Базы: автообновление не удалось — ни один источник не ответил "
                              "(причины — строками выше)")
-            self.emit("db", "fail")
             with self._lock:
+                self.config["db_issues"] = issues
                 self.config["db_partial"] = now   # не долбить чаще RETRY_INTERVAL
                 self._save_config()
+            self.emit("db", "fail", data={"issues": issues})
             return False
         with self._lock:
+            self.config["db_issues"] = issues
             self.config["db_last_update"] = now
             self.config["db_partial"] = 0.0 if ok is True else now
             self.config["db_incomplete"] = ok == "partial"
@@ -405,7 +409,7 @@ class ServiceCore:
             if self._monitor is not None:
                 self._monitor.reload_bases()
         self.log.info("Базы обновлены" if ok is True else "Базы обновлены частично")
-        self.emit("db", "ok", data={"last_update": now, "partial": ok == "partial"})
+        self.emit("db", "ok", data={"last_update": now, "partial": ok == "partial", "issues": issues})
         return True
 
     def _report_db_progress(self, value: float) -> None:
@@ -572,7 +576,7 @@ class ServiceCore:
         if level == protocol.ADMIN and not client.elevated:
             raise NeedAdmin("нужны права администратора у окна программы")
         if level == protocol.WEAKEN:
-            self.check_weaken(client)
+            self.check_weaken(client, "protection" if op == "threats.whitelist" else None)
         return getattr(self, "op_" + op.replace(".", "_"))(client, args)
 
     def check_weaken(self, client: Client, scope=None) -> None:
@@ -605,6 +609,7 @@ class ServiceCore:
                     "lock_protection": self.config["lock_protection"], "boot": self.boot,
                     "seq": self._seq, "db_last_update": self.config["db_last_update"],
                     "db_partial": self.config["db_incomplete"],
+                    "db_issues": self.config["db_issues"],
                     "db_progress": self._db_progress}
 
     def op_events(self, client, args):
@@ -763,6 +768,21 @@ class ServiceCore:
                              str(args.get("source") or "")[:100],
                              str(args.get("story") or "")[:65536], int(args.get("pid") or 0),
                              sid=client.sid or "")
+
+    def op_threats_whitelist(self, client, args):
+        from recovery import threatlog
+        sha = str(args.get("sha256") or "").strip().lower()
+        if not SHA_RE.fullmatch(sha):
+            raise ValueError("нужен SHA-256")
+        record_id = str(args["id"])
+        record = threatlog.get(record_id, sid=None if client.elevated else client.sid or "")
+        if not record:
+            raise PermissionError("Запись недоступна для этой учётной записи.")
+        own = client.sid and record.get("sid") == client.sid
+        shared = client.sid and not record.get("sid") and record.get("scope") == "machine"
+        if not (client.elevated or own or shared and self.password_auth.valid(client, "protection")):
+            raise PermissionError("Для общей находки включите режим администратора StretchBIT.")
+        return threatlog.whitelist_record(record_id, str(args["path"]), sha)
 
     def op_threats_set_status(self, client, args):
         from recovery import threatlog

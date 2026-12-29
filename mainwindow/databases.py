@@ -57,6 +57,7 @@ class DatabasesMixin:
         В главном потоке подсчёт держал интерфейс ~2 с при входе в режим администратора."""
         if self._db_stats is None and not getattr(self, "_db_counting", False):
             self._db_counting = True
+            generation = getattr(self, "_db_generation", 0)
 
             def job():
                 try:
@@ -70,17 +71,20 @@ class DatabasesMixin:
                 except Exception as e:  # noqa: BLE001
                     _dlog.warning("Счётчики баз не посчитаны: %s", e)
                     stats = None
-                finally:
-                    self._db_counting = False
-                if stats is not None:
-                    self.db_stats_ready.emit(stats)
+                self.db_stats_ready.emit((generation, stats))
 
             threading.Thread(target=job, daemon=True, name="db-stats").start()
         return self._db_stats
 
-    def _on_db_stats(self, stats: dict) -> None:
-        self._db_stats = stats
-        self.refresh_dashboard()
+    def _on_db_stats(self, result) -> None:
+        generation, stats = result
+        self._db_counting = False
+        if generation != getattr(self, "_db_generation", 0):
+            # Обновление завершилось, пока поток считал старые базы.
+            self._database_stats()
+        elif stats is not None:
+            self._db_stats = stats
+            self.refresh_dashboard()
 
     def check_updates(self):
         if appinfo.RELEASES_URL:
@@ -89,6 +93,9 @@ class DatabasesMixin:
     def update_databases_manual(self):
         """Кнопка «Обновить» на главной: обновить базы сейчас. Со службой просим её (окно без
         прав не пишет в папку баз), без службы — качаем сами."""
+        if getattr(self, "_backend_offline", False):
+            self.statusBar().showMessage("Обновление баз доступно после подключения ядра", 8000)
+            return
         if self.service is not None:
             from service.client import ServiceError
             try:
@@ -200,7 +207,7 @@ class DatabasesMixin:
                 QSystemTrayIcon.MessageIcon.Information, 12000)
 
     def auto_update_check(self):
-        if getattr(self, "_service_handoff", False):
+        if getattr(self, "_backend_offline", False) or getattr(self, "_service_handoff", False):
             return
         if getattr(self, "service", None) is not None:
             return  # базы обновляет служба (service/core.py): окно без прав — не может
@@ -240,7 +247,7 @@ class DatabasesMixin:
         buffer = io.StringIO()
         ok = False
         try:
-            with contextlib.redirect_stdout(buffer):
+            with contextlib.redirect_stdout(buffer), updater.collect_issues() as issues:
                 if getattr(self, "_drivers_only", False):
                     ok = updater.update_drivers()
                 else:
@@ -248,6 +255,8 @@ class DatabasesMixin:
                                             fraction=self.update_fraction.emit)
         except Exception as e:
             buffer.write(f"Ошибка: {e}\n")
+        if not getattr(self, "_drivers_only", False):
+            self._db_issues = issues
         self.update_finished.emit(buffer.getvalue(), ok, silent)
 
     def _on_update_progress(self, text: str):
@@ -278,6 +287,7 @@ class DatabasesMixin:
             for monitor in (self.monitor, self.net_monitor):
                 if monitor is not None:
                     monitor.reload_bases()
+            self._db_generation = getattr(self, "_db_generation", 0) + 1
             self._db_stats = None
             message = ("Базы обновлены частично" if partial else
                        "Базы сигнатур обновлены" if ok else "Обновление баз не удалось")

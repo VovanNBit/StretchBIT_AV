@@ -97,6 +97,29 @@ def add(path: str, level: str, text: str, source: str = "", story: str = "",
         return record["id"]
 
 
+def whitelist_record(record_id: str, path: str, sha256: str) -> bool:
+    """Разрешить текущий хэш только для существующей активной находки."""
+    from scanner import whitelist
+    if _remote is not None:
+        whitelist.forget_trusted()
+        return _remote.whitelist_record(record_id, path, sha256)
+    with _lock:
+        records = _read()
+        record = next((r for r in records if r["id"] == record_id), None)
+        if (not record or record["status"] != FOUND or record.get("qid")
+                or not path or os.path.normcase(record["path"]) != os.path.normcase(path)):
+            raise ValueError("Находка изменилась. Обновите журнал и повторите действие.")
+        record.update(status=WHITELISTED, changed=_now())
+        added = whitelist.add_to_whitelist(sha256, path)
+        try:
+            _write(records)
+        except Exception:
+            if added:
+                whitelist.remove_from_whitelist(sha256)
+            raise
+        return added
+
+
 def set_status(record_id: str, status: str, qid: str = "") -> None:
     if _remote is not None:
         _remote.set_status(record_id, status, qid)

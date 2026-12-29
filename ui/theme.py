@@ -206,6 +206,18 @@ _dark = False
 _filter = None
 
 
+def _caption_colors(theme: str) -> tuple[int, int]:
+    if theme == "system":
+        return 0xFFFFFFFF, 0xFFFFFFFF  # DWMWA_COLOR_DEFAULT
+
+    def colorref(hex_color):
+        color = QColor(hex_color)
+        return color.red() | (color.green() << 8) | (color.blue() << 16)
+
+    spec = SPECS[theme]
+    return colorref(spec.window), colorref(spec.text)
+
+
 def set_title_bar(widget, dark: bool) -> None:
     import sys
     if sys.platform != "win32" or not widget.isWindow() \
@@ -214,11 +226,24 @@ def set_title_bar(widget, dark: bool) -> None:
     try:
         import ctypes
         hwnd = ctypes.c_void_p(int(widget.winId()))
-        value = ctypes.c_int(1 if dark else 0)
-        # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 10 20H1 и новее)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), 4)
-        # перерисовать рамку: SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
-        ctypes.windll.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x10 | 0x20)
+        user = ctypes.windll.user32
+
+        def attribute(key, number):
+            value = ctypes.c_uint32(number)
+            return ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, key, ctypes.byref(value), 4)
+
+        # На Windows 10 цвет рамки кэшируется до следующей смены активности.
+        if attribute(20, int(dark)) != 0:
+            attribute(19, int(dark))
+        background, text = _caption_colors(_current)
+        explicit = attribute(35, background) == 0  # DWMWA_CAPTION_COLOR, Windows 11
+        if explicit:
+            attribute(36, text)  # DWMWA_TEXT_COLOR
+        elif widget.isVisible() and not widget.isMinimized():
+            active = int(widget.isActiveWindow())
+            user.SendMessageW(hwnd, 0x0086, 1 - active, 0)  # WM_NCACTIVATE, без смены фокуса
+            user.SendMessageW(hwnd, 0x0086, active, 0)
+        user.RedrawWindow(hwnd, None, None, 0x401)  # RDW_FRAME | RDW_INVALIDATE
     except (OSError, AttributeError, ValueError):
         pass
 
