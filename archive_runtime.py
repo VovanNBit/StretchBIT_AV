@@ -111,6 +111,15 @@ def conflicting_service() -> bool:
                for name in ("StretchBITService", "StretchBITService-test"))
 
 
+def wait_for_shutdown(root, stopping):
+    """Старый Installer мог включить службу при уже запущенном ZIP-ядре."""
+    while not conflicting_service():
+        for _ in range(5):
+            if stopping(root):
+                return
+            time.sleep(1)
+
+
 def main(argv: list[str]) -> int:
     from service import winapi
     import winacl
@@ -143,8 +152,7 @@ def main(argv: list[str]) -> int:
         programfiles.publish_acl(stamp)
         core.start(pipe=False)
         core.start_pipe(deployment.pipe_name(root), sddl="O:SY" + pipeserver.PIPE_SDDL)
-        while not stopping(root):
-            time.sleep(1)
+        wait_for_shutdown(root, stopping)
     finally:
         core.stop()
         stamp.unlink(missing_ok=True)

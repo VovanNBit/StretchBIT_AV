@@ -1,7 +1,9 @@
 """Часть мастера, работающая от имени исходного пользователя, включая UAC с другой учётной записью."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import uuid
@@ -15,6 +17,7 @@ import winacl
 from service import winapi
 
 SETUP = "StretchBIT-Setup.exe"
+PROFILE_SAVED = 12
 
 
 def links():
@@ -94,6 +97,9 @@ def finish_install(root, options):
 
 def finish_remove(root, options):
     from archive_install import remove_directory
+    from trustseal import is_admin
+    if is_admin():
+        raise PermissionError("Очистка личных данных с повышенными правами запрещена.")
     import datadirs
     import userdata
     from ui import settings
@@ -101,7 +107,6 @@ def finish_remove(root, options):
     if decoys.MANIFEST.is_file():
         decoys.remove_all()
     shortcuts(root, 0)
-    settings.remove_install_autostart()
     if settings.explorer_current():
         settings.set_explorer_menu(False)
     if not options & 2:
@@ -122,16 +127,75 @@ def verify_setup(source, data, launch):
             subprocess.Popen([str(path)], cwd=source.parent, close_fds=True)
 
 
+def profile_owner(root):
+    """После UAC с другой учётной записью нельзя менять профиль администратора."""
+    entry = root / "archive-options.json"
+    try:
+        if not winacl.admin_only(entry)[0] or entry.stat().st_size > 4096:
+            return False
+        value = json.loads(entry.read_bytes())
+        sid = winapi.current_sid()
+        return bool(sid and isinstance(value, dict) and value.get("sid") == sid)
+    except (OSError, ValueError):
+        return False
+
+
+def profile_request(stage, candidates, source=None):
+    cleanup = stage / "cleanup-user"
+    request = cleanup if cleanup.is_file() else stage / "remove-user"
+    if not request.is_file() or not winacl.admin_only(request)[0]:
+        return None
+    value = int(request.read_text(encoding="ascii"))
+    if request == cleanup:
+        if value not in range(len(candidates)) or (source and candidates[value] != source):
+            raise ValueError("Неверный каталог удаления ZIP.")
+        return candidates[value], None
+    if not source or value not in range(4):
+        raise ValueError("Неверные параметры удаления.")
+    return source, value
+
+
+def complete_profile(request, nonce):
+    from trustseal import is_admin
+    root, options = request
+    if not profile_owner(root):
+        return PROFILE_SAVED
+    if is_admin():
+        # Windows могла повысить сам родительский процесс удаления.
+        result = windows.run_limited_cleanup(nonce)
+        return PROFILE_SAVED if result is None else result
+    if options is None:
+        shortcuts(root, 0)
+    else:
+        finish_remove(root, options)
+    return 0
+
+
 def begin(source, data, argv, removing=False):
     from archive_install import roots
     from service import elevate
     from trustseal import is_admin
-    if is_admin():
+    elevated = is_admin()
+    if elevated and not removing:
         raise PermissionError("Запустите мастер обычным двойным щелчком. Он сам запросит UAC.")
     candidates = roots(data)
     if removing:
-        if source not in candidates or not deployment.ready(source) or not winacl.admin_only(sys.executable)[0]:
+        if (not getattr(sys, "frozen", False) or source not in candidates
+                or source / windows.EXE != Path(sys.executable)
+                or deployment.installed_with_service(source) or not deployment.ready(source)
+                or not winacl.admin_only(sys.executable)[0]):
             raise PermissionError("Удаление доступно только из защищённой установки.")
+        if len(argv) == 4 and argv[1:3] == ["--archive-remove", "--profile-only"]:
+            if elevated:
+                raise PermissionError("Профиль доступен только без повышения прав.")
+            nonce = uuid.UUID(hex=argv[3]).hex
+            stage = deployment.program_files() / ("StretchBIT-maint-" + nonce)
+            request = profile_request(stage, candidates, source)
+            if not request:
+                raise PermissionError("Нет подтверждённого запроса мастера удаления.")
+            return complete_profile(request, nonce)
+        if argv[1:] not in (["--archive-remove"], ["--uninstall"]):
+            raise ValueError("Неверный режим удаления ZIP.")
     else:
         direct = argv[1:] != ["--zip-wizard"]
         verify_setup(source, data, direct)
@@ -139,7 +203,8 @@ def begin(source, data, argv, removing=False):
             return 0
     nonce = uuid.uuid4().hex
     stage = deployment.program_files() / ("StretchBIT-maint-" + nonce)
-    with windows.exclusive(r"Local\StretchBIT-ZIP-Wizard"), windows.probe_event(nonce) as event:
+    probe = nullcontext() if removing else windows.probe_event(nonce)
+    with windows.exclusive(r"Local\StretchBIT-ZIP-Wizard"), probe as event:
         mode = "remove" if removing else "install"
         handle = archive_setup._start_provisioner(source, data, nonce, mode, 3 if removing else defaults(data))
         if handle is None:
@@ -147,6 +212,9 @@ def begin(source, data, argv, removing=False):
         probed = False
         try:
             while winapi.k32().WaitForSingleObject(handle, 200) == 258:
+                request = profile_request(stage, candidates, source if removing else None)
+                if request:
+                    return complete_profile(request, nonce)
                 if not removing:
                     request = stage / "probe-user"
                     if not probed and request.is_file() and winacl.admin_only(request)[0]:
@@ -160,20 +228,15 @@ def begin(source, data, argv, removing=False):
                         windows.probe(candidate)
                         windows.signal_probe(event)
                         probed = True
-                    continue
-                request = stage / "remove-user"
-                if request.exists() and winacl.admin_only(request)[0]:
-                    options = int(request.read_text(encoding="ascii"))
-                    if options not in range(4):
-                        raise ValueError("Неверные параметры удаления")
-                    finish_remove(source, options)
-                    return 0
             code = elevate.exit_code(handle)
             handle = None
         finally:
             if handle:
                 winapi.close(handle)
         if removing or not probed or code is None or not 32 <= code < 56:
+            if code not in (10, 11):
+                archive_setup._message(f"Мастер StretchBIT завершился неожиданно (код {code}). "
+                                       "Повторите запуск из полностью распакованного ZIP.", 0x10)
             return 1
         target = candidates[(code - 32) // 8]
         if (not deployment.ready(target) or deployment.read_manifest(target) != data

@@ -70,6 +70,7 @@
 #define OtherUninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\" + OtherKey + "_is1"
 
 [Setup]
+SetupMutex=Global\StretchBIT-Archive-Maintenance
 ; 64-битный режим: без него {autopf} — «Program Files (x86)», а записи реестра установщика —
 ; в WOW6432Node (13.11.2026 тестовая так и встала: C:\Program Files (x86)\StretchBIT-test)
 ArchitecturesAllowed=x64compatible
@@ -525,6 +526,23 @@ begin
     Log('Не удалось возобновить службу ' + Name);
 end;
 
+function ArchiveAt(Path: String): Boolean;
+begin
+  Result := FileExists(Path + '\archive-ready.json') or
+            FileExists(Path + '\archive-pending.json') or
+            FileExists(Path + '\archive-host.pid') or
+            (FileExists(Path + '\StretchBIT.exe') and FileExists(Path + '\app\archive-files.json'));
+end;
+
+function ArchiveInstalled(Edition, Suffix: String): Boolean;
+var
+  Base: String;
+begin
+  Base := ExpandConstant('{commonpf64}\StretchBIT-archive') + Suffix;
+  Result := RegKeyExists(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\StretchBIT-Archive-' + Edition)
+            or ArchiveAt(Base) or ArchiveAt(Base + '-retry') or ArchiveAt(Base + '-protected');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Old, X86, Other: String;
@@ -532,6 +550,11 @@ var
   Code: Integer;
 begin
   Result := '';
+  if ArchiveInstalled('test', '-test') or ArchiveInstalled('release', '') then begin
+    Result := 'Обнаружена ZIP-версия StretchBIT. Удалите её через «Установленные приложения» Windows, ' +
+              'затем повторите установку. Для обновления ZIP используйте StretchBIT-Setup.exe из архива.';
+    Exit;
+  end;
   Old := '{#OldDir}';
   X86 := ExpandConstant('{commonpf32}\{#AppKey}');
   Other := OtherDir();

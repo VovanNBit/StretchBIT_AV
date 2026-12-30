@@ -38,6 +38,11 @@ begin
   SaveStringToFile(ExpandConstant('{src}\') + Name, '1', False);
 end;
 
+function ProbeRegistered(const Key: String): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{src}\registered'));
+end;
+
 procedure CloseFolder(const Dir: String);
 begin
 end;
@@ -84,7 +89,8 @@ def _migration_code():
             part("procedure ResumeService", "function InitializeUninstall"))
     code = code.replace("Exec(", "ProbeExec(")
     code = code.replace("'{#OldDir}'", r"ExpandConstant('{src}\old')")
-    code = code.replace("{commonpf32}", "{src}")
+    code = code.replace("{commonpf32}", "{src}").replace("{commonpf64}", "{src}")
+    code = code.replace("RegKeyExists(HKLM64, ", "ProbeRegistered(")
     code = code.replace("OtherDir()", r"ExpandConstant('{src}\other')")
     return code.replace("OtherFound and (OtherPage.SelectedValueIndex = 0) and not WizardSilent",
                         r"FileExists(ExpandConstant('{src}\switch'))")
@@ -93,7 +99,7 @@ def _migration_code():
 def test_probe_has_no_system_actions():
     code = _migration_code()
     assert "robocopy.exe" in code and "CheckTree(Src, Dst, True)" in code
-    for token in ("{commonpf", "{#OldDir}", "DelTree(", "RegDelete", "ShellExec(", " Exec("):
+    for token in ("{commonpf", "{#OldDir}", "DelTree(", "RegKeyExists", "HKLM", "RegDelete", "ShellExec(", " Exec("):
         assert token not in code
 
 
@@ -117,7 +123,7 @@ def probe(tmp_path_factory):
     return folder / "probe.exe"
 
 
-def _run(probe, root, *, success):
+def _run(probe, root, *, success, before_stop=False):
     exe = root / "probe.exe"
     shutil.copyfile(probe, exe)
     log = root / "probe.log"
@@ -126,7 +132,7 @@ def _run(probe, root, *, success):
     assert run.returncode == (0 if success else 7), log.read_text(encoding="utf-8-sig", errors="replace")
     if not success:
         assert not list(root.glob("remove-*"))
-        assert (root / "resume-own").exists()
+        assert (root / "resume-own").exists() is not before_stop
 
 
 def _put(root: Path, name: str, data=b"test"):
@@ -149,6 +155,21 @@ def test_in_place_and_silent_keep_other(probe, tmp_path):
     assert own.read_bytes() == b"test" and other.read_bytes() == b"different"
     assert not list(tmp_path.glob("remove-*"))
     assert not (tmp_path / "target/app/transfer_from.txt").exists()
+
+
+@pytest.mark.parametrize("marker", [
+    "registered",
+    "StretchBIT-archive/archive-ready.json",
+    "StretchBIT-archive-test-retry/archive-pending.json",
+    "StretchBIT-archive-protected/archive-host.pid",
+])
+def test_installer_refuses_parallel_zip_before_transfer(probe, tmp_path, marker):
+    previous = _put(tmp_path, marker)
+    _put(tmp_path, "old/app/reports/keep.txt")
+    _run(probe, tmp_path, success=False, before_stop=True)
+    assert previous.read_bytes() == b"test"
+    assert not (tmp_path / "target/StretchBIT.exe").exists()
+    assert not list(tmp_path.glob("remove-*"))
 
 
 @pytest.mark.parametrize("source", ["old", "x86", "other"])

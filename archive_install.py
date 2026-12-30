@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import time
 import uuid
 from pathlib import Path
 
@@ -151,7 +152,32 @@ def carry(source, target, names=MUTABLE):
         if dst.exists():
             checked_dir(dst)
             dst.rmdir()  # только пустой каталог
-        src.rename(dst)
+        windows.rename_folder(src, dst)
+
+
+DRIVER = "app/native/windivert/WinDivert64.sys"
+
+
+def unlink_driver(path, root, data):
+    """Только уже проверенный файл в выведенной из эксплуатации копии."""
+    for attempt in range(3):
+        try:
+            path.unlink()
+            return False
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            if attempt < 2:
+                time.sleep(0.15)
+                continue
+            base, _, suffix = root.name.partition(".")
+            kind, _, token = suffix.partition("-")
+            if (root.with_name(base) not in roots(data) or kind not in ("backup", "retired", "new")
+                    or len(token) != 32 or any(c not in "0123456789abcdef" for c in token)
+                    or path != root / DRIVER or not winacl.admin_only(path)[0]):
+                raise
+            windows.delete_on_reboot(path)
+            return True
 
 
 def discard(root, data):
@@ -161,6 +187,7 @@ def discard(root, data):
     checked_dir(root)
     files = dict(data["files"])
     folders = set()
+    pending = None
     for name, digest in files.items():
         path = root / deployment.relative_file(name)
         privatefiles._check_path(path)
@@ -170,23 +197,37 @@ def discard(root, data):
         with programfiles.locked_input(path, root) as (stream, _):
             matches = hashlib.file_digest(stream, "sha256").hexdigest() == digest
         if matches:
-            path.unlink()
+            if name == DRIVER:
+                if unlink_driver(path, root, data):
+                    pending = path
+            else:
+                path.unlink()
     for name in (deployment.MANIFEST, deployment.READY_FILE, deployment.PENDING_FILE,
                  windows.STOP, "archive-host.pid", "archive-options.json"):
         path = root / name
         privatefiles._check_path(path)
         path.unlink(missing_ok=True)
     for sub in sorted(folders, key=lambda x: -len(x.parts)):
+        directory = root / sub
+        if pending and directory == pending.parent and list(directory.iterdir()) == [pending]:
+            windows.delete_on_reboot(directory)
+            pending = directory
+            continue
         try:
-            (root / sub).rmdir()
+            directory.rmdir()
         except OSError:
-            pass
+            pass  # каталог может содержать пользовательские файлы
+    return pending is not None
+
+
+def service_conflict(data):
+    from service import scm
+    service = "StretchBITService" + ("-test" if data["edition"] == "test" else "")
+    return runtime.conflicting_service() or bool(scm.query(service))
 
 
 def check_conflicts(data):
-    from service import scm
-    service = "StretchBITService" + ("-test" if data["edition"] == "test" else "")
-    if runtime.conflicting_service() or scm.query(service):
+    if service_conflict(data):
         raise RuntimeError("Обнаружена служба StretchBIT. Сначала удалите конфликтующую установку через Windows.")
     other = {"edition": "test" if data["edition"] == "release" else "release"}
     inventory = windows.tasks()
@@ -204,17 +245,36 @@ class Change:
         self.state = runtime.data_dir(root)
         self.journal = self.state / JOURNAL
         self.saved = self.state / "saved"
+        self.notices = []
 
-    def restore(self):
+    def retire(self, directory, data):
+        # Ошибка уборки изолированной копии не отменяет проверку нового ядра.
+        try:
+            if discard(directory, data):
+                self.notices.append("Windows удалит занятый драйвер прежней копии при перезагрузке.")
+        except OSError as error:
+            self.notices.append(f"Не удалось полностью очистить {directory}. Перезагрузите компьютер.\n{error}")
+
+    def committed(self):
+        return self.journal.exists() and json.loads(read(self.journal)).get("committed") is True
+
+    def restore(self, *, just_installed=False):
         record = json.loads(read(self.journal))
         token = uuid.UUID(hex=record["id"]).hex
         backup = self.root.with_name(self.root.name + ".backup-" + token)
         new = self.root.with_name(self.root.name + ".new-" + token)
         old = record["old"]
         if record.get("committed"):
-            if backup.exists():
-                discard(backup, old)
-            self.journal.unlink()
+            if not owned(self.root) or previous(self.root, self.data) != record["new"]:
+                raise PermissionError("Не удалось подтвердить результат прерванной установки.")
+            if old and backup.exists():
+                self.retire(backup, old)
+            try:
+                self.journal.unlink()
+            except OSError as error:
+                if not just_installed:
+                    raise
+                self.notices.append(f"Не удалось убрать журнал завершённой установки.\n{error}")
             return
         if backup.exists() or not old:
             if self.root.exists():
@@ -223,13 +283,13 @@ class Change:
                 destination = backup if old else self.saved
                 if destination.exists():
                     carry(self.root, destination)
-                discard(self.root, record["new"])
-                if self.root.exists():
-                    self.root.rename(self.root.with_name(self.root.name + ".retained-" + token))
+                retired = self.root.with_name(self.root.name + ".retired-" + token)
+                windows.rename_folder(self.root, retired)
+                self.retire(retired, record["new"])
             if backup.exists():
-                backup.rename(self.root)
+                windows.rename_folder(backup, self.root)
         if new.exists():
-            discard(new, record["new"])
+            self.retire(new, record["new"])
         if old:
             (self.root / windows.STOP).unlink(missing_ok=True)
             write(self.state / OWNER, owner(self.root, old))
@@ -275,15 +335,19 @@ class Change:
             checked_dir(self.saved / "app")
         progress(7, "Подготовка защищённой копии")
         archive_setup.copy_package(self.source, new, data, progress)
-        write(self.journal, record)
+        try:
+            write(self.journal, record)
+        except OSError:
+            self.retire(new, data)
+            raise
         try:
             progress(50, "Завершение работы предыдущей версии")
             if old or has_task:
                 windows.stop(root, legacy=not old or not old.get("setup"))
                 windows.delete_task(root)
             if old:
-                root.rename(backup)
-            new.rename(root)
+                windows.rename_folder(root, backup)
+            windows.rename_folder(new, root)
             carry(backup if old else self.saved, root)
             progress(65, "Настройка фонового ядра")
             write(self.state / OWNER, owner(root, data))
@@ -300,48 +364,61 @@ class Change:
             progress(94, "Возврат предыдущей версии")
             self.restore()
             raise
-        self.restore()  # после фиксации удаляется только прежняя поставка
+        self.restore(just_installed=True)  # после фиксации удаляется только прежняя поставка
         progress(100, "Ядро подключено. Запуск StretchBIT")
 
     def remove(self, options, release_user, progress, parent=None):
         root = self.root
         if previous(root, self.data) != self.data or not owned(root):
             raise PermissionError("Не удалось подтвердить удаляемую копию.")
+        if self.journal.exists():
+            if not self.committed():
+                raise RuntimeError("Сначала восстановите прерванную установку с помощью ZIP.")
+            self.restore()
         progress(15, "Завершение работы StretchBIT")
         registered = windows.owned_task(root, windows.tasks())
+        if not self.saved.exists():
+            programfiles.mkdir(self.saved)
+        checked_dir(self.saved)
+        if not (self.saved / "app").exists():
+            programfiles.mkdir(self.saved / "app")
+        checked_dir(self.saved / "app")
+        retired = root.with_name(root.name + ".retired-" + uuid.uuid4().hex)
+        moved = False
+        preserved = ("quarantine_data", "logs", "reports") if options & 2 else ("quarantine_data",)
+        transferred = []
         try:
             windows.stop(root, ignore_pid=parent)
             release_user(options)
             progress(45, "Остановка задачи защиты")
+            windows.rename_folder(root, retired)
+            moved = True
+            progress(60, "Перенос защищённых данных")
+            for name in preserved:
+                if (retired / "app" / name).exists():
+                    carry(retired, self.saved, (name,))
+                    transferred.append(name)
             windows.detach(root)
             windows.delete_task(root)
         except Exception:
+            if moved:
+                carry(self.saved, retired, transferred)
+                windows.rename_folder(retired, root)
             (root / windows.STOP).unlink(missing_ok=True)
-            if registered and windows.owned_task(root, windows.tasks()):
+            if registered and windows.owned_task(root, windows.tasks()) and not runtime.conflicting_service():
                 runtime._task_command(["/Run", "/TN", deployment.task_name(root)], "Ядро не перезапущено")
             raise
-        if not self.saved.exists():
-            programfiles.mkdir(self.saved)
-            programfiles.mkdir(self.saved / "app")
-        checked_dir(self.saved)
-        checked_dir(self.saved / "app")
-        progress(60, "Перенос защищённых данных")
-        carry(root, self.saved, ("quarantine_data",))
-        if options & 2:
-            carry(root, self.saved, ("logs", "reports"))
-        else:
+        windows.register(root, self.data, remove=True)
+        if not options & 2:
             for name in ("logs", "reports"):
-                remove_directory(root / "app" / name)
+                remove_directory(retired / "app" / name)
             (self.state / "archive-host.log").unlink(missing_ok=True)
         for name in ("cache", *DATABASES):
-            remove_directory(root / "app" / name)
+            remove_directory(retired / "app" / name)
         if not options & 1:
             (self.state / "config.json").unlink(missing_ok=True)
         progress(82, "Удаление компонентов программы")
-        discard(root, self.data)
-        if root.exists():
-            root.rename(root.with_name(root.name + ".retained-" + uuid.uuid4().hex))
-        windows.register(root, self.data, remove=True)
+        self.retire(retired, self.data)
         for name in (INVENTORY, "launcher-task.xml"):
             (self.state / name).unlink(missing_ok=True)
         progress(100, "Удаление завершено")

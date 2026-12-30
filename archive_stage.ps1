@@ -6,6 +6,13 @@ $source=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__SOURCE_BA
 $expected='__MANIFEST_SHA256__'
 $source=[IO.Path]::GetFullPath($source).TrimEnd([char]92)
 $stage=$null
+function Cleanup {
+  if (!$stage) {return}
+  for ($i=0;$i -lt 12;$i++) {
+    try {[IO.Directory]::Delete($stage,$true);return} catch {Start-Sleep -Milliseconds 250}
+  }
+  [void]$native::MessageBoxW([IntPtr]::Zero,("Не удалось удалить временный каталог мастера: "+$stage),'StretchBIT',48)
+}
 try {
   # Reflection.Emit не создаёт исходники/сборки компилятора в пользовательском TEMP.
   $an=New-Object Reflection.AssemblyName('StretchBITArchiveNative')
@@ -118,8 +125,8 @@ try {
     $ancestor=$ancestor.Parent
   }
   if ([IO.Directory]::Exists($target)) {throw 'Maintenance directory exists'}
-  $stage=$target+'.setup-'+[Guid]::NewGuid().ToString('N')
-  [void][IO.Directory]::CreateDirectory($stage,$ds)
+  [void][IO.Directory]::CreateDirectory($target,$ds)
+  $stage=$target
   $total=[int64]0
   foreach($item in $names) {
     if ($item.Value -notmatch '^[0-9a-f]{64}$') {throw 'Invalid package digest'}
@@ -150,8 +157,6 @@ try {
     PublishAccess $d $true
   }
   PublishAccess $stage $true
-  [IO.Directory]::Move($stage,$target)
-  $stage=$null
   $start=New-Object Diagnostics.ProcessStartInfo
   $start.FileName=[IO.Path]::Combine($target,'StretchBIT.exe')
   $start.Arguments='--archive-maintenance __MODE__ __OPTIONS__ __PARENT__'
@@ -169,12 +174,11 @@ try {
   $process.WaitForExit()
   $code=$process.ExitCode
   $process.Dispose()
-  for ($i=0;$i -lt 12;$i++) {
-    try {[IO.Directory]::Delete($target,$true);break} catch {Start-Sleep -Milliseconds 250}
-  }
+  Cleanup
   exit $code
 } catch {
-  if ($stage -and [IO.Directory]::Exists($stage)) {[IO.Directory]::Delete($stage,$true)}
-  if ($native) {[void]$native::MessageBoxW([IntPtr]::Zero,('Archive setup failed: '+$_.Exception.Message),'StretchBIT',16)}
-  exit 1
+  $reason=$_.Exception.GetBaseException().Message
+  if ($native) {[void]$native::MessageBoxW([IntPtr]::Zero,('Ошибка запуска мастера: '+$reason),'StretchBIT',16)}
+  Cleanup
+  exit 10
 }

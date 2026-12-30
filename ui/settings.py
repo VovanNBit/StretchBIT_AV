@@ -501,9 +501,9 @@ def ensure_autostart() -> None:
         pass  # например, планировщик запрещён политикой: повторим при следующем запуске
 
 
-def remove_install_autostart() -> None:
-    """Деинсталляция с правами: задания всех SID, но только для удаляемой копии программы."""
-    if machine_startup_current():
+def remove_install_autostart(archive_root: Path | None = None) -> None:
+    """Удалять только задания целевой копии, включая вызов из внешнего ZIP-мастера."""
+    if archive_root is None and machine_startup_current():
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, RUN_KEY, 0,
                             winreg.KEY_READ | winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
             # Повторно проверить под тем же открытым ключом: не удалить запись другой копии.
@@ -530,7 +530,12 @@ def remove_install_autostart() -> None:
             continue
         command = root.findtext("t:Actions/t:Exec/t:Command", "", ns)
         working = root.findtext("t:Actions/t:Exec/t:WorkingDirectory", "", ns)
-        if command.casefold() == exe.casefold() and working.casefold() == str(PROJECT_DIR).casefold():
+        if archive_root is not None:
+            matches = (Path(command) == archive_root / "StretchBIT.exe"
+                       and Path(working) in (archive_root, archive_root / "app"))
+        else:
+            matches = command.casefold() == exe.casefold() and working.casefold() == str(PROJECT_DIR).casefold()
+        if matches:
             deleted = _schtasks("/Delete", "/TN", name, "/F")
             if deleted.returncode != 0:
                 raise OSError(f"Не удалось удалить задание {name}")

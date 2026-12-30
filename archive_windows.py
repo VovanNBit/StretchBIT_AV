@@ -32,6 +32,26 @@ def exclusive(name):
         kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
+def rename_folder(source, target):
+    """Фильтр файловой системы может кратковременно удерживать каталог."""
+    for attempt in range(6):
+        try:
+            source.rename(target)
+            return
+        except OSError as error:
+            if attempt == 5 or getattr(error, "winerror", None) not in (5, 32, 33) or target.exists():
+                raise
+            time.sleep(0.1 * (attempt + 1))
+
+
+def delete_on_reboot(path):
+    move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+    move.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)
+    move.restype = ctypes.c_int
+    if not move(str(path), None, 4):  # MOVEFILE_DELAY_UNTIL_REBOOT
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def tasks():
     # Только задачи семейства ZIP. Ошибку перечисления нельзя считать пустым списком.
     result = syscmd.powershell(
@@ -188,6 +208,44 @@ def signal_probe(handle):
     kernel.SetEvent.argtypes = [ctypes.c_void_p]
     if not kernel.SetEvent(handle):
         raise ctypes.WinError(ctypes.get_last_error())
+
+
+def run_limited_cleanup(nonce):
+    """Только собственная ограниченная половина UAC. Нет токена — сохраняем профиль."""
+    from ctypes import wintypes
+    from service import elevate, winapi
+    if not winapi.full_elevation():
+        return None
+    linked = winapi._current_token_info(19)  # TokenLinkedToken
+    if not linked:
+        return None
+    token = wintypes.HANDLE.from_buffer(linked).value
+    try:
+        kind = winapi._token_info(token, 18)  # TokenElevationTypeLimited
+        sid = winapi.current_sid()
+        if not kind or int.from_bytes(kind.raw[:4], "little") != 3 or not sid or winapi.token_sid(token) != sid:
+            return None
+        root = deployment.package_root()
+        exe = str(root / EXE)
+        args = ctypes.create_unicode_buffer(subprocess.list2cmdline(
+            [exe, "--archive-remove", "--profile-only", nonce]))
+        startup = winapi.STARTUPINFOW()
+        startup.cb = ctypes.sizeof(startup)
+        pi = winapi.PROCESS_INFORMATION()
+        launch = winapi.advapi().CreateProcessWithTokenW
+        launch.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPWSTR,
+                           wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                           ctypes.POINTER(winapi.STARTUPINFOW), ctypes.POINTER(winapi.PROCESS_INFORMATION)]
+        launch.restype = wintypes.BOOL
+        if not launch(token, 0, exe, args, 0, None, str(root), ctypes.byref(startup), ctypes.byref(pi)):
+            return None
+    finally:
+        winapi.close(token)
+    winapi.close(pi.hThread)
+    if winapi.k32().WaitForSingleObject(pi.hProcess, 45000) != 0:
+        winapi.close(pi.hProcess)
+        raise OSError("Не завершилась очистка пользовательского профиля.")
+    return elevate.exit_code(pi.hProcess)
 
 
 def publish_request(stage, name, value):

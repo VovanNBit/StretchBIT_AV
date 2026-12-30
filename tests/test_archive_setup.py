@@ -514,6 +514,11 @@ def test_staging_uses_system_powershell_encoded_text_and_safe_cwd(sandbox, monke
     monkeypatch.setattr(elevate, "start", lambda *args: pytest.fail("Source EXE elevation is forbidden"))
     assert archive_setup._start_provisioner(sandbox.source, sandbox.data) == 123
     executable, cwd, parameters, verb = captured[0]
+    assert archive_setup._start_provisioner(sandbox.source, sandbox.data, mode="remove") == 123
+    assert captured[-1][3] == "runas"
+    monkeypatch.setattr("trustseal.is_admin", lambda: True)
+    assert archive_setup._start_provisioner(sandbox.source, sandbox.data, mode="remove") == 123
+    assert captured[-1][3] == "open"
     assert executable == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     assert cwd == r"C:\Windows\System32" and verb == "runas"
     text = base64.b64decode(parameters.split()[-1]).decode("utf-16-le")
@@ -888,3 +893,346 @@ def test_zip_request_published_only_after_acl(tmp_path, monkeypatch, sandbox):
     monkeypatch.setattr(windows.programfiles, "publish_acl", publish)
     windows.publish_request(tmp_path, request.name, 1)
     assert request.read_bytes() == b"1"
+
+
+@pytest.fixture
+def busy_driver(maintenance, monkeypatch):
+    import archive_install as install
+    import archive_windows as windows
+    s = maintenance
+    driver = s.source / install.DRIVER
+    driver.parent.mkdir(parents=True)
+    driver.write_bytes(b"test driver")
+    s.data["files"][install.DRIVER] = hashlib.sha256(driver.read_bytes()).hexdigest()
+    signed_manifest(s.source, s.data)
+    s.pending = []
+    s.driver = s.target / install.DRIVER
+    monkeypatch.setattr(windows, "delete_on_reboot", s.pending.append)
+    s.install()
+    original = Path.unlink
+
+    def locked(path, *args, **kwargs):
+        if path.name == driver.name:
+            exc = PermissionError("driver in use")
+            exc.winerror = 5
+            raise exc
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    return s
+
+
+def test_zip_busy_backup_does_not_cancel_gui_launch(busy_driver):
+    s = busy_driver
+    (s.target / "keep.txt").write_text("private")
+    s.install()
+    assert deployment.ready(s.target) and not s.change.journal.exists()
+    assert s.driver.exists() and len(s.tasks) == 1
+    assert s.pending[0].name == "WinDivert64.sys"
+    backup = s.pending[0].relative_to(s.pf).parts[0]
+    assert backup.startswith(s.target.name + ".backup-")
+    assert s.pf / backup not in s.pending
+    assert (s.pf / backup / "keep.txt").read_text() == "private"
+    assert all(p.is_relative_to(s.pf / backup) for p in s.pending)
+    assert "перезагрузке" in s.change.notices[0]
+
+
+def test_zip_remove_busy_driver_then_reinstall(busy_driver):
+    s = busy_driver
+    (s.target / "app/quarantine_data/protected").write_bytes(b"keep")
+    s.change.remove(3, lambda _: None, lambda *_: None)
+    assert not s.tasks and not s.registrations and not s.target.exists()
+    assert s.pending[-1].name.startswith(s.target.name + ".retired-")
+    assert all(p.parent == q for p, q in zip(s.pending, s.pending[1:]))
+    s.install()
+    assert (s.target / "app/quarantine_data/protected").read_bytes() == b"keep"
+    assert s.driver.is_file() and all(not p.is_relative_to(s.target) for p in s.pending)
+
+
+def test_zip_driver_modified_never_scheduled(busy_driver):
+    s = busy_driver
+    s.driver.write_bytes(b"changed")
+    s.install()
+    assert not s.pending
+    assert next(s.pf.glob("*.backup-*/app/native/windivert/WinDivert64.sys")).read_bytes() == b"changed"
+
+
+def test_zip_cleanup_failure_after_commit_is_visible(busy_driver, monkeypatch):
+    import archive_windows as windows
+    s = busy_driver
+
+    def denied(_path):
+        raise PermissionError("blocked")
+
+    monkeypatch.setattr(windows, "delete_on_reboot", denied)
+    s.install()
+    assert deployment.ready(s.target) and not s.change.journal.exists()
+    assert "blocked" in s.change.notices[0] and s.driver.exists()
+
+
+def test_zip_remove_completes_interrupted_backup_cleanup(busy_driver, monkeypatch):
+    import archive_install as install
+    s = busy_driver
+    with monkeypatch.context() as patch:
+        def interrupted(*args):
+            raise KeyboardInterrupt
+
+        patch.setattr(install, "discard", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            s.install()
+    assert s.change.committed() and deployment.ready(s.target)
+    s.change.remove(3, lambda _: None, lambda *_: None)
+    assert not s.change.journal.exists() and not s.target.exists()
+    assert any(".backup-" in str(p) for p in s.pending)
+
+
+def test_zip_remove_failed_move_preserves_installation(maintenance, monkeypatch):
+    import archive_windows as windows
+    s = maintenance
+    s.install()
+    (s.target / "app/quarantine_data/item").write_bytes(b"keep")
+    calls = []
+
+    def denied(*args):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(windows, "rename_folder", denied)
+    monkeypatch.setattr(archive_runtime, "_task_command", lambda *args: calls.append(args))
+    with pytest.raises(PermissionError, match="locked"):
+        s.change.remove(3, lambda _: None, lambda *_: None)
+    assert s.tasks and s.registrations and len(calls) == 1
+    assert (s.target / "app/quarantine_data/item").read_bytes() == b"keep"
+
+
+def test_zip_rename_retries_transient_denial_only(tmp_path, monkeypatch):
+    import archive_windows as windows
+    calls = []
+    src, dst = tmp_path / "source", tmp_path / "target"
+
+    def rename(*_):
+        calls.append(True)
+        if len(calls) == 1:
+            exc = PermissionError("locked")
+            exc.winerror = 32
+            raise exc
+
+    monkeypatch.setattr(Path, "rename", rename)
+    windows.rename_folder(src, dst)
+    assert len(calls) == 2
+    calls.clear()
+    dst.mkdir()
+    with pytest.raises(PermissionError):
+        windows.rename_folder(src, dst)
+    assert len(calls) == 1
+
+
+def test_zip_conflict_ui_requires_explicit_confirmation(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from ui.archive_wizard import Wizard
+    app = QApplication.instance() or QApplication([])
+    calls = []
+    for confirmed in (False, True):
+        panel = Wizard(tmp_path, "test", "Удалить ZIP", 0, lambda flags, _: calls.append(flags),
+                       removing=True, cleanup=True)
+        panel.show()
+        assert not panel.boxes and not calls
+        if confirmed:
+            panel.next.click()
+            assert panel.worker.wait(2000)
+            app.processEvents()
+        panel.close()
+    assert calls == [3]
+    monkeypatch.setattr("diag.consent.text", lambda: "TEST")
+    wizard = Wizard(tmp_path, "test", "Заменить сборку", 6, None)
+    wizard.show()
+    wizard.next.click()
+    wizard.agreement.click()
+    app.processEvents()
+    assert wizard.next.width() >= wizard.next.fontMetrics().horizontalAdvance("Заменить сборку") + 24
+    wizard.close()
+
+
+def test_zip_stage_and_installer_interlock():
+    root = Path(archive_setup.__file__).parent
+    script = (root / "archive_stage.ps1").read_text(encoding="utf-8")
+    assert "[IO.Directory]::Move" not in script and ".setup-" not in script
+    assert script.index("PublishAccess $stage $true") < script.index("ProcessStartInfo")
+    assert "GetBaseException().Message" in script
+    iss = (root / "installer.iss").read_text(encoding="utf-8")
+    assert r"SetupMutex=Global\StretchBIT-Archive-Maintenance" in iss
+    before_stop = iss.split("function PrepareToInstall", 1)[1].split("Stopped := StopService()", 1)[0]
+    assert "ArchiveInstalled('test', '-test')" in before_stop and "ArchiveInstalled('release', '')" in before_stop
+
+
+def test_zip_running_host_yields_to_installer_service(monkeypatch, tmp_path):
+    states = iter([False, True])
+    monkeypatch.setattr(archive_runtime, "conflicting_service", lambda: next(states))
+    waits = []
+    monkeypatch.setattr(archive_runtime.time, "sleep", waits.append)
+    archive_runtime.wait_for_shutdown(tmp_path, lambda _: False)
+    assert waits == [1] * 5
+
+
+def test_zip_external_cleanup_keeps_installer_startup(monkeypatch, tmp_path):
+    from ui import settings
+    archived = tmp_path / "StretchBIT-archive-test"
+    installed = tmp_path / "StretchBIT-test"
+    tasks = {settings.TASK_NAME + "-S-1-2": archived, settings.TASK_NAME + "-S-1-3": installed}
+    deleted = []
+
+    def schtasks(*args):
+        if args[0] == "/Delete":
+            deleted.append(args[2])
+            return SimpleNamespace(returncode=0)
+        if "/XML" not in args:
+            return SimpleNamespace(returncode=0, stdout="\n".join(tasks))
+        path = tasks[args[2]]
+        xml = ('<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec>'
+               f'<Command>{path / "StretchBIT.exe"}</Command><WorkingDirectory>{path / "app"}</WorkingDirectory>'
+               '</Exec></Actions></Task>')
+        return SimpleNamespace(returncode=0, stdout=xml)
+
+    monkeypatch.setattr(settings, "_schtasks", schtasks)
+    monkeypatch.setattr(settings, "machine_startup_current", lambda: pytest.fail("Installer startup"))
+    settings.remove_install_autostart(archive_root=archived)
+    assert deleted == [settings.TASK_NAME + "-S-1-2"]
+
+
+@pytest.fixture
+def removal_entry(maintenance, monkeypatch):
+    import archive_user as user
+
+    s = maintenance
+    s.install()
+    monkeypatch.setattr(deployment, "package_root", lambda: s.target)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(s.target / "StretchBIT.exe"))
+    monkeypatch.setattr(user.winapi, "current_sid", lambda: "S-1-5-21-99")
+    monkeypatch.setattr(user.windows, "exclusive", lambda _: nullcontext())
+    monkeypatch.setattr(user.windows, "probe_event", lambda _: pytest.fail("No install probe during removal"))
+    kernel = user.winapi.k32() if sys.platform == "win32" else SimpleNamespace()
+    monkeypatch.setattr(kernel, "WaitForSingleObject", lambda *_: 258, raising=False)
+    monkeypatch.setattr(user.winapi, "k32", lambda: kernel)
+    close = user.winapi.close
+    monkeypatch.setattr(user.winapi, "close", lambda handle: None if handle == 81 else close(handle))
+    monkeypatch.setattr(archive_setup, "_start_provisioner", lambda *_: pytest.fail("Unexpected UAC"))
+    monkeypatch.setattr(user.windows, "run_limited_cleanup", lambda _: pytest.fail("Unexpected launch"))
+    s.finish_remove = user.finish_remove
+    monkeypatch.setattr(user, "finish_remove", lambda *_: pytest.fail("Unexpected profile access"))
+    monkeypatch.setattr(user, "shortcuts", lambda *_: pytest.fail("Unexpected shortcuts"))
+    s.args = [sys.executable, "--archive-remove"]
+    s.entry = lambda: user.begin(s.target, s.data, s.args, removing=True)
+    return s
+
+
+@pytest.mark.parametrize("elevated", [True, False])
+@pytest.mark.parametrize("cleanup", [True, False])
+def test_zip_windows_remove_runs_profile_only_as_user(removal_entry, monkeypatch, elevated, cleanup):
+    import archive_user as user
+    s = removal_entry
+    calls = []
+
+    def start(root, data, nonce, mode, flags):
+        assert (root, data, mode, flags) == (s.target, s.data, "remove", 3)
+        stage = s.pf / ("StretchBIT-maint-" + nonce)
+        stage.mkdir()
+        (stage / ("cleanup-user" if cleanup else "remove-user")).write_text("0" if cleanup else "2")
+        return 81
+
+    def limited(nonce):
+        calls.append("limited")
+        monkeypatch.setattr("trustseal.is_admin", lambda: False)
+        return user.begin(s.target, s.data, s.args + ["--profile-only", nonce], removing=True)
+
+    monkeypatch.setattr("trustseal.is_admin", lambda: elevated)
+    monkeypatch.setattr(archive_setup, "_start_provisioner", start)
+    monkeypatch.setattr(user.windows, "run_limited_cleanup", limited)
+    monkeypatch.setattr(user, "finish_remove", lambda *args: calls.append(args))
+    monkeypatch.setattr(user, "shortcuts", lambda *args: calls.append(args))
+    assert s.entry() == 0
+    assert calls == (["limited"] if elevated else []) + [(s.target, 0 if cleanup else 2)]
+
+
+def test_zip_elevated_remove_rejects_untrusted_or_unprepared_source(removal_entry, monkeypatch):
+    import archive_user as user
+    s = removal_entry
+    monkeypatch.setattr("trustseal.is_admin", lambda: True)
+    with pytest.raises(PermissionError):
+        user.begin(s.target, s.data, s.args, removing=False)
+    with pytest.raises(PermissionError):
+        user.begin(s.source, s.data, s.args, removing=True)
+    with pytest.raises(PermissionError):
+        user.begin(s.target, s.data, s.args + ["--profile-only", "a" * 32], removing=True)
+    with pytest.raises(PermissionError):
+        s.finish_remove(s.target, 0)
+    with monkeypatch.context() as patch:
+        patch.setattr("winacl.admin_only", lambda _: (False, "writable"))
+        with pytest.raises(PermissionError):
+            s.entry()
+    (s.target / deployment.READY_FILE).unlink()
+    with pytest.raises(PermissionError):
+        s.entry()
+
+
+def test_zip_profile_helper_requires_protected_request(removal_entry, monkeypatch):
+    import archive_user as user
+    s = removal_entry
+    nonce = "f" * 32
+    s.args.extend(["--profile-only", nonce])
+    with pytest.raises(PermissionError):
+        s.entry()
+    stage = s.pf / ("StretchBIT-maint-" + nonce)
+    stage.mkdir()
+    marker = stage / "remove-user"
+    marker.write_text("0")
+    with monkeypatch.context() as patch:
+        patch.setattr("winacl.admin_only", lambda p: (Path(p) != marker, ""))
+        with pytest.raises(PermissionError):
+            s.entry()
+    marker.write_text("9")
+    with pytest.raises(ValueError):
+        s.entry()
+    marker.write_text("0")
+    monkeypatch.setattr(user.winapi, "current_sid", lambda: "another-admin")
+    assert s.entry() == user.PROFILE_SAVED
+
+
+def test_zip_missing_limited_token_preserves_profile(removal_entry, monkeypatch):
+    import archive_user as user
+    monkeypatch.setattr("trustseal.is_admin", lambda: True)
+    monkeypatch.setattr(user.windows, "run_limited_cleanup", lambda _: None)
+    assert user.complete_profile((removal_entry.target, 0), "d" * 32) == user.PROFILE_SAVED
+
+
+@pytest.mark.parametrize("kind,same_user", [(2, True), (3, False), (3, True)])
+def test_zip_only_own_limited_profile_process(tmp_path, monkeypatch, kind, same_user):
+    import archive_windows as windows
+    from service import elevate, winapi
+    closed, launched = [], []
+
+    def launch(token, flags, exe, args, creation, env, cwd, startup, process):
+        launched.append((exe, args.value, cwd))
+        pi = ctypes.cast(process, ctypes.POINTER(winapi.PROCESS_INFORMATION)).contents
+        pi.hThread, pi.hProcess = 42, 43
+        return True
+
+    monkeypatch.setattr(deployment, "package_root", lambda: tmp_path)
+    monkeypatch.setattr(winapi, "full_elevation", lambda: True)
+    monkeypatch.setattr(winapi, "_current_token_info", lambda _: ctypes.create_string_buffer(
+        (41).to_bytes(ctypes.sizeof(ctypes.c_void_p), "little")))
+    monkeypatch.setattr(winapi, "_token_info", lambda *_: ctypes.create_string_buffer(kind.to_bytes(4, "little")))
+    monkeypatch.setattr(winapi, "current_sid", lambda: "owner")
+    monkeypatch.setattr(winapi, "token_sid", lambda _: "owner" if same_user else "other")
+    monkeypatch.setattr(winapi, "advapi", lambda: SimpleNamespace(CreateProcessWithTokenW=launch))
+    monkeypatch.setattr(winapi, "k32", lambda: SimpleNamespace(WaitForSingleObject=lambda *_: 0))
+    monkeypatch.setattr(winapi, "close", closed.append)
+    monkeypatch.setattr(elevate, "exit_code", lambda h: closed.append(h) or 0)
+    nonce = "b" * 32
+    result = windows.run_limited_cleanup(nonce)
+    if kind == 3 and same_user:
+        exe = str(tmp_path / "StretchBIT.exe")
+        cmd = subprocess.list2cmdline([exe, "--archive-remove", "--profile-only", nonce])
+        assert result == 0 and launched == [(exe, cmd, str(tmp_path))]
+        assert closed == [41, 42, 43]
+    else:
+        assert result is None and not launched and closed == [41]

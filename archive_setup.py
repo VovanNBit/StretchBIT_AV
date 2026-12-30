@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 
 import appinfo
+from archive_windows import rename_folder
 import deployment
 import privatefiles
 import programfiles
@@ -72,7 +73,7 @@ def copy_package(source, target, data, progress=lambda *_: None):
         programfiles.write_new(manifest, json.dumps(
             data, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         programfiles.publish_acl(stage)
-        stage.rename(target)  # без замены существующей папки
+        rename_folder(stage, target)  # без замены существующей папки
     except BaseException:
         # Удаляются лишь созданные этим вызовом файлы, не всё дерево пользователя.
         for path in reversed(files):
@@ -206,7 +207,9 @@ def _start_provisioner(source: Path, data: dict, nonce=None, mode="install", opt
     info = elevate.SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(info)
     info.fMask = elevate.SEE_MASK_NOCLOSEPROCESS
-    info.lpVerb, info.lpFile, info.lpParameters = "runas", str(executable), parameters
+    from trustseal import is_admin
+    info.lpVerb = "open" if mode == "remove" and is_admin() else "runas"
+    info.lpFile, info.lpParameters = str(executable), parameters
     info.lpDirectory, info.nShow = str(system), 0
     shell = ctypes.WinDLL("shell32", use_last_error=True)
     shell.ShellExecuteExW.argtypes = [ctypes.POINTER(elevate.SHELLEXECUTEINFOW)]

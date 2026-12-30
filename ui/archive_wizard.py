@@ -20,19 +20,21 @@ class Worker(QThread):
         self.operation = operation
         self.flags = flags
         self.error = ""
+        self.notice = ""
 
     def run(self):
         try:
-            self.operation(self.flags, self.progress.emit)
+            self.notice = self.operation(self.flags, self.progress.emit) or ""
         except Exception as error:
             self.error = str(error) or type(error).__name__
 
 
 class Wizard(QDialog):
-    def __init__(self, root, edition, action, flags, operation, previous="", removing=False):
+    def __init__(self, root, edition, action, flags, operation, previous="", removing=False, cleanup=False):
         super().__init__()
         self.operation = operation
         self.removing = removing
+        self.cleanup = cleanup
         self.action = action
         self.worker = None
         self.flags = flags
@@ -57,7 +59,12 @@ class Wizard(QDialog):
         first = self.page()
         summary = "Фоновая защита этой редакции будет остановлена." if removing else (
             f"Установлена версия {previous}. Выберите параметры." if previous else "Выберите параметры установки.")
-        first.addWidget(QLabel(summary))
+        if cleanup:
+            summary = ("Уже установлена версия со службой Windows. Будет удалена только прежняя ZIP-копия. "
+                       "Настройки, журналы и карантин сохранятся. Служба останется без изменений.")
+        description = QLabel(summary)
+        description.setWordWrap(True)
+        first.addWidget(description)
         path = QLabel(str(root))
         path.setWordWrap(True)
         path.setStyleSheet("background:#172333;color:#b9daff;padding:12px;border-radius:6px")
@@ -65,6 +72,8 @@ class Wizard(QDialog):
         texts = (["Сохранить настройки программы", "Сохранить журналы"] if removing else
                  ["Запускать StretchBIT вместе с Windows", "Создать ярлык на рабочем столе",
                   "Создать ярлык в меню «Пуск»"])
+        if cleanup:
+            texts = []
         self.boxes = []
         for i, text in enumerate(texts):
             box = QCheckBox(text)
@@ -137,9 +146,14 @@ class Wizard(QDialog):
         self.step.setText(f"Шаг {i + 1} из {self.pages.count()}")
         self.title.setText("Удаление StretchBIT" if self.removing else
                            ("Параметры установки", "Лицензионное соглашение", "Установка StretchBIT")[i])
+        if self.cleanup:
+            self.title.setText("Удаление прежней ZIP-копии")
         self.back.setVisible(not self.removing and i == 1)
         self.next.setText("Далее" if i == 0 and not self.removing else self.action)
         self.next.setEnabled(self.removing or i == 0 or self.agreement.isChecked())
+        self.next.ensurePolished()
+        self.next.setMinimumWidth(max(106, self.next.fontMetrics().horizontalAdvance(self.next.text()) + 44,
+                                      self.next.sizeHint().width()))
 
     def advance(self):
         if self.worker:
@@ -151,7 +165,7 @@ class Wizard(QDialog):
                 return
             if not self.agreement.isChecked():
                 return
-        self.flags = sum(1 << i for i, box in enumerate(self.boxes) if box.isChecked())
+        self.flags = 3 if self.cleanup else sum(1 << i for i, box in enumerate(self.boxes) if box.isChecked())
         self.pages.setCurrentIndex(self.pages.count() - 1)
         self.refresh()
         self.next.hide()
@@ -181,6 +195,9 @@ class Wizard(QDialog):
             self.cancel.setText("Закрыть")
             self.cancel.show()
         else:
+            if self.worker.notice:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.information(self, "StretchBIT", self.worker.notice)
             self.accept()
 
     def reject(self):
@@ -218,16 +235,25 @@ def main(argv):
             sid = winapi.process_sid(parent)
             if not sid or parent_image.name != windows.EXE:
                 raise PermissionError("Исходный пользователь недоступен. Запустите мастер повторно.")
-            if not removing:
-                install.check_conflicts(data)
             root = install.choose(data, windows.tasks())
             change = install.Change(stage, data, root)
-            interrupted = change.journal.exists()
+            interrupted = change.journal.exists() and not change.committed()
             old = None if interrupted else install.previous(root, data)
             if removing and (parent_image.parent != root or old != data):
                 raise PermissionError("Сначала восстановите установку с помощью ZIP.")
-            action = "Удалить" if removing else install.action(data, old, interrupted or bool(
-                install.owned(root) and not old))
+            cleanup = install.service_conflict(data)
+            if cleanup:
+                if not old or not install.owned(root):
+                    raise PermissionError("Уже установлена версия со службой Windows. "
+                                          "Подтверждённая ZIP-копия этой редакции не найдена.")
+                removing = True
+                change = install.Change(stage, old, root)
+                action = "Удалить ZIP"
+            elif removing:
+                action = "Удалить"
+            else:
+                install.check_conflicts(data)
+                action = install.action(data, old, interrupted or bool(install.owned(root) and not old))
 
             def release_user(options):
                 handle = winapi.k32().OpenProcess(0x100000 | 0x1000, False, parent)
@@ -236,13 +262,22 @@ def main(argv):
                 try:
                     if winapi.process_image(parent).casefold() != str(parent_image).casefold():
                         raise OSError("Изменился исходный процесс.")
-                    windows.publish_request(stage, "remove-user", options)
+                    from ui import settings
+                    settings.remove_install_autostart(archive_root=root)
+                    if cleanup:
+                        windows.publish_request(stage, "cleanup-user", install.roots(data).index(root))
+                    else:
+                        windows.publish_request(stage, "remove-user", options)
                     if winapi.k32().WaitForSingleObject(handle, 60000) != 0:
                         raise OSError("Не завершена очистка профиля пользователя.")
                     from service import elevate
                     code = elevate.exit_code(handle)
                     handle = None
-                    if code != 0:
+                    from archive_user import PROFILE_SAVED
+                    if code == PROFILE_SAVED:
+                        change.notices.append("Не удалось безопасно открыть профиль владельца ZIP. "
+                                              "Личные данные и ярлыки оставлены без изменений.")
+                    elif code != 0:
                         raise OSError("Не завершена очистка профиля пользователя.")
                 finally:
                     if handle:
@@ -257,18 +292,20 @@ def main(argv):
                         windows.wait_for_user(stage, install.roots(data).index(root))
 
                     change.install(options, sid, progress, confirm)
+                return "\n".join(change.notices)
 
             screenfit.apply_scale()
             app = QApplication([sys.executable])
             app.setWindowIcon(load_app_icon())
             screenfit.install(app)
             theme.apply_theme(app, "dark")
-            wizard = Wizard(root, data["edition"], action, flags, perform, old["version"] if old else "", removing)
+            wizard = Wizard(root, data["edition"], action, flags, perform,
+                            old["version"] if old else "", removing, cleanup)
             if not wizard.exec():
-                return 1
+                return 11
             if removing:
                 return 0
             return 32 + 8 * install.roots(data).index(root) + wizard.flags
     except Exception as error:
         archive_setup._message(f"Мастер StretchBIT не смог продолжить.\n{error}", 0x10)
-        return 1
+        return 10
