@@ -42,7 +42,8 @@ MAX_TOTAL = 128 * 2 ** 20
 MAX_FILES = 256
 EXTENDED_DETAILS = (
     "Расширенный локальный архив: app.log и его ротация, crash.log со стеками, журналы "
-    "службы, снимок состояния программы и Windows, статусы функций и комментарии тестирования.\n\n"
+    "службы, доступные журналы ядра и мастера ZIP, снимок состояния программы и Windows, "
+    "статусы функций и комментарии тестирования.\n\n"
     "Тексты проходят маскирование, но полная анонимность НЕ гарантируется: старые логи, "
     "стеки и комментарии могут содержать личные сведения. Не публикуйте ZIP открыто; "
     "проверьте его перед ручной передачей разработчику.\n\n"
@@ -136,12 +137,22 @@ def _add_file(z: zipfile.ZipFile, path: Path, arcname: str, budget=None) -> None
     z.writestr(arcname, data, zipfile.ZIP_STORED)
 
 
-def _add_folder(z: zipfile.ZipFile, folder: Path, prefix: str, progress=None, skip=None, budget=None) -> int:
+def _add_archive_logs(z, progress, budget):
+    import archive_runtime
+    folder = archive_runtime.data_dir()
+    names = {"archive-setup.json", "archive-host.log"}
+    names.update(f"archive-host.log.{i}" for i in range(1, 6))
+    return _add_folder(z, folder, "archive-logs", progress, skip=lambda p: p.name not in names,
+                       budget=budget, flat=True)
+
+
+def _add_folder(z: zipfile.ZipFile, folder: Path, prefix: str, progress=None, skip=None, budget=None,
+                *, flat=False) -> int:
     count = 0
-    if not folder.is_dir():
-        return 0
     import privatefiles
     try:
+        if not folder.is_dir():
+            return 0
         privatefiles._check_path(folder)
     except OSError:
         return 0
@@ -152,7 +163,7 @@ def _add_folder(z: zipfile.ZipFile, folder: Path, prefix: str, progress=None, sk
                 return not stat.S_ISLNK(value.st_mode) and not getattr(value, "st_file_attributes", 0) & 0x400
             except OSError:
                 return False
-        directories[:] = sorted(name for name in directories if regular(Path(parent) / name))
+        directories[:] = [] if flat else sorted(name for name in directories if regular(Path(parent) / name))
         for name in sorted(files):
             path = Path(parent) / name
             if not regular(path) or skip is not None and skip(path):
@@ -230,6 +241,7 @@ def collect(target: Path, progress=None, include_screenshots: bool = False,
                     z, SERVICE_LOGS, "service-logs", progress,
                     skip=lambda p: excluded(p) or p.parent != SERVICE_LOGS or
                     not p.name.lower().startswith("service"), budget=budget)
+            manifest["files"]["archive-logs"] = _add_archive_logs(z, progress, budget)
             z.writestr("snapshot.txt", _snapshot(), zipfile.ZIP_STORED)
             from diag import crashdetail
             detail = crashdetail.describe([LOGS, SERVICE_LOGS])

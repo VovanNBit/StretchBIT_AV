@@ -283,7 +283,12 @@ def main(argv):
                     if handle:
                         winapi.close(handle)
 
-            def perform(options, progress):
+            def perform(options, notify):
+                change.maintain(action, lambda progress: execute(options, progress), notify,
+                                keep_log=not removing or bool(options & 2))
+                return "\n".join(change.notices)
+
+            def execute(options, progress):
                 if removing:
                     change.remove(options, release_user, progress, parent)
                 else:
@@ -292,7 +297,6 @@ def main(argv):
                         windows.wait_for_user(stage, install.roots(data).index(root))
 
                     change.install(options, sid, progress, confirm)
-                return "\n".join(change.notices)
 
             screenfit.apply_scale()
             app = QApplication([sys.executable])

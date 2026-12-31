@@ -247,12 +247,54 @@ class Change:
         self.saved = self.state / "saved"
         self.notices = []
 
+    def record_stage(self, action, step, status, error=None):
+        """Отдельно от файла отката. Пишем лишь в защищённый каталог установки."""
+        try:
+            checked_dir(self.state)
+            path = self.state / "archive-setup.json"
+            rows = json.loads(read(path)) if path.exists() else []
+            row = dict(time=int(time.time()), action=action, step=step, status=status,
+                       version=self.data["version"], edition=self.data["edition"])
+            if error is not None:
+                row.update(error=type(error).__name__, code=getattr(error, "winerror", None)
+                           or getattr(error, "errno", None))
+            write(path, rows[-127:] + [row])
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            # Сбой диагностики не должен прервать установку или помешать откату.
+            return
+
+    def maintain(self, action, operation, progress, *, keep_log=True):
+        last = None
+
+        def report(step, title):
+            nonlocal last
+            if last != title:
+                self.record_stage(action, title, "running")
+                last = title
+            progress(step, title)
+
+        try:
+            self.record_stage(action, "Проверка", "started")
+            operation(report)
+        except Exception as error:
+            self.record_stage(action, last or "Проверка", "failed", error)
+            raise
+        if keep_log:
+            self.record_stage(action, last, "warning" if self.notices else "ok")
+        else:
+            try:
+                checked_dir(self.state)
+                (self.state / "archive-setup.json").unlink(missing_ok=True)
+            except OSError:
+                self.notices.append("Не удалось удалить журнал мастера ZIP.")
+
     def retire(self, directory, data):
         # Ошибка уборки изолированной копии не отменяет проверку нового ядра.
         try:
             if discard(directory, data):
                 self.notices.append("Windows удалит занятый драйвер прежней копии при перезагрузке.")
         except OSError as error:
+            self.record_stage("Очистка", "Удаление старой копии", "warning", error)
             self.notices.append(f"Не удалось полностью очистить {directory}. Перезагрузите компьютер.\n{error}")
 
     def committed(self):

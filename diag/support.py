@@ -7,6 +7,7 @@ import re
 import tempfile
 import time
 import zipfile
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -18,21 +19,25 @@ REPORTS_URL = appinfo.REPORTS_URL
 SENDING_AVAILABLE = bool(REPORTS_URL)
 MAX_BYTES = 2 * 2**20
 MAX_RECORDS = 5000
-FILES = {"essential": "important.jsonl", "extra": "technical.jsonl", "vpn": "vpn-events.jsonl"}
+FILES = {"essential": "events.jsonl", "extra": "events.jsonl", "vpn": "vpn-events.jsonl"}
+_LEGACY = {"essential": "important.jsonl", "extra": "technical.jsonl"}
 COMPONENTS = {"app", "crash", "service", "proc", "scanner", "vpn", "network", "updater", "qt"}
 LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARNING", 40: "ERROR", 50: "CRITICAL"}
 ERRORS = {"OSError", "ValueError", "TypeError", "RuntimeError", "PermissionError",
           "FileNotFoundError", "TimeoutError", "MemoryError", "KeyError", "IndexError"}
 ESSENTIAL_DETAILS = (
     "Версия и редакция StretchBIT, версия и разрядность Windows. Тип установки, код события, этап и "
-    "длительность операции. Только новые ошибки "
+    "длительность операции, код действия, известные модуль, функция и строка вызова. Только новые ошибки "
     "ERROR и CRITICAL без VPN. Время, раздел, уровень, тип исключения, числовой код "
     "и известные SHA-256 файлов. Без текстов ошибок, имён, путей и содержимого файлов. "
     "Кадры аварийного завершения отправляются только после отдельного подтверждения.")
 EXTRA_DETAILS = (
     "Версия и издание StretchBIT, версия/разрядность Windows. Дополнительные технические "
     "события программы, источник баз, попытки, задержки, раздел окна, "
-    "нагрузка GUI, номер строки, тип запуска, время, раздел, уровень, тип и числовой код ошибки (если известны), "
+    "модель ЦП, ядра и потоки (в том числе P/E), объём ОЗУ, тип диска, семейство видеокарты, "
+    "нагрузка ЦП и ОЗУ системы, ЦП и память окна, память и число дочерних процессов, "
+    "категории срабатываний защиты без объектов и до 5 кодов событий перед ошибкой, "
+    "модуль, функция, номер строки, тип запуска, время, раздел, уровень, тип и числовой код ошибки (если известны), "
     "известные SHA-256 файлов. Обычные события без ERROR и CRITICAL.\n\n"
     "Не передаются сырые строки app.log, тексты команд, содержимое файлов, имена и пути, "
     "имя пользователя/компьютера, IP/MAC, URL, ключи, снимки и комментарии. "
@@ -48,9 +53,12 @@ VPN_DETAILS = (
 def summary(record: logging.LogRecord) -> dict:
     from diag import anon
     component = record.name.removeprefix("sbit.").split(".", 1)[0]
+    if component in ("feature", "ui", "res"):
+        component = "app"
     data = {"time": int(record.created), "component": component if component in COMPONENTS else "other",
             "level": LEVELS.get(record.levelno, "INFO")}
-    data.update(diagnostics.fields(getattr(record, "diagnostic", {})))
+    from diag import telemetry
+    data.update(telemetry.describe(record))
     # Не копируем message, args, traceback, threadName и прочие произвольные строки.
     if record.exc_info and record.exc_info[0]:
         name = record.exc_info[0].__name__
@@ -58,6 +66,8 @@ def summary(record: logging.LogRecord) -> dict:
         code = getattr(record.exc_info[1], "winerror", None)
         if isinstance(code, int) and 0 <= code < 2**32:
             data["code"] = code
+    if data.get("event", "").startswith("ALERT_"):
+        return data
     try:
         hashes = anon.known_file_hashes(record.getMessage())
         if hashes:
@@ -96,21 +106,33 @@ def valid_record(raw, kind="extra") -> dict | None:
         if clean:
             result["sha256"] = clean
     result.update(diagnostics.fields(raw, kind))
+    event = result.get("event", "")
+    if event.startswith("ALERT_") or event in ("RESOURCE_SAMPLE", "ERROR_CONTEXT"):
+        if kind != "extra" or result["level"] in ("ERROR", "CRITICAL"):
+            return None
+        result.pop("sha256", None)
     return result
 
 
 def records(folder: Path, kind: str) -> list[dict]:
-    out = []
-    path = folder / FILES[kind]
+    names = [_LEGACY[kind]] if kind in _LEGACY else []
+    names.extend((FILES[kind] + ".1", FILES[kind]))
+    return [row for name in names for row in _read(folder / name, kind)][-MAX_RECORDS:]
+
+
+def _read(path, kind):
+    out = deque(maxlen=MAX_RECORDS)
     try:
         with path.open("rb") as stream:
             stream.seek(0, 2)
             stream.seek(max(0, stream.tell() - MAX_BYTES))
             # Обрезанная первая строка отбросится JSON-парсером.
-            for line in stream.read(MAX_BYTES).decode("utf-8", "replace").splitlines()[-MAX_RECORDS:]:
+            for line in stream.read(MAX_BYTES).decode("utf-8", "replace").splitlines():
+                if len(line) > 4096:
+                    continue
                 try:
                     value = valid_record(json.loads(line), kind)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, RecursionError):
                     continue
                 if value is not None:
                     if kind == "essential" and value["level"] not in ("ERROR", "CRITICAL"):
@@ -120,7 +142,7 @@ def records(folder: Path, kind: str) -> list[dict]:
                     out.append(value)
     except OSError:
         pass
-    return out
+    return list(out)
 
 
 def crash_frames(folders, *, pid=None) -> list[dict]:
@@ -168,6 +190,9 @@ def collect(target: Path, kind: str = "essential") -> dict:
     selected = "essential" if kind == "crash" else kind
     folders = {datadirs.LOGS.resolve(), (datadirs.APP_CACHE.parent / "logs").resolve()}
     events = [r for folder in folders for r in records(folder, selected)]
+    if kind == "extra":
+        from diag import telemetry
+        events = list(telemetry.extended(events, 0, 2**40))
     frames = crash_frames(folders) if kind == "crash" else []
     payload, manifest = archive(kind, events, frames)
     target = Path(target)
@@ -191,12 +216,19 @@ def archive(kind, events, frames=()):
     events = [r for raw in events if (r := valid_record(raw, kind)) is not None
               and (kind == "vpn") == (r["component"] == "vpn")
               and (kind not in ("essential", "crash") or r["level"] in ("ERROR", "CRITICAL"))]
+    if kind == "extra":
+        events = [row for row in events if row["level"] not in ("ERROR", "CRITICAL")]
+    if kind == "extra" and events:
+        from diag import telemetry
+        # Один снимок на пакет, не вытесняет 300-е событие из очереди.
+        events[0].setdefault("event", "APP_ACTIVITY")
+        events[0].update(telemetry.hardware())
     version = platform.version()
     safe_version = version if re.fullmatch(r"\d+(?:\.\d+){1,4}", version) else ""
     parts = safe_version.split(".")
     manifest = {"app": "StretchBIT", "version": appinfo.VERSION, "kind": kind,
                 "edition": "test" if edition.is_test() else "release",
-                "created": int(time.time()), "schema": 2, "installation": diagnostics.installation(),
+                "created": int(time.time()), "schema": 3, "installation": diagnostics.installation(),
                 "windows_build": safe_version,
                 "arch": "64" if platform.machine().lower() in ("amd64", "x86_64", "arm64", "aarch64")
                 else "32", "events": len(events)}

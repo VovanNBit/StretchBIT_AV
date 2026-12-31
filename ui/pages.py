@@ -567,8 +567,21 @@ class SettingsPage(_UiPage):
         for btn in group.findChildren(QPushButton):
             btn.setMinimumHeight(34)
 
+    @staticmethod
+    def _open_logs():
+        import os
+        import datadirs
+        try:
+            datadirs.LOGS.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(datadirs.LOGS))
+        except OSError as error:
+            QMessageBox.warning(None, "Журналы", f"Не удалось открыть папку журналов. {error}")
+
     def _build_support_group(self) -> None:
         from diag import support
+        self.btn_open_logs = QPushButton("Открыть папку журналов")
+        self.btn_open_logs.setMinimumHeight(34)
+        self.btn_open_logs.clicked.connect(self._open_logs)
         if not support.SENDING_AVAILABLE:
             self.group_support, layout, _ = cards.card("Сведения для разработчика", "ZIP")
             layout.addWidget(cards.label(
@@ -578,6 +591,7 @@ class SettingsPage(_UiPage):
             self.btn_collect.setMinimumHeight(34)
             self.btn_collect.clicked.connect(self._collect_report)
             layout.addWidget(self.btn_collect, 0, Qt.AlignmentFlag.AlignLeft)
+            layout.addWidget(self.btn_open_logs, 0, Qt.AlignmentFlag.AlignLeft)
             self.diagnostics_panel.layout().addWidget(self.group_support)
             return
         self.group_support, layout, _ = cards.card("Дополнительная диагностика")
@@ -605,6 +619,7 @@ class SettingsPage(_UiPage):
             row.addWidget(more)
             layout.addLayout(row)
             box.clicked.connect(lambda checked, k=kind: self._support_toggle(checked, k))
+        layout.addWidget(self.btn_open_logs, 0, Qt.AlignmentFlag.AlignLeft)
         self.diagnostics_panel.layout().addWidget(self.group_support)
 
     def _collect_report(self):

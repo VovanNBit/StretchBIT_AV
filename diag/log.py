@@ -8,6 +8,8 @@ setup() вызывается в самом начале gui.py: журнал, п
 заголовок сеанса (версия, сборка, права); характеристики ПК и снимок настроек дописываются
 из фонового потока (session_details), чтобы не задерживать запуск.
 """
+import io
+import threading
 import logging
 import logging.handlers
 import sys
@@ -54,15 +56,49 @@ def get(name: str) -> logging.Logger:
     return log.getChild(name)
 
 
+class _Console(io.TextIOBase):
+    """Вывод оконного EXE идёт в существующий app.log без повторной отправки."""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.local = threading.local()
+
+    @property
+    def encoding(self):
+        return "utf-8"
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        # logging.handleError сам пишет в stderr, например при заполненном диске.
+        if not getattr(self.local, "busy", False) and text.strip():
+            self.local.busy = True
+            try:
+                self.handler.handle(logging.LogRecord(
+                    "sbit.console", logging.INFO, "", 0, "%s", (text.rstrip(),), None))
+            finally:
+                self.local.busy = False
+        return len(text)
+
+
+def redirect_console():
+    if sys.stdout is None or sys.stderr is None:
+        stream = _Console(next(h for h in log.handlers if h.name == "app-file"))
+        sys.stdout = sys.stdout or stream
+        sys.stderr = sys.stderr or stream
+
+
 def setup(worker: bool = False) -> None:
     """worker=True — рабочий процесс проверки: пишет в тот же файл без заголовка сеанса."""
     global _ready
     if _ready:
         return
     from diag import edition
-    LOG_DIR.mkdir(exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     handler = logging.handlers.RotatingFileHandler(
         LOG_FILE, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8", delay=True)
+    handler.name = "app-file"
     handler.setFormatter(_Formatter(FORMAT))
     handler.addFilter(lambda record: not record.name.startswith("sbit.vpn"))
     log.addHandler(handler)
@@ -74,14 +110,15 @@ def setup(worker: bool = False) -> None:
     log.addHandler(vpn_handler)
     # Сводки для отправки отделены от сырых локальных логов.
     from diag import support
-    for kind, filename in support.FILES.items():
+    for kind in ("extra", "vpn"):
+        filename = support.FILES[kind]
         summary_handler = logging.handlers.RotatingFileHandler(
             LOG_DIR / filename, maxBytes=support.MAX_BYTES, backupCount=1,
             encoding="utf-8", delay=True)
         summary_handler.setFormatter(support.SummaryFormatter())
         def select(record, kind=kind):
             vpn = record.name == "sbit.vpn" or record.name.startswith("sbit.vpn.")
-            return vpn if kind == "vpn" else (not vpn and (kind == "extra" or record.levelno >= 40))
+            return vpn == (kind == "vpn")
         summary_handler.addFilter(select)
         log.addHandler(summary_handler)
     log.setLevel(logging.DEBUG if edition.is_test() else logging.INFO)
@@ -95,7 +132,8 @@ def setup(worker: bool = False) -> None:
     proc.install()
     import appinfo
     from diag import specs
-    log.info("=" * 70)
+    from diag import events
+    log.info("=" * 70, extra=events.extra("APP_START", stage="startup"))
     log.info("Запуск %s %s, сборка: %s, %s, права администратора: %s, PID %s, аргументы: %s",
              appinfo.APP_NAME, appinfo.VERSION, edition.title(),
              "собранная программа" if getattr(sys, "frozen", False) else "из исходников",
@@ -109,8 +147,6 @@ def _pid() -> int:
 
 def session_details() -> None:
     """Характеристики ПК, снимок настроек и версий — в фоне после запуска."""
-    import threading
-
     def work():
         from diag import anon, snapshot, specs
         anon.register_vpn_profiles()

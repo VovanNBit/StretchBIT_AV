@@ -1,5 +1,4 @@
-"""Ресурсы программы раз в 5 минут: память и ЦП своего процесса и дочерних (рабочие процессы
-проверки, ядра VPN), число потоков."""
+"""Нагрузка системы и окна, память дочерних процессов, число потоков."""
 import os
 import threading
 import time
@@ -20,9 +19,13 @@ def _loop() -> None:
     except ImportError:
         return
     me = psutil.Process(os.getpid())
+    from diag import events
+    psutil.cpu_percent(None)
     me.cpu_percent(None)
+    delay = 10  # короткий первый интервал для диагностики медленного запуска
     while True:
-        time.sleep(INTERVAL)
+        time.sleep(delay)
+        delay = INTERVAL
         try:
             kids = me.children(recursive=True)
             kid_rss = 0
@@ -33,9 +36,15 @@ def _loop() -> None:
                     names[k.name()] = names.get(k.name(), 0) + 1
                 except psutil.Error:
                     pass
+            cpu = me.cpu_percent(None) / (psutil.cpu_count() or 1)
+            rss = me.memory_info().rss
+            sample = events.extra("RESOURCE_SAMPLE", cpu=min(100, round(cpu)), ram_mb=round(rss / 2**20),
+                                  system_cpu=round(psutil.cpu_percent(None)),
+                                  system_ram=round(psutil.virtual_memory().percent),
+                                  children=len(kids), tree_mb=round((rss + kid_rss) / 2**20))
             log.info("Ресурсы: ЦП %.1f%%, память %.0f МБ, потоков %d; дочерних %d (%.0f МБ): %s",
-                     me.cpu_percent(None) / (psutil.cpu_count() or 1), me.memory_info().rss / 2 ** 20,
+                     cpu, rss / 2 ** 20,
                      me.num_threads(), len(kids), kid_rss / 2 ** 20,
-                     ", ".join(f"{n}×{c}" for n, c in names.items()) or "нет")
+                     ", ".join(f"{n}×{c}" for n, c in names.items()) or "нет", extra=sample)
         except Exception:
             log.debug("Замер ресурсов не удался", exc_info=True)

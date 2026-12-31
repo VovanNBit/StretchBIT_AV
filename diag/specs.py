@@ -62,6 +62,9 @@ def collect(timeout: int = 40) -> dict:
     try:
         from scanner import cpucores
         data["cpu_cores"] = cpucores.describe()
+        if cpucores.is_hybrid():
+            data["p_threads"] = len(cpucores.performance_cpus())
+            data["e_threads"] = len(cpucores.efficiency_cpus())
     except Exception:  # noqa: S110 — нет сведений о ядрах — характеристики без них
         pass
     data["collected"] = time.time()

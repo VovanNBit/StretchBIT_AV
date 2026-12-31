@@ -29,6 +29,14 @@ import datadirs
 log = get("feature")
 
 
+def _logger(fid, event, **details):
+    from diag import events
+    from logging import LoggerAdapter
+    if fid.startswith("vpn.") or fid == "win.vpn":
+        return get("vpn.feature")
+    return LoggerAdapter(log, events.extra(event, feature=fid, **details))
+
+
 @dataclass(frozen=True)
 class Feature:
     id: str
@@ -110,7 +118,7 @@ class Run:
 
     def error(self, text: str) -> None:
         self.errors.append(str(text)[:500])
-        log.error("%s: ошибка: %s", self.feature, text)
+        _logger(self.feature, "FEATURE_FAILED").error("%s: ошибка: %s", self.feature, text)
 
     def finish(self, ok: bool = True, **facts) -> None:
         if self.ok is not None:
@@ -145,7 +153,7 @@ def begin(fid: str, kind: str | None = None) -> Run:
         for old in [r for r in _active if r.feature == fid and r.kind == "action"]:
             _active.remove(old)
         _active.append(run)
-    log.info("Начало: %s", title(fid))
+    _logger(fid, "FEATURE_STEP").info("Начало: %s", title(fid))
     return run
 
 
@@ -371,38 +379,41 @@ def _pc_short(specs) -> str:
 def _compare(run: Run) -> None:
     ref = baseline().get(run.feature)
     name = title(run.feature)
+    elapsed = max(0, round(run.duration * 1000))
+    done = _logger(run.feature, "FEATURE_STEP", duration_ms=elapsed, result="ok")
+    failed = _logger(run.feature, "FEATURE_FAILED", duration_ms=elapsed, result="failed")
     if not ref:
         if run.ok:
-            log.info("Готово: %s за %.2f с%s", name, run.duration, _facts(run))
+            done.info("Готово: %s за %.2f с%s", name, run.duration, _facts(run))
         else:
-            log.error("Неисправно: %s за %.2f с — %s", name, run.duration,
+            failed.error("Неисправно: %s за %.2f с — %s", name, run.duration,
                       "; ".join(run.errors) or "завершилось неудачно")
         return
     where = f"проверена исправной {ref.get('verified_at')} в версии {ref.get('version')}"
     if not run.ok:
-        log.error("ОТКЛОНЕНИЕ от проверенной версии: %s (%s) — %s", name, where,
+        failed.error("ОТКЛОНЕНИЕ от проверенной версии: %s (%s) — %s", name, where,
                   "; ".join(run.errors) or "завершилось неудачно")
         return
     variant = str((run.facts or {}).get("kind", ""))
     if variant and variant != ref.get("variant", ""):
         # эталон снят в другом режиме (VPN: TUN, а сейчас локальный прокси): шаги и время
         # у режимов разные, сравнение давало ложное «ОТКЛОНЕНИЕ»
-        log.info("Готово: %s за %.2f с%s (эталон — для другого режима)", name, run.duration,
+        done.info("Готово: %s за %.2f с%s (эталон — для другого режима)", name, run.duration,
                  _facts(run))
         return
     missing = [s for s in ref.get("steps", []) if s not in run.steps]
     if missing and run.kind == "action":
-        log.error("ОТКЛОНЕНИЕ от проверенной версии: %s (%s) — не пройдены шаги: %s",
+        failed.error("ОТКЛОНЕНИЕ от проверенной версии: %s (%s) — не пройдены шаги: %s",
                   name, where, ", ".join(missing))
     duration = ref.get("duration")
     feature = FEATURES.get(run.feature)
     timed = feature is None or feature.timed
     if run.kind == "action" and timed and duration and \
             run.duration > max(duration * SLOW_FACTOR, duration + SLOW_MIN_SEC):
-        log.warning("ОТКЛОНЕНИЕ от проверенной версии: %s выполнялась %.1f с, эталон %.1f с (%s)",
+        done.warning("ОТКЛОНЕНИЕ от проверенной версии: %s выполнялась %.1f с, эталон %.1f с (%s)",
                     name, run.duration, duration, where)
     elif not missing:
-        log.info("Готово (как в проверенной версии): %s за %.2f с%s", name, run.duration,
+        done.info("Готово (как в проверенной версии): %s за %.2f с%s", name, run.duration,
                  _facts(run))
 
 

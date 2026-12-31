@@ -100,7 +100,7 @@ def install() -> None:
             log.warning("Команда не уложилась в %s с: %s", kwargs.get("timeout"), cmd)
             raise
         except OSError as e:
-            log.error("Команда не запустилась (%s): %s", e, cmd)
+            log.error("Команда не запустилась (%s): %s", e, cmd, exc_info=True)
             _check(args[0] if args else kwargs.get("args"), cmd, error=e)
             raise
         finally:

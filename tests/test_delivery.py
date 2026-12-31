@@ -115,6 +115,30 @@ def test_no_empty_registration_limited_batch_and_expired_key(env):
         assert json.loads(z.read("events.jsonl"))["code"] == 306
 
 
+def test_v3_shared_file_separate_grants_and_context(env, monkeypatch):
+    from diag import specs
+    monkeypatch.setattr(specs, "cached", lambda: {"cpu": {"Name": "Intel Core i5-12400F"}})
+    consent.accept()
+    env.advance()
+    env.add("extra", "INFO", event="FEATURE_STEP")
+    env.advance()
+    env.values.update({"support/extra": True, "support/extra_since": env.clock[0],
+                       "support/revision": consent.revision()})
+    env.add("extra", "WARNING", event="ALERT_CREDENTIALS", path="SECRET")
+    env.add("essential", "ERROR", event="COMMAND_FAILED", code=5, error="PermissionError")
+    env.advance()
+    delivery.process()
+    packets = {}
+    for kind, blob in env.calls[1:]:
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            packets[kind] = [json.loads(line) for line in archive.read("events.jsonl").splitlines()]
+    assert [row["event"] for row in packets["essential"]] == ["COMMAND_FAILED"]
+    assert [row["event"] for row in packets["extra"]] == ["ALERT_CREDENTIALS", "ERROR_CONTEXT"]
+    assert packets["extra"][1]["before"] == ["ALERT_CREDENTIALS"]
+    assert packets["extra"][0]["cpu_model"] == "Intel-i5-12400F"
+    assert "cpu_model" not in str(packets["essential"]) and "SECRET" not in str(packets)
+
+
 def test_optional_scopes_revocation_and_reacceptance(env, monkeypatch):
     consent.accept()
     env.values.update({"support/extra": True, "support/vpn": True})

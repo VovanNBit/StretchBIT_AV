@@ -26,6 +26,25 @@ TITLES = {
     "PROCESS_NATIVE_ERROR": "Нативная ошибка",
     "PROCESS_EXIT": "Штатное завершение",
     "PROCESS_SETUP_EXIT": "Закрытие при установке",
+    "ALERT_CREDENTIALS": "Защита учётных данных",
+    "ALERT_FILE": "Сработала файловая защита",
+    "ALERT_LAUNCH": "Сработал контроль запуска",
+    "ALERT_MEMORY": "Возможное внедрение кода",
+    "ALERT_PROTECTION": "Срабатывание защиты",
+    "ALERT_RANSOMWARE": "Защита от шифровальщиков",
+    "ALERT_SCRIPT": "Обнаружен опасный скрипт",
+    "APP_ACTIVITY": "Действие программы",
+    "APP_ERROR": "Ошибка программы без уточнения",
+    "APP_EXCEPTION": "Исключение при выполнении",
+    "APP_START": "Запуск программы",
+    "APP_WARNING": "Предупреждение программы",
+    "COMMAND_FAILED": "Ошибка дочернего процесса",
+    "DIALOG_ERROR": "Сообщение об ошибке в интерфейсе",
+    "ERROR_CONTEXT": "События перед ошибкой",
+    "FEATURE_FAILED": "Ошибка проверки функции",
+    "FEATURE_STEP": "Этап проверки функции",
+    "RESOURCE_SAMPLE": "Замер нагрузки",
+    "UI_EVENT": "Событие главного окна"
 }
 SOURCES = ("virusshare", "malwarebazaar", "threatfox", "urlhaus", "ja3", "feodo", "sslbl",
            "c2intel", "signature-base", "reversinglabs", "elastic", "bartblaze", "loldrivers", "manifest")
@@ -43,7 +62,48 @@ ENUMS = {
 LIMITS = {"attempt": 65535, "duration_ms": 4294967295, "list": 99999, "http": 599,
           "received": 2**32-1, "expected": 2**32-1, "count": 1000000, "last": 2**40-1,
           "cpu": 100, "ram_mb": 1048576, "line": 2147483647, "missing": 65535}
-EXTRA_ONLY = ("screen", "operation", "cpu", "ram_mb", "line")
+ENUMS["disk"] = (
+    "ssd", "hdd", "mixed", "other",
+)
+ENUMS["gpu"] = (
+    "intel", "amd", "nvidia", "other", "mixed",
+)
+ENUMS["stage"] = (
+    "startup", "update", "core", "scan", "monitor", "ui", "command", "shutdown", "runtime", "diagnostics",
+)
+ENUMS["module"] = (
+    "gui", "log", "events", "crash", "resources", "features", "proc", "protection", "scanner", "updater",
+    "core_status", "delivery", "service", "archive_user", "archive_install", "archive_wizard", "main", "settings",
+    "pages", "network", "worker", "scan", "client", "monitor", "feeds_mirror",
+)
+ENUMS["function"] = (
+    "add_event", "_on_stealer_event", "_on_ransom_burst", "_on_decoy_alarm", "_on_amsi_event",
+    "_on_memwatch_event", "_on_launch_event", "_on_pslog_event", "_on_service_event", "on_monitor_event",
+    "_compare", "hooked", "_loop", "emit", "setup", "work", "main", "run", "start", "stop", "_run",
+    "_protect_configuration", "_on_update_done", "_update_done", "update", "update_all", "_check_previous",
+    "_on_scan_done", "_on_scan_error", "excepthook", "_excepthook", "_thread_hook", "_freeze_watch", "_worker",
+    "_download", "_fetch", "closeEvent", "install", "remove", "_on_guard_status", "_on_service_status_ready",
+    "_on_error", "_on_status", "_on_update_error", "_on_update_progress", "_on_scan_finished",
+    "_thread_excepthook", "_check_previous_session", "begin", "error", "step", "_watch", "handler", "popen_init",
+    "_check", "finish",
+)
+ENUMS["feature"] = (
+    "app.start", "home.quick_scan", "db.update", "scan.file", "scan.folder", "analyzer.decompile",
+    "protect.realtime", "protect.full_scan", "protect.threat_actions", "protect.schedule", "protect.decoys",
+    "net.monitor", "net.block", "journal.undo", "journal.quarantine", "journal.whitelist", "settings.change",
+    "debug.bench", "win.autoruns", "win.process_manager", "win.memory", "win.injection", "win.recovery", "win.usb",
+    "win.drivers", "win.extensions", "win.link", "win.password", "win.false_positives", "win.resource_report",
+)
+LIMITS.update({
+    "children": 65535, "cores": 4096, "e_threads": 8192, "p_threads": 8192, "threads": 8192,
+    "ram_gb": 16384, "site_line": 2147483647, "system_cpu": 100, "system_ram": 100, "tree_mb": 1048576,
+})
+CPU_MODEL = re.compile(
+    r"(?:Intel(?:-(?:i[3579]-[0-9]{3,5}[A-Z]{0,3}[0-9]?|Ultra-[3579]-[0-9]{3}[A-Z]{0,2}))?"
+    r"|AMD(?:-Ryzen-[3579]-[0-9]{4}[A-Z]{0,2}(?:3D)?)?|other)")
+EXTRA_ONLY = ("screen", "operation", "cpu", "ram_mb", "line", "cpu_model", "gpu", "disk",
+              "cores", "threads", "e_threads", "p_threads", "ram_gb", "system_cpu", "system_ram",
+              "tree_mb", "children", "before")
 
 
 def installation():
@@ -65,6 +125,14 @@ def fields(raw, kind="extra"):
         value = raw.get(key)
         if (data.get("event") or key in ("count", "last")) and type(value) is int and 0 <= value <= maximum:
             data[key] = value
+    if data.get("event") and kind == "extra":
+        model = raw.get("cpu_model")
+        if isinstance(model, str) and CPU_MODEL.fullmatch(model):
+            data["cpu_model"] = model
+        before = raw.get("before")
+        if (data["event"] == "ERROR_CONTEXT" and isinstance(before, list) and 1 <= len(before) <= 5
+                and all(isinstance(item, str) and item in TITLES for item in before)):
+            data["before"] = before
     if kind != "extra":
         for key in EXTRA_ONLY:
             data.pop(key, None)
@@ -82,7 +150,7 @@ def extra(event, **details):
 def emit(component, event, level=logging.WARNING, **details):
     from diag.log import get
     meta = extra(event, **details)
-    get(component).log(level, "%s %s", TITLES[event], meta["diagnostic"], extra=meta)
+    get(component).log(level, "%s %s", TITLES[event], meta["diagnostic"], extra=meta, stacklevel=2)
 
 
 def aggregate(rows):
@@ -121,7 +189,10 @@ def partition(rows, budget=900000):
     priorities = {"CRITICAL": 0, "ERROR": 1, "WARNING": 2, "INFO": 4, "DEBUG": 5}
     chosen, pending = [], []
     def rank(row):
-        return min(3 if "event" in row else 5, priorities.get(row["level"], 5))
+        routine = row.get("event") in (None, "APP_ACTIVITY", "FEATURE_STEP", "UI_EVENT")
+        if row.get("event") in ("ERROR_CONTEXT", "RESOURCE_SAMPLE", "GUI_FREEZE"):
+            return 2
+        return min(5 if routine else 3, priorities.get(row["level"], 5))
     for row in sorted(aggregate(rows), key=rank):
         size = len(json.dumps(row)) + 1
         if len(chosen) < 300 and size <= budget:

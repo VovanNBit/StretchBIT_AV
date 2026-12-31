@@ -43,7 +43,10 @@ def freeze_fields(seconds, frame=None):
             data["operation"] = {"db": "update", "tools": "tool", "net": "network"}.get(feature, feature)
         proc = psutil.Process()
         data["ram_mb"] = proc.memory_info().rss // 1048576
+        psutil.cpu_percent(None)
         data["cpu"] = min(100, int(proc.cpu_percent(0.05) / (os.cpu_count() or 1)))
+        data["system_cpu"] = round(psutil.cpu_percent(None))
+        data["system_ram"] = round(psutil.virtual_memory().percent)
     except (OSError, psutil.Error, RuntimeError, IndexError):
         pass
     return data

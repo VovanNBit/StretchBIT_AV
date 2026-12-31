@@ -133,8 +133,10 @@ def queue_crash(pid: int):
 
 def _batch(kind, grant, since, now, pending=()):
     # Только журнал этого пользователя. Не читать каталоги SYSTEM и прошлые профили.
-    rows = [e for e in support.records(datadirs.LOGS, kind)
-            if since <= e["time"] < now and (kind != "extra" or e["level"] not in ("ERROR", "CRITICAL"))]
+    from diag import telemetry
+    records = support.records(datadirs.LOGS, kind)
+    rows = (list(telemetry.extended(records, since, now)) if kind == "extra" else
+            [e for e in records if since <= e["time"] < now])
     # Отложенные события принадлежат тому же согласию и категории. Не дублируем хвост журнала.
     retained = [row for row in pending if max(grant[1], now - MAX_AGE) <= row["time"] < since]
     if not rows and not retained:

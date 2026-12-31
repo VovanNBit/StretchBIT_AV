@@ -21,7 +21,7 @@ def test_record_redacted_again_on_export():
     item = support.summary(raw)
     item.update(channel="SECRET", operation="SECRET", http=True, last=1, count=0)
     blob, meta = support.archive("essential", [item])
-    assert meta["schema"] == 2 and meta["installation"] == "source"
+    assert meta["schema"] == 3 and meta["installation"] == "source"
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
         row = json.loads(archive.read("events.jsonl"))
     assert row["reason"] == "timeout" and row["list"] == 517 and row["attempt"] == 3

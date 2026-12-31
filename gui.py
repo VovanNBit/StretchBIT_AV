@@ -13,15 +13,9 @@ _role_exit = dispatch(sys.argv)
 if _role_exit is not None:
     sys.exit(_role_exit)
 
-if sys.stdout is None or sys.stderr is None:  # pythonw или exe без консоли
-    import datadirs
-    datadirs.LOGS.mkdir(parents=True, exist_ok=True)
-    _log = open(datadirs.LOGS / "gui.log", "a", encoding="utf-8", buffering=1)
-    sys.stdout = sys.stdout or _log
-    sys.stderr = sys.stderr or _log
-
 from diag import log as diag_log
 diag_log.setup()
+diag_log.redirect_console()
 _dlog = diag_log.get("app")
 import wincerts  # noqa: E402 — HTTPS: недостающий корень Windows докачивается (wincerts.py)
 wincerts.install()
@@ -447,8 +441,9 @@ class MainWindow(JournalMixin, ToolsMixin, UsbMixin, ProtectionMixin, ScansMixin
 
     def add_event(self, text: str, level: str = "info"):
         """Событие для списка «Последние события» на главной странице."""
-        _dlog.log(40 if level in ("error", "threat") else 30 if level == "warning" else 20,
-                  "Событие: %s", text)
+        from diag import telemetry
+        _dlog.log(40 if level == "error" else 30 if level in ("warning", "threat", "suspicious") else 20,
+                  "Событие: %s", text, stacklevel=2, extra=telemetry.ui_event(level, sys._getframe(1)))
         self.recent_events.insert(0, (time.strftime("%d.%m %H:%M"), text, level))
         del self.recent_events[8:]
         self.refresh_dashboard()
