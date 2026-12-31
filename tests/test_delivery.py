@@ -560,10 +560,14 @@ def test_manual_never_forces_release_or_disabled_scopes(env, monkeypatch):
 
 
 def test_manual_button_uses_delivery_thread_and_reports_result(app_instance, env, monkeypatch):
+    from unittest.mock import Mock
     from diag import testpanel
     # (127.9 + 900) - 127.9 чуть больше 900. Кнопка не должна показывать 15:01.
     clock = [127.9]
-    monkeypatch.setattr(testpanel, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(testpanel, "time", Mock(wraps=time, monotonic=lambda: clock[0]))
+    # При непустой истории панель форматирует дату последнего запуска.
+    previous = {"db.update": {"time": env.clock[0], "ok": True}}
+    monkeypatch.setattr(testpanel.features, "runs", lambda: previous)
     consent.accept()
     env.advance()
     env.add()

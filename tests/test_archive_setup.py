@@ -829,6 +829,33 @@ def test_wizard_optional_reports_below_required_agreement(tmp_path, monkeypatch,
     wizard.close()
 
 
+def test_wizard_progress_uses_system_palette(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from ui import cards, theme
+    from ui.archive_wizard import Wizard
+
+    app = QApplication.instance() or QApplication([])
+    wizard = Wizard(tmp_path, "test", "Удалить", 3, None, removing=True)
+    wizard.pages.setCurrentIndex(1)
+    wizard.show()
+    try:
+        wizard.progress(45, "Остановка задачи защиты")
+        for dark in (False, True):
+            monkeypatch.setattr(theme, "system_is_dark", lambda _, value=dark: value)
+            spec = theme.SPECS[theme.resolve(app, "system")]
+            palette = theme.build_palette(spec)
+            wizard.setPalette(palette)
+            wizard.setStyleSheet(cards.stylesheet(palette))
+            app.processEvents()
+            colors = [label.palette().windowText().color() for _, label in wizard.stages]
+            assert colors[1].name() == spec.link
+            assert len(set(color.name() for color in colors)) == 3
+            assert all((color.lightness() > 128) == dark for color in colors)
+            assert wizard.bar.value() == 45 and "45%" in wizard.status.text()
+    finally:
+        wizard.close()
+
+
 def test_zip_steps_consent_and_no_quarantine_checkbox(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from ui.archive_wizard import Wizard

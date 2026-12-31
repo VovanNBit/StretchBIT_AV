@@ -1,4 +1,4 @@
-; Установщик StretchBIT (Inno Setup 6). Собирается из dev_tools/build_release.py --installer:
+; Установщик StretchBIT (Inno Setup 6.6+). Собирается из dev_tools/build_release.py --installer:
 ;   ISCC installer.iss /DEdition=release|test /DAppVersion=... /DAppNumericVersion=1.3.0.0 /DSourceDir=dist\StretchBIT
 ; Релизная ставится в C:\Program Files\StretchBIT, тестовая — в C:\Program Files\StretchBIT-test
 ; (свои AppId: не мешают друг другу). Нужны права администратора: папка программы закрыта от
@@ -109,7 +109,7 @@ UninstallDisplayName={#DisplayName}
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
 ; запущенную программу просит закрыть (Restart Manager), сама потом не перезапускает
 CloseApplications=yes
 RestartApplications=no

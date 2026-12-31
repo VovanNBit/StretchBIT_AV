@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout, QL
 
 import appinfo
 from diag import consent
+from ui import cards
 from ui.eula import acceptance
 
 
@@ -40,13 +41,14 @@ class Wizard(QDialog):
         self.flags = flags
         self.automatic = False
         self.setWindowTitle("StretchBIT  ·  " + ("Удаление" if removing else "Мастер установки"))
+        cards.style(self)
         self.resize(690, 480 if removing else 530)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 22, 26, 22)
         outer.setSpacing(14)
         top = QHBoxLayout()
         brand = QLabel(f"StretchBIT    /    {edition.upper()}    ·    {appinfo.VERSION}")
-        brand.setStyleSheet("color:#58acff; font-weight:600")
+        brand.setStyleSheet("color:palette(link); font-weight:600")
         top.addWidget(brand)
         top.addStretch()
         self.step = QLabel()
@@ -68,7 +70,7 @@ class Wizard(QDialog):
         first.addWidget(description)
         path = QLabel(str(root))
         path.setWordWrap(True)
-        path.setStyleSheet("background:#172333;color:#b9daff;padding:12px;border-radius:6px")
+        path.setStyleSheet("background:palette(base);color:palette(link);padding:12px;border-radius:6px")
         first.addWidget(path)
         texts = (["Сохранить настройки программы", "Сохранить журналы"] if removing else
                  ["Запускать StretchBIT вместе с Windows", "Создать ярлык на рабочем столе",
@@ -84,7 +86,7 @@ class Wizard(QDialog):
         if previous and action in ("Понизить версию", "Заменить сборку"):
             notice = QLabel(f"Предстоит замена {previous} на {appinfo.VERSION}. Проверьте выбранный ZIP.")
             notice.setWordWrap(True)
-            notice.setStyleSheet("color:#ffbd53")
+            notice.setProperty("tone", "warn")
             first.addWidget(notice)
         first.addStretch()
         if not removing:
@@ -102,7 +104,7 @@ class Wizard(QDialog):
                   (50, "Переключение установки"), (65, "Настройка ядра"),
                   (82, "Проверка подключения"), (91, "Регистрация в Windows")])
         for number, (at, label) in enumerate(steps, 1):
-            item = QLabel(f"{number:02}     {label}")
+            item = cards.label(f"{number:02}     {label}", "hint")
             status.addWidget(item)
             self.stages.append((at, item))
         status.addStretch()
@@ -112,6 +114,8 @@ class Wizard(QDialog):
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         status.addWidget(self.status)
         self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(8)
         status.addWidget(self.bar)
         status.addSpacing(8)
         row = QHBoxLayout()
@@ -121,8 +125,7 @@ class Wizard(QDialog):
             button.setMinimumSize(106, 34)
             button.setAutoDefault(False)
             row.addWidget(button)
-        self.next.setStyleSheet("QPushButton:enabled{background:#176bdc;color:white;border-radius:5px;padding:0 12px}"
-                                "QPushButton:hover{background:#2984f5}")
+        self.next.setProperty("primary", True)
         self.back.clicked.connect(self.go_back)
         self.next.clicked.connect(self.advance)
         self.cancel.clicked.connect(self.reject)
@@ -180,12 +183,11 @@ class Wizard(QDialog):
         self.worker.start()
 
     def progress(self, value, text):
-        self.status.setText(text)
+        self.status.setText(f"{value}%  ·  {text}")
         self.bar.setValue(value)
         current = max((i for i, (start, _) in enumerate(self.stages) if start <= value), default=0)
         for i, (_, item) in enumerate(self.stages):
-            color = "#7cd6a4" if i < current or value == 100 else "#64b3ff" if i == current else "#b1b8c2"
-            item.setStyleSheet(f"color:{color}")
+            cards.tone(item, "good" if i < current or value == 100 else "info" if i == current else "")
 
     def finished_operation(self):
         if self.worker.error:
@@ -304,7 +306,7 @@ def main(argv):
             app = QApplication([sys.executable])
             app.setWindowIcon(load_app_icon())
             screenfit.install(app)
-            theme.apply_theme(app, "dark")
+            theme.apply_theme(app, "system")
             wizard = Wizard(root, data["edition"], action, flags, perform,
                             old["version"] if old else "", removing, cleanup)
             if not wizard.exec():
