@@ -88,7 +88,7 @@ def finish_install(root, options):
         raise PermissionError("Не удалось подтвердить выбор пользователя.")
     entry = json.loads(entry_path.read_bytes())
     if (entry["sid"] != winapi.current_sid() or entry["flags"] != options
-            or not consent.accept_from_installer(entry["revision"])):
+            or not consent.accept_from_installer(entry["revision"], automatic=entry.get("automatic") is True)):
         raise PermissionError("Согласие не соответствует пользователю или документам.")
     shortcuts(root, options)
     if not settings.autostart_current():

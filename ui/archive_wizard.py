@@ -38,6 +38,7 @@ class Wizard(QDialog):
         self.action = action
         self.worker = None
         self.flags = flags
+        self.automatic = False
         self.setWindowTitle("StretchBIT  ·  " + ("Удаление" if removing else "Мастер установки"))
         self.resize(690, 480 if removing else 530)
         outer = QVBoxLayout(self)
@@ -91,7 +92,7 @@ class Wizard(QDialog):
             document = QTextBrowser()
             document.setPlainText(consent.text())
             legal.addWidget(document, 1)
-            self.agreement = acceptance(legal)
+            self.agreement, self.reports = acceptance(legal)
             self.agreement.toggled.connect(self.refresh)
         status = self.page()
         self.stages = []
@@ -165,6 +166,7 @@ class Wizard(QDialog):
                 return
             if not self.agreement.isChecked():
                 return
+            self.automatic = self.reports is not None and self.reports.isChecked()
         self.flags = 3 if self.cleanup else sum(1 << i for i, box in enumerate(self.boxes) if box.isChecked())
         self.pages.setCurrentIndex(self.pages.count() - 1)
         self.refresh()
@@ -296,7 +298,7 @@ def main(argv):
                         progress(82, "Проверка подключения от имени пользователя")
                         windows.wait_for_user(stage, install.roots(data).index(root))
 
-                    change.install(options, sid, progress, confirm)
+                    change.install(options, sid, progress, confirm, automatic=wizard.automatic)
 
             screenfit.apply_scale()
             app = QApplication([sys.executable])

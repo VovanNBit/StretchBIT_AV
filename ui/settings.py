@@ -111,6 +111,7 @@ DEFAULTS = {
     "privacy/eula_revision": "",    # SHA-256 явно принятого текста, изменение требует нового согласия
     "privacy/essential_since": 0,
     "privacy/essential_disabled": False,
+    "privacy/technical_since": 0,   # срок общей отметки, -1 при отказе, 0 без общего разрешения
     "support/extra_since": 0,
     "support/vpn_since": 0,
     "support/revision": "",
@@ -249,6 +250,25 @@ def store() -> _SharedSettings:
         return _shared
 
 
+def _diagnostics(data: dict) -> dict:
+    """Общая отметка задаёт начальный выбор. Явный защищённый отказ важнее неё."""
+    since = get("privacy/technical_since")
+    revision = get("privacy/eula_revision")
+    if since < 0:
+        return {**data, "support/extra": False, "support/extra_since": 0,
+                "support/vpn": False, "support/vpn_since": 0}
+    if not since or not revision:
+        return data
+    explicit = data.get("support/revision")
+    if explicit and not _typed(data.get("support/extra"), False):
+        return data
+    # После возврата к старой редакции не оживлять прежний срок и разрешение VPN.
+    if explicit == revision and _typed(data.get("support/extra_since"), 0) >= since:
+        return data
+    return {**data, "support/revision": revision, "support/extra": True, "support/extra_since": since,
+            "support/vpn": False, "support/vpn_since": 0}
+
+
 def get(key: str):
     # Старые профили могли отключить эти компоненты до удаления переключателей.
     if key in ("protect/launch", "protect/stealer", "protect/decoys"):
@@ -256,6 +276,8 @@ def get(key: str):
     default = DEFAULTS[key]
     if secure(key):
         data = _secure_data()
+        if key.startswith("support/"):
+            data = _diagnostics(data)
         return _typed(data[key], default) if key in data else default
     return store().value(key, default, type=type(default))
 
@@ -265,7 +287,7 @@ def set_diagnostics(kind: str, enabled: bool, revision: str, since: int) -> None
     if kind not in ("extra", "vpn"):
         raise ValueError("Неизвестная категория")
     with _secure_lock:
-        data = dict(_secure_data())
+        data = dict(_diagnostics(_secure_data()))
         if data.get("support/revision") != revision:
             data.update({"support/revision": revision, "support/extra": False, "support/vpn": False})
         if kind == "vpn" and not data.get("support/extra"):
@@ -275,6 +297,8 @@ def set_diagnostics(kind: str, enabled: bool, revision: str, since: int) -> None
         if kind == "extra":
             data.update({"support/vpn": False, "support/vpn_since": 0})
         _write_secure(data)
+        if kind == "extra":
+            set_("privacy/technical_since", 0 if enabled else -1)
 
 
 def set_(key: str, value) -> None:
@@ -294,7 +318,8 @@ def set_(key: str, value) -> None:
 
 
 KEEP_ON_RESET = ("stats/last_scan", "db/last_update", "db/partial", "db/sources", "schedule/last_run", "advanced/warned",
-                 "privacy/eula_revision", "privacy/essential_since", "privacy/essential_disabled")
+                 "privacy/eula_revision", "privacy/essential_since", "privacy/essential_disabled",
+                 "privacy/technical_since")
 
 
 def reset() -> None:
@@ -303,6 +328,10 @@ def reset() -> None:
         if key not in KEEP_ON_RESET:
             settings.remove(key)
     with _secure_lock:
+        # Сброс не должен отменять отказ, в том числе из старого профиля.
+        data = _secure_data()
+        if data.get("support/revision") and not _typed(data.get("support/extra"), False):
+            set_("privacy/technical_since", -1)
         _write_secure({})
 
 

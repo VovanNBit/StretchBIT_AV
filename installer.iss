@@ -122,8 +122,8 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Messages]
 #ifdef ReportsHost
-LicenseAccepted=Я принимаю условия и разрешаю автоотправку сводок ошибок
-LicenseLabel3=Сводки ошибок без текстов и VPN отправляются на {#ReportsHost}. Отправку можно отключить в настройках. Прежний отказ сохраняется.
+LicenseAccepted=Принимаю условия MIT, EULA и политики конфиденциальности
+LicenseLabel3=По умолчанию на {#ReportsHost} отправляются сводки ошибок и технические сводки с данными об оборудовании и нагрузке. Прежние отказы сохраняются.
 #else
 LicenseAccepted=Я ознакомился с документами
 LicenseLabel3=Диагностический архив сохраняется на компьютере по вашему запросу.
@@ -183,7 +183,7 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN StretchBIT /F"; Flags: 
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN StudyAV /F"; Flags: runhidden waituntilterminated
 ; Не писать HKCU/AppData и DPAPI от имени администратора, чей пароль ввели в UAC.
 ; В тихой установке ознакомления не было: приложение покажет документы при первом запуске.
-Filename: "{app}\{#ExeName}"; Parameters: "--accept-installed-legal {#LegalRevision}"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated runasoriginaluser skipifsilent; StatusMsg: "Сохраняю ознакомление с документами..."
+Filename: "{app}\{#ExeName}"; Parameters: "--accept-installed-legal {#LegalRevision} {code:DiagnosticsMode}"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated runasoriginaluser skipifsilent; StatusMsg: "Сохраняю ознакомление с документами..."
 Filename: "{app}\{#ExeName}"; Description: "Запустить {#DisplayName}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
@@ -196,6 +196,18 @@ var
   OtherPage: TInputOptionWizardPage;
   OtherFound: Boolean;
   LauncherHint: TNewStaticText;
+#ifdef ReportsHost
+  SendReports: TNewCheckBox;
+#endif
+
+function DiagnosticsMode(Param: String): String;
+begin
+  Result := 'local';
+#ifdef ReportsHost
+  if not WizardSilent and SendReports.Checked then
+    Result := 'automatic';
+#endif
+end;
 
 { прежний установщик (installer.py) писал запись «Приложения» под именем без _is1;
   версии до 1.0.0 ставились без прав администратора: их запись «Приложения» и ярлыки были
@@ -432,6 +444,19 @@ end;
 
 procedure InitializeWizard();
 begin
+#ifdef ReportsHost
+  WizardForm.LicenseMemo.Height := WizardForm.LicenseMemo.Height - ScaleY(26);
+  WizardForm.LicenseAcceptedRadio.Top := WizardForm.LicenseAcceptedRadio.Top - ScaleY(26);
+  WizardForm.LicenseNotAcceptedRadio.Top := WizardForm.LicenseNotAcceptedRadio.Top - ScaleY(26);
+  SendReports := TNewCheckBox.Create(WizardForm);
+  SendReports.Parent := WizardForm.LicensePage;
+  SendReports.Left := WizardForm.LicenseAcceptedRadio.Left;
+  SendReports.Top := WizardForm.LicenseNotAcceptedRadio.Top + WizardForm.LicenseNotAcceptedRadio.Height + ScaleY(3);
+  SendReports.Width := WizardForm.LicenseMemo.Width;
+  SendReports.Height := ScaleY(20);
+  SendReports.Caption := 'Отправлять доп. сведения и диагностические сведения';
+  SendReports.Checked := True;
+#endif
   WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(95);
   LauncherHint := TNewStaticText.Create(WizardForm);
   LauncherHint.Parent := WizardForm.SelectTasksPage;

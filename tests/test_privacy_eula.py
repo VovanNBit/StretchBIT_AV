@@ -85,6 +85,30 @@ def test_eula_requires_an_explicit_checkbox(app):
     assert dialog.accept_button.isEnabled()
 
 
+def test_opt_out_is_remembered_after_reset_and_policy_change(tmp_path, monkeypatch):
+    from diag import delivery
+    import userdata
+    url = "https://reports.example.org/api/v1/reports/"
+    monkeypatch.setattr(appinfo, "REPORTS_URL", url)
+    monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
+    monkeypatch.setattr(userdata, "SETTINGS_FILE", tmp_path / "settings.ini")
+    monkeypatch.setattr(userdata, "SECURE_SETTINGS_FILE", tmp_path / "secure.json")
+    monkeypatch.setattr(consent, "revision", lambda: "v1")
+    consent.accept()
+    assert set(delivery.grants()) == {"essential", "extra"}
+    cfg.set_diagnostics("extra", False, "v1", 0)
+    cfg.reset()
+    monkeypatch.setattr(consent, "revision", lambda: "v2")
+    consent.accept()
+    assert set(delivery.grants()) == {"essential"}
+    consent.accept(automatic=False)
+    assert not delivery.grants()
+    cfg.reset()
+    monkeypatch.setattr(consent, "revision", lambda: "v3")
+    consent.accept()
+    assert not delivery.grants()
+
+
 def test_eula_refusal_does_not_save_consent(app, monkeypatch):
     from ui import eula
     monkeypatch.setattr(consent, "accepted", lambda: False)
@@ -122,7 +146,11 @@ def test_eula_guard_precedes_registration_and_main_window():
     assert "runtime_hooks=" in spec and "EULA.txt" not in spec
     installer = (root / "installer.iss").read_text(encoding="utf-8")
     assert "LicenseFile={#LegalFile}" in installer
-    assert "LicenseAccepted=Я принимаю условия и разрешаю автоотправку сводок ошибок" in installer
+    assert "сводки ошибок и технические сводки" in installer
+    assert "Отправлять доп. сведения и диагностические сведения" in installer
+    assert "SendReports.Checked := True" in installer
+    assert "{#LegalRevision} {code:DiagnosticsMode}" in installer
+    assert "not WizardSilent and SendReports.Checked" in installer
 
 
 def test_known_file_name_replaced_with_content_hash(tmp_path):
@@ -276,8 +304,7 @@ def test_extra_consent_explained_before_enabling(app, monkeypatch):
 
 
 def test_optional_report_needs_consent_and_leaves_no_queue(monkeypatch, tmp_path):
-    cfg.set_("support/extra", True)
-    cfg.set_("support/vpn", False)
+    cfg.set_diagnostics("extra", True, consent.revision(), 1)
     monkeypatch.setattr(support, "REPORTS_URL", "https://reports.example.org/api/v1/reports/")
     monkeypatch.setattr(support.datadirs, "LOGS", tmp_path)
     monkeypatch.setattr(support.datadirs, "APP_CACHE", tmp_path / "cache")
@@ -301,12 +328,12 @@ def test_optional_report_needs_consent_and_leaves_no_queue(monkeypatch, tmp_path
 def test_revoking_consent_while_preparing_discards_report(monkeypatch):
     collected = []
     monkeypatch.setattr(support, "SENDING_AVAILABLE", True)
-    cfg.set_("support/extra", True)
+    cfg.set_diagnostics("extra", True, consent.revision(), 1)
 
     def revoke(path, kind):
         collected.append(path)
         path.touch()
-        cfg.set_("support/extra", False)
+        cfg.set_diagnostics("extra", False, consent.revision(), 0)
 
     monkeypatch.setattr(support, "collect", revoke)
     with pytest.raises(PermissionError), support.prepare_optional_report("extra"):

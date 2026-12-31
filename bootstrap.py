@@ -76,9 +76,12 @@ def dispatch(argv: list[str]) -> int | None:
     if "--accept-installed-legal" in argv:
         from diag import consent
         try:
-            revision = argv[argv.index("--accept-installed-legal") + 1]
-            return 0 if consent.accept_from_installer(revision) else 1
-        except (IndexError, OSError):
+            index = argv.index("--accept-installed-legal")
+            revision, mode = argv[index + 1:]
+            if mode not in ("automatic", "local"):
+                return 1
+            return 0 if consent.accept_from_installer(revision, automatic=mode == "automatic") else 1
+        except (ValueError, OSError):
             return 1
     if "--set-autostart" in argv:
         import userdata

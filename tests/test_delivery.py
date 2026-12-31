@@ -25,8 +25,11 @@ def env(tmp_path, monkeypatch):
         path.write_text(url, encoding="utf-8")
         monkeypatch.setattr(consent, attr, path)
     values = dict(cfg.DEFAULTS)
-    monkeypatch.setattr(cfg, "get", values.get)
+    original_get = cfg.get
+    monkeypatch.setattr(cfg, "get", lambda k: original_get(k) if k.startswith("support/") else values.get(k))
     monkeypatch.setattr(cfg, "set_", values.__setitem__)
+    monkeypatch.setattr(cfg, "_secure_data", lambda: {k: v for k, v in values.items() if cfg.secure(k)})
+    monkeypatch.setattr(cfg, "_write_secure", values.update)
     monkeypatch.setattr(delivery.userdata, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(delivery.datadirs, "LOGS", tmp_path)
     monkeypatch.setattr(delivery.edition, "is_test", lambda: True)
@@ -52,12 +55,95 @@ def env(tmp_path, monkeypatch):
     return SimpleNamespace(values=values, calls=calls, add=add, advance=advance, root=tmp_path, clock=clock)
 
 
+def test_agreement_enables_both_categories_from_next_second_only(env, monkeypatch):
+    monkeypatch.setattr(cfg, "_write_secure", lambda *_: pytest.fail("Запись из мастера без сеанса"))
+    env.add(code=1)
+    env.add("extra", "INFO", "service", code=2)
+    assert not delivery.grants()
+    consent.accept()
+    allowed = delivery.grants()
+    assert set(allowed) == {"essential", "extra"}
+    assert allowed["extra"] == allowed["essential"] == (consent.revision(), env.clock[0] + 1)
+    env.advance()
+    consent.accept()
+    assert delivery.grants() == allowed
+    env.add(code=3)
+    env.add("extra", "INFO", "service", code=4)
+    env.add("vpn", "INFO", "vpn", code=5)
+    env.advance()
+    assert delivery.process() == {"sent": 2}
+    assert [kind for kind, _ in env.calls[1:]] == ["essential", "extra"]
+    for expected, (_, payload) in enumerate(env.calls[1:], 3):
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            assert json.loads(archive.read("events.jsonl"))["code"] == expected
+
+
+def test_install_without_reports_survives_reinstallation_and_policy_change(env, monkeypatch):
+    consent.accept(automatic=False)
+    assert consent.accepted() and not delivery.grants()
+    consent.accept()
+    monkeypatch.setattr(consent, "revision", lambda: "updated")
+    consent.accept()
+    env.advance()
+    env.add()
+    env.add("extra", "INFO", "service")
+    env.advance()
+    delivery.process()
+    assert not delivery.grants() and not env.calls
+
+
+def test_return_to_previous_revision_does_not_restore_old_grants(env, monkeypatch):
+    original = consent.revision()
+    consent.accept()
+    cfg.set_diagnostics("vpn", True, original, env.clock[0] + 1)
+    assert "vpn" in delivery.grants()
+    for revision in ("updated", original):
+        env.advance()
+        monkeypatch.setattr(consent, "revision", lambda rev=revision: rev)
+        consent.accept()
+        assert "vpn" not in delivery.grants()
+        assert delivery.grants()["extra"] == (revision, env.clock[0] + 1)
+
+
+def test_policy_change_honors_each_choice_and_does_not_extend_vpn(env, monkeypatch):
+    consent.accept()
+    cfg.set_diagnostics("vpn", True, consent.revision(), env.clock[0] + 1)
+    env.values["privacy/essential_disabled"] = True
+    assert set(delivery.grants()) == {"extra", "vpn"}
+    monkeypatch.setattr(consent, "revision", lambda: "new")
+    assert not delivery.grants()
+    consent.accept()
+    assert set(delivery.grants()) == {"extra"}
+    assert not cfg.get("support/vpn") and not cfg.get("support/vpn_since")
+    consent.accept(automatic=False)
+    assert not delivery.grants()
+
+
+def test_network_agreement_choice_in_gui(app_instance, env, monkeypatch):
+    from ui import eula
+    monkeypatch.setattr("appinfo.REPORTS_HOST", "reports.example.org")
+    dialog = eula.EulaDialog()
+    assert dialog.reports.isChecked() and not dialog.accept_button.isEnabled()
+    assert dialog.layout().indexOf(dialog.reports) == dialog.layout().indexOf(dialog.checkbox) + 1
+    assert dialog.reports.text() == "Отправлять доп. сведения и диагностические сведения"
+    assert "оборудования" in dialog.body.toPlainText()
+    dialog.checkbox.click()
+    assert dialog.accept_button.isEnabled()
+    dialog.reports.click()
+    assert dialog.accept_button.isEnabled() and not dialog.reports.isChecked()
+    monkeypatch.setattr(dialog, "exec", lambda: dialog.DialogCode.Accepted)
+    monkeypatch.setattr(eula, "EulaDialog", lambda _: dialog)
+    assert eula.ensure_accepted() and not delivery.grants()
+    dialog.close()
+
+
 def test_only_new_error_after_consent_and_no_replays(env):
     env.add(code=1)
     delivery.process()
     assert not env.calls
     consent.accept()
     env.advance()
+    cfg.set_diagnostics("extra", False, consent.revision(), 0)  # изолируем минимальную категорию
     env.add(level="INFO")
     env.add(component="vpn")
     env.add(code=7, message="SECRET", path="PRIVATE")
@@ -141,7 +227,8 @@ def test_v3_shared_file_separate_grants_and_context(env, monkeypatch):
 
 def test_optional_scopes_revocation_and_reacceptance(env, monkeypatch):
     consent.accept()
-    env.values.update({"support/extra": True, "support/vpn": True})
+    env.values.update({"privacy/technical_since": 0, "support/revision": "old",
+                       "support/extra": True, "support/vpn": True})
     assert set(delivery.grants()) == {"essential"}
     env.values.update({"support/revision": consent.revision(), "support/extra_since": env.clock[0],
                        "support/vpn_since": env.clock[0]})
@@ -192,7 +279,7 @@ def test_revoke_during_registration_stops_upload(env, monkeypatch):
     env.advance()
 
     def register(*args):
-        env.values["privacy/essential_disabled"] = True
+        consent.accept(automatic=False)
         return "a"*64
 
     monkeypatch.setattr(transport, "register", register)
@@ -226,8 +313,7 @@ def test_crash_requires_action_and_excludes_other_sessions(env, monkeypatch):
     monkeypatch.setattr(sourceindex, "load", lambda: {})
     with pytest.raises(PermissionError):
         delivery.queue_crash(12)
-    consent.accept()
-    env.values["privacy/essential_disabled"] = True
+    consent.accept(automatic=False)
     (env.root / "crash.log").write_text('--- запуск t PID 12 role=gui\nFile "PRIVATE", line 3\n'
                                        '--- запуск t PID 23 role=gui\nFile "OTHER", line 7\n', encoding="utf-8")
     delivery.process()
@@ -293,8 +379,11 @@ def test_settings_basic_disabled_by_user(app_instance, monkeypatch, env):
     page = SettingsPage()
     page.set_debug(True)
     monkeypatch.setattr("ui.access.temporary", lambda key: key == "settings")
-    assert page.chk_support_essential.isChecked()
+    assert page.chk_support_essential.isChecked() and page.chk_support_extra.isChecked()
+    assert not page.chk_support_vpn.isChecked()
     page.chk_support_essential.click()
+    assert set(delivery.grants()) == {"extra"}
+    page.chk_support_extra.click()
     assert not delivery.grants() and not page.chk_support_essential.isChecked()
     page.close()
 
@@ -438,6 +527,7 @@ def test_manual_only_new_permitted_summaries_and_separate_crash(env, monkeypatch
     env.advance()
     delivery.process()
     env.advance(60)
+    cfg.set_diagnostics("extra", False, consent.revision(), 0)
     env.add(code=2)
     env.add("vpn", "INFO", "vpn")
     env.add("extra", "INFO", "service")
@@ -464,13 +554,16 @@ def test_manual_never_forces_release_or_disabled_scopes(env, monkeypatch):
     assert not delivery.request_now(lambda result: None)
     assert delivery.process(manual=True) == {"disabled": 1}
     monkeypatch.setattr(delivery.edition, "is_test", lambda: True)
-    env.values["privacy/essential_disabled"] = True
+    consent.accept(automatic=False)
     assert delivery.process(manual=True) == {"disabled": 1}
     assert not env.calls
 
 
 def test_manual_button_uses_delivery_thread_and_reports_result(app_instance, env, monkeypatch):
     from diag import testpanel
+    # (127.9 + 900) - 127.9 чуть больше 900. Кнопка не должна показывать 15:01.
+    clock = [127.9]
+    monkeypatch.setattr(testpanel, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     consent.accept()
     env.advance()
     env.add()
@@ -504,7 +597,7 @@ def test_manual_button_uses_delivery_thread_and_reports_result(app_instance, env
         assert not restored.send_button.isEnabled() and "00:01" in restored.send_button.text()
         assert not delivery.request_now(lambda result: None)
         env.advance(1)
-        monkeypatch.setattr(testpanel, "time", SimpleNamespace(monotonic=lambda: restored._send_deadline))
+        clock[0] += 1
         restored._update_send_button()
         assert restored.send_button.isEnabled() and not restored._send_timer.isActive()
         assert delivery.manual_remaining() == 0

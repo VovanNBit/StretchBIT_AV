@@ -31,6 +31,12 @@ def text(root: Path | None = None, *, reports_url: str | None = None) -> str:
     # Не переносить согласие на другой сервер даже при одинаковых текстах.
     if url:
         parts.append("Получатель диагностических сводок: " + url)
+        parts.append(
+            "При принятии условий с включённой отправкой передаются новые сводки ошибок и технические "
+            "сводки, включая характеристики оборудования, нагрузку и категории срабатываний защиты. "
+            "Чтобы отказаться, снимите отметку «Отправлять доп. сведения и диагностические сведения». "
+            "Категории можно отключить по отдельности в настройках диагностики. Прежние отказы сохраняются. "
+            "VPN и отчёты о сбоях требуют отдельного подтверждения.")
     return "\n\n".join(parts)
 
 
@@ -46,21 +52,36 @@ def accepted() -> bool:
         return False
 
 
-def accept() -> None:
+def accept(*, automatic: bool = True) -> None:
+    """Вызывается только после явного принятия показанных условий текущим пользователем."""
     from ui import settings as cfg
     current = revision()
-    if cfg.get("privacy/eula_revision") != current:
+    changed = cfg.get("privacy/eula_revision") != current
+    if appinfo.REPORTS_URL and (changed or not automatic):
         # Время в JSONL округлено до секунды. Не захватываем события до согласия.
-        cfg.set_("privacy/essential_since", int(time.time()) + 1 if appinfo.REPORTS_URL else 0)
+        since = int(time.time()) + 1
+        disabled = cfg.get("privacy/essential_disabled") or not automatic
+        # У мастера нет административного сеанса StretchBIT. Принимаем условия
+        # в профиле пользователя, не перезаписывая защищённый выбор в настройках.
+        refused = cfg.get("privacy/technical_since") < 0
+        if automatic and disabled and not cfg.get("support/extra"):
+            refused = True
+        cfg.set_("privacy/technical_since", since if automatic and not refused else -1)
+        cfg.set_("privacy/essential_disabled", disabled)
+        cfg.set_("privacy/essential_since", 0 if disabled else since)
+    elif changed:
+        cfg.set_("privacy/essential_since", 0)
+        if cfg.get("privacy/technical_since") > 0:
+            cfg.set_("privacy/technical_since", 0)
     cfg.set_("privacy/eula_revision", current)
     cfg.store().sync()  # сторож/процесс после UAC должен увидеть согласие сразу
 
 
-def accept_from_installer(expected_revision: str) -> bool:
+def accept_from_installer(expected_revision: str, *, automatic: bool = False) -> bool:
     """Только показанная мастером редакция, в процессе исходного пользователя.
 
     Вызывается мастером после интерактивного принятия, не при тихой установке.
-    В сетевой сборке общая отметка разрешает передачу минимальных ошибок. Прежний отказ сохраняется.
+    Выбор мастера относится к ошибкам и техническим событиям. Прежний отказ сохраняется.
     """
     if expected_revision != revision():
         return False
@@ -72,5 +93,5 @@ def accept_from_installer(expected_revision: str) -> bool:
     from service import transfer
     transfer.window()
     userdata.protect_config()
-    accept()
+    accept(automatic=automatic)
     return True

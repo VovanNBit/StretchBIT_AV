@@ -682,6 +682,24 @@ def maintenance(sandbox, monkeypatch):
     return sandbox
 
 
+@pytest.mark.parametrize("automatic", [False, True])
+def test_zip_protected_choice_for_original_user(maintenance, monkeypatch, automatic):
+    import archive_user
+    from diag import consent
+    from ui import settings
+    s = maintenance
+    sid = "S-1-5-21-99"
+    s.change.install(6, sid, lambda *_: None, automatic=automatic)
+    calls = []
+    monkeypatch.setattr(archive_user.winapi, "current_sid", lambda: sid)
+    monkeypatch.setattr(archive_user, "shortcuts", lambda *_: None)
+    monkeypatch.setattr(settings, "autostart_current", lambda: True)
+    monkeypatch.setattr(consent, "accept_from_installer",
+                        lambda revision, **kw: not calls.append((revision, kw["automatic"])))
+    archive_user.finish_install(s.target, 6)
+    assert calls == [("test", automatic)]
+
+
 def test_zip_repair_and_remove_preserves_quarantine(maintenance):
     s = maintenance
     s.install()
@@ -784,6 +802,31 @@ def test_direct_open_only_verified_setup(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         archive_user.verify_setup(source, data, True)
     assert calls == [[str(setup)]]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_wizard_optional_reports_below_required_agreement(tmp_path, monkeypatch, enabled):
+    from PySide6.QtWidgets import QApplication
+    from ui.archive_wizard import Wizard
+    from diag import consent
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(consent, "text", lambda: "TEST")
+    monkeypatch.setattr("appinfo.REPORTS_URL", "https://reports.example.org/")
+    monkeypatch.setattr("appinfo.REPORTS_HOST", "reports.example.org")
+    calls = []
+    wizard = Wizard(tmp_path, "test", "Установить", 6, lambda *_: calls.append(wizard.automatic))
+    wizard.show()
+    wizard.next.click()
+    assert wizard.reports.isChecked() and not wizard.agreement.isChecked()
+    assert wizard.reports.y() > wizard.agreement.y()
+    wizard.reports.setChecked(enabled)
+    assert not wizard.next.isEnabled()
+    wizard.agreement.click()
+    wizard.next.click()
+    assert wizard.worker.wait(2000)
+    app.processEvents()
+    assert calls == [enabled]
+    wizard.close()
 
 
 def test_zip_steps_consent_and_no_quarantine_checkbox(tmp_path, monkeypatch):

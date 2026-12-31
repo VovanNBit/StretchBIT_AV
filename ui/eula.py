@@ -8,11 +8,15 @@ from diag import consent
 
 
 def acceptance(layout):
+    reports = None
     if appinfo.REPORTS_URL:
-        hint = QLabel(f"Новые ошибки без текстов, путей и VPN отправляются на {appinfo.REPORTS_HOST}. "
-                      "Отключить можно в настройках диагностики. Прежний отказ сохраняется. "
-                      "Отчёт о сбое, дополнительные события и VPN требуют отдельного согласия.")
-        label = "Я принимаю условия MIT, EULA, политики и разрешаю автоотправку сводок ошибок"
+        hint = QLabel(f"По умолчанию на {appinfo.REPORTS_HOST} отправляются сводки ошибок и технические "
+                      "сводки, включая сведения об оборудовании, нагрузке и срабатываниях защиты. "
+                      "Отключить каждую категорию можно в настройках. Прежние отказы сохраняются. "
+                      "Для VPN и отчётов о сбоях нужно отдельное подтверждение.")
+        reports = QCheckBox("Отправлять доп. сведения и диагностические сведения")
+        reports.setChecked(True)
+        label = "Принимаю условия MIT, EULA и политики конфиденциальности"
     else:
         hint = QLabel("Диагностический архив можно сохранить на компьютере в настройках программы. "
                       "Эта сборка не отправляет отчёты по сети.")
@@ -21,7 +25,9 @@ def acceptance(layout):
     layout.addWidget(hint)
     checkbox = QCheckBox(label)
     layout.addWidget(checkbox)
-    return checkbox
+    if reports is not None:
+        layout.addWidget(reports)
+    return checkbox, reports
 
 
 class EulaDialog(QDialog):
@@ -33,7 +39,7 @@ class EulaDialog(QDialog):
         self.body = QTextBrowser()
         self.body.setPlainText(consent.text())
         layout.addWidget(self.body, 1)
-        self.checkbox = acceptance(layout)
+        self.checkbox, self.reports = acceptance(layout)
         buttons = QDialogButtonBox()
         self.accept_button = buttons.addButton("Продолжить", QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton("Закрыть программу", QDialogButtonBox.ButtonRole.RejectRole)
@@ -56,5 +62,9 @@ def ensure_accepted(parent=None) -> bool:
         return False
     if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.checkbox.isChecked():
         return False
-    consent.accept()
+    try:
+        consent.accept(automatic=dialog.reports is not None and dialog.reports.isChecked())
+    except OSError:
+        QMessageBox.critical(parent, "Соглашение", "Не удалось сохранить выбор. Проверьте доступ к настройкам.")
+        return False
     return True

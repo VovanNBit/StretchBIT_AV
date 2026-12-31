@@ -27,16 +27,30 @@ def test_installer_acknowledgment_is_bound_to_displayed_documents(tmp_path, monk
     monkeypatch.setattr(userdata, "migrate", lambda: calls.append("migrate"))
     from service import transfer
     monkeypatch.setattr(transfer, "window", lambda: calls.append("transfer"))
-    monkeypatch.setattr(consent, "accept", lambda: calls.append("accept"))
+    monkeypatch.setattr(consent, "accept", lambda *, automatic: calls.append(("accept", automatic)))
     assert not consent.accept_from_installer("outdated")
     assert calls == []
     revision = consent.revision()
-    assert consent.accept_from_installer(revision)
-    assert calls == ["protect", "migrate", "transfer", "protect", "accept"]
+    assert consent.accept_from_installer(revision, automatic=True)
+    assert calls == ["protect", "migrate", "transfer", "protect", ("accept", True)]
     calls.clear()
     consent.PRIVACY_FILE.write_text("changed", encoding="utf-8")
     assert not consent.accept_from_installer(revision)
     assert calls == []
+
+
+def test_installer_passes_explicit_choice(monkeypatch):
+    import bootstrap
+    from diag import consent
+    calls = []
+    monkeypatch.setattr(consent, "accept_from_installer",
+                        lambda revision, **kw: not calls.append((revision, kw["automatic"])))
+    argv = ["StretchBIT.exe", "--accept-installed-legal", "rev"]
+    assert bootstrap.dispatch(argv) == 1
+    assert bootstrap.dispatch(argv + ["unknown"]) == 1
+    assert bootstrap.dispatch(argv + ["local"]) == 0
+    assert bootstrap.dispatch(argv + ["automatic"]) == 0
+    assert calls == [("rev", False), ("rev", True)]
 
 
 def test_installer_acceptance_does_not_bypass_acl_failure(monkeypatch):

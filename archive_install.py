@@ -352,7 +352,7 @@ class Change:
             (self.state / INVENTORY).unlink(missing_ok=True)
         self.journal.unlink()
 
-    def install(self, options, sid, progress, confirm=None):
+    def install(self, options, sid, progress, confirm=None, *, automatic=False):
         root, data = self.root, self.data
         check_conflicts(data)
         trustseal.ensure_root()
@@ -395,7 +395,7 @@ class Change:
             write(self.state / OWNER, owner(root, data))
             write(self.state / INVENTORY, data)
             write(root / "archive-options.json", {"sid": sid, "flags": options, "id": token,
-                                                  "revision": consent.revision()})
+                                                  "revision": consent.revision(), "automatic": automatic})
             programfiles.publish_acl(root / "archive-options.json")
             archive_setup.finalize(root, confirm)
             progress(91, "Регистрация удаления в Windows")

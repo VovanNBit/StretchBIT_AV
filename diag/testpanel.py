@@ -360,13 +360,15 @@ class TestingPage(QWidget):
             self.send_button.setToolTip("Для этой сборки не настроена отправка на сервер.")
 
     def _start_cooldown(self, seconds):
-        self._send_deadline = time.monotonic() + seconds
+        self._send_started = time.monotonic()
+        self._send_interval = seconds
         if seconds > 0:
             self._send_timer.start()
         self._update_send_button()
 
     def _update_send_button(self):
-        remaining = math.ceil(self._send_deadline - time.monotonic())
+        elapsed = time.monotonic() - self._send_started
+        remaining = math.ceil(self._send_interval - elapsed)
         if remaining > 0:
             minutes, seconds = divmod(remaining, 60)
             self.send_button.setText(f"Повтор через {minutes:02d}:{seconds:02d}")
