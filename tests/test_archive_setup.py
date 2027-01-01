@@ -459,10 +459,9 @@ def stage_package(sandbox):
     signed_manifest(sandbox.source, sandbox.data)
 
 
-def test_staging_integrity_is_checked_before_any_uac(sandbox, monkeypatch):
+def test_staging_integrity_is_checked_before_any_uac(sandbox, no_uac):
     stage_package(sandbox)
     (sandbox.source / "app" / "archive_stage.ps1").write_bytes(b"untrusted")
-    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: pytest.fail("UAC before integrity check"))
     with pytest.raises(ValueError, match="Сценарий"):
         archive_setup._start_provisioner(sandbox.source, sandbox.data)
 
@@ -592,6 +591,21 @@ def test_stager_native_reader_without_elevation(tmp_path):
     probe = prefix + """
       Write-Output $data.signature
       Write-Output $names.Count
+      $bytes=[byte[]]::new(555555)
+      $bytes[555554]=37
+      $src=[IO.MemoryStream]::new($bytes)
+      $expected=Digest $src
+      $src.Position=0
+      $dst=[IO.MemoryStream]::new()
+      CopyVerified $src $dst $expected
+      if ($dst.Length -ne $bytes.Length) {throw 'Bad copy'}
+      $dst.Position=0
+      if ((Digest $dst) -ne $expected) {throw 'Bad bytes'}
+      $bad=$false
+      $src.Position=0
+      try {CopyVerified $src ([IO.Stream]::Null) ('a'*64)}
+      catch {if ($_.Exception.Message -ne 'Package bytes changed') {throw};$bad=$true}
+      if (!$bad) {throw 'Wrong digest accepted'}
     } catch { Write-Error $_; exit 1 }
     """
     encoded = base64.b64encode(probe.encode("utf-16-le")).decode("ascii")
@@ -854,6 +868,154 @@ def test_wizard_progress_uses_system_palette(tmp_path, monkeypatch):
             assert wizard.bar.value() == 45 and "45%" in wizard.status.text()
     finally:
         wizard.close()
+
+
+def test_preparation_times_include_uac_but_not_user_selection(monkeypatch):
+    from ui.archive_wizard import _preparation_times
+    monkeypatch.setenv("STRETCHBIT_ZIP_CHECK_MS", "500")
+    monkeypatch.setenv("STRETCHBIT_ZIP_LAUNCH_MS", "120")
+    monkeypatch.setattr(archive_setup.time, "perf_counter_ns", lambda: 300_000_000)
+    times = archive_setup._preparation_clock()
+    assert times == "500,180,300"
+    result = _preparation_times(times + ",1400,2400,2700", 3000)
+    assert list(result.values()) == [500, 180, 1100, 1000, 300, 300]
+    assert not _preparation_times("1,2,3,2000,1999,4000", 6000)
+    monkeypatch.setenv("STRETCHBIT_ZIP_CHECK_MS", "0;Write-Output 1")
+    monkeypatch.setenv("STRETCHBIT_ZIP_LAUNCH_MS", "9" * 8000)
+    assert archive_setup._preparation_clock() == "0,0,300"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Именованная память Windows")
+def test_preparation_indicator_only_reports_status(monkeypatch):
+    import mmap
+    import uuid
+    import archive_user
+    name = "Local\\StretchBIT-Zip-" + uuid.uuid4().hex
+    monkeypatch.setenv("STRETCHBIT_ZIP_STATUS", name)
+    with mmap.mmap(-1, 4, tagname=name) as view:
+        for phase in range(1, 5):
+            archive_user._preparation(phase)
+            assert int.from_bytes(view[:], "little") == phase
+        monkeypatch.setenv("STRETCHBIT_ZIP_STATUS", name + "-other")
+        archive_user._preparation(1)
+        assert int.from_bytes(view[:], "little") == 4
+
+
+def test_transfer_only_from_own_temporary_master(sandbox, monkeypatch):
+    s = sandbox
+    stage = s.pf / ("StretchBIT-maint-" + "a" * 32)
+    stage.mkdir()
+    target = s.pf / "StretchBIT-archive.new-example"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(stage / "StretchBIT.exe"))
+    assert not archive_setup._can_transfer(s.source, target)
+    assert not archive_setup._can_transfer(stage, s.source / "new")
+    if sys.platform == "win32":
+        assert archive_setup._can_transfer(stage, target)
+        monkeypatch.setattr("winacl._problem", lambda *_: "открыта для записи")
+        assert not archive_setup._can_transfer(stage, target)
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_transfer_tools_and_vpn_keeps_runtime_and_falls_back_to_copy(sandbox, monkeypatch, locked):
+    s = sandbox
+    monkeypatch.setattr(archive_setup, "_can_transfer", lambda *_: True)
+    target = s.pf / "new"
+    names = ("app/tools/bin/rizin/bin/rz_bin-0.9.dll", "app/vpn/bin/helper.exe")
+    for name in names:
+        path = s.source / name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fixture")
+        s.data["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    original = Path.rename
+    moved = []
+
+    def rename(path, dest):
+        if path.is_file():
+            assert path.relative_to(s.source).as_posix() in names
+            if locked:
+                error = PermissionError("busy")
+                error.winerror = 32
+                raise error
+            moved.append(path)
+        return original(path, dest)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    archive_setup.copy_package(s.source, target, s.data)
+    assert len(moved) == (0 if locked else 2)
+    assert (s.source / "StretchBIT.exe").exists() and (s.source / "app/library.dll").exists()
+    for name in names:
+        assert (s.source / name).exists() == locked
+        assert (target / name).read_bytes() == b"fixture"
+
+
+def test_transfer_rejects_bad_hash_before_move(sandbox):
+    src = sandbox.source
+    relative = Path("app/tools/worker.exe")
+    (src / relative).parent.mkdir()
+    (src / relative).write_bytes(b"bad")
+    out = sandbox.pf / "worker.exe"
+    with pytest.raises(ValueError, match="изменён"):
+        archive_setup._transfer_file(src, relative, out, "0" * 64, True)
+    assert not out.exists() and (src / relative).is_file()
+
+
+@pytest.mark.parametrize("busy", [32, 33, 5])
+def test_copy_retry_only_for_transient_lock(sandbox, monkeypatch, busy):
+    original = programfiles.copy_verified
+    calls = []
+
+    def copy(*args):
+        calls.append(args[1])
+        if len(calls) == 1:
+            error = PermissionError("busy")
+            error.winerror = busy
+            raise error
+        original(*args)
+
+    monkeypatch.setattr(programfiles, "copy_verified", copy)
+    monkeypatch.setattr(programfiles.time, "sleep", lambda _: None)
+    target = sandbox.pf / "new"
+    if busy == 5:
+        with pytest.raises(PermissionError):
+            archive_setup.copy_package(sandbox.source, target, sandbox.data)
+        assert len(calls) == 1 and not list(sandbox.pf.iterdir())
+    else:
+        archive_setup.copy_package(sandbox.source, target, sandbox.data)
+        assert calls[0] == calls[1] and (target / "app/library.dll").is_file()
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+def test_cleanup_lock_never_masks_primary_error(maintenance, monkeypatch, permanent):
+    s = maintenance
+    original = Path.unlink
+    locked = []
+
+    def unlink(path, **kwargs):
+        if path.name == "library.dll" and (permanent or not locked):
+            locked.append(path)
+            error = PermissionError("busy")
+            error.winerror = 32
+            raise error
+        original(path, **kwargs)
+
+    def publication(path):
+        raise OSError(13, "первичный сбой")
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(programfiles, "publish_acl", publication)
+    monkeypatch.setattr(programfiles.time, "sleep", lambda _: None)
+    with pytest.raises(OSError, match="первичный сбой") as caught:
+        s.change.maintain("Установить", lambda progress: s.change.install(6, "test", progress), lambda *_: None)
+    assert not s.change.journal.exists() and not s.tasks
+    assert locked and locked[0].exists() == permanent
+    row = json.loads((s.change.state / "archive-setup.json").read_bytes())[-1]
+    assert row["code"] == 13 and "Копирование компонентов" in row["timings_ms"]
+    if permanent:
+        assert row["cleanup_code"] == caught.value.cleanup_error.winerror == 32
+        assert len(locked) == 5
+    else:
+        assert "cleanup_code" not in row and not list(s.pf.iterdir())
 
 
 def test_zip_steps_consent_and_no_quarantine_checkbox(tmp_path, monkeypatch):

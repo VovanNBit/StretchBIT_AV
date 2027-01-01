@@ -1,8 +1,10 @@
 """Один диалог установки, восстановления и удаления архивной копии."""
+import os
 import re
 import sys
+import time
 
-from PySide6.QtCore import QThread, Signal, Qt
+from PySide6.QtCore import QThread, QTimer, Signal, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel,
                                QProgressBar, QPushButton, QStackedWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
@@ -28,6 +30,8 @@ class Worker(QThread):
             self.notice = self.operation(self.flags, self.progress.emit) or ""
         except Exception as error:
             self.error = str(error) or type(error).__name__
+            if getattr(error, "cleanup_error", None):
+                self.error += "\n\n" + "\n".join(error.__notes__)
 
 
 class Wizard(QDialog):
@@ -209,12 +213,31 @@ class Wizard(QDialog):
             super().reject()
 
 
+def _ms():
+    return time.perf_counter_ns() // 1_000_000
+
+
+def _preparation_times(value, now):
+    # QPC общий для процессов .NET, Windows PowerShell и Python в этом сеансе.
+    if not re.fullmatch(r"[0-9]{1,15}(?:,[0-9]{1,15}){5}", value):
+        return {}
+    verify, launch, start, elevated, copied, published = map(int, value.split(","))
+    if not (0 < start <= elevated <= copied <= published <= now and now - start <= 3600000):
+        return {}
+    return {"Загрузчик": verify, "До запроса UAC": launch,
+            "UAC и запуск PowerShell": elevated - start, "Подготовка файлов": copied - elevated,
+            "Права временной копии": published - copied, "Запуск мастера": now - published}
+
+
 def main(argv):
+    timings = _preparation_times(os.environ.pop("STRETCHBIT_ZIP_TIMES", ""), _ms())
+    before = _ms()
     from pathlib import Path
     import archive_install as install
     import archive_setup
     import archive_windows as windows
     import deployment
+    import programfiles
     import trustseal
     import winacl
     from service import winapi
@@ -234,12 +257,15 @@ def main(argv):
             data = deployment.read_manifest(stage)
             if not data.get("setup") or deployment.installed_with_service(stage):
                 return 5
-            install.verify_release(stage, data)
+            programfiles.retry_busy(install.verify_release, stage, data)
+            verified = _ms()
+            timings["Проверка выпуска"] = verified - before
             parent_image = Path(winapi.process_image(parent))
             sid = winapi.process_sid(parent)
             if not sid or parent_image.name != windows.EXE:
                 raise PermissionError("Исходный пользователь недоступен. Запустите мастер повторно.")
-            root = install.choose(data, windows.tasks())
+            inventory = windows.tasks()
+            root = install.choose(data, inventory)
             change = install.Change(stage, data, root)
             interrupted = change.journal.exists() and not change.committed()
             old = None if interrupted else install.previous(root, data)
@@ -256,8 +282,11 @@ def main(argv):
             elif removing:
                 action = "Удалить"
             else:
-                install.check_conflicts(data)
+                install.check_conflicts(data, inventory)
                 action = install.action(data, old, interrupted or bool(install.owned(root) and not old))
+
+            inspected = _ms()
+            timings["Проверка предыдущей установки"] = inspected - verified
 
             def release_user(options):
                 handle = winapi.k32().OpenProcess(0x100000 | 0x1000, False, parent)
@@ -297,7 +326,7 @@ def main(argv):
                     change.remove(options, release_user, progress, parent)
                 else:
                     def confirm():
-                        progress(82, "Проверка подключения от имени пользователя")
+                        progress(87, "Проверка подключения от имени пользователя")
                         windows.wait_for_user(stage, install.roots(data).index(root))
 
                     change.install(options, sid, progress, confirm, automatic=wizard.automatic)
@@ -309,6 +338,16 @@ def main(argv):
             theme.apply_theme(app, "system")
             wizard = Wizard(root, data["edition"], action, flags, perform,
                             old["version"] if old else "", removing, cleanup)
+            def shown():
+                change.timings.update(timings)
+                change.timings["Оформление окна"] = _ms() - inspected
+                if mode == "install":
+                    try:
+                        windows.publish_request(stage, "wizard-ready", 1)
+                    except OSError:
+                        pass  # индикатор закроется вместе с пользовательским процессом
+
+            QTimer.singleShot(0, shown)
             if not wizard.exec():
                 return 11
             if removing:

@@ -226,11 +226,12 @@ def service_conflict(data):
     return runtime.conflicting_service() or bool(scm.query(service))
 
 
-def check_conflicts(data):
+def check_conflicts(data, inventory=None):
     if service_conflict(data):
         raise RuntimeError("Обнаружена служба StretchBIT. Сначала удалите конфликтующую установку через Windows.")
     other = {"edition": "test" if data["edition"] == "release" else "release"}
-    inventory = windows.tasks()
+    if inventory is None:
+        inventory = windows.tasks()
     if any(deployment.task_name(r).lower() in inventory for r in roots(other)):
         raise RuntimeError("У другой редакции уже настроена задача защиты. Две защиты одновременно не запускаются.")
 
@@ -246,6 +247,7 @@ class Change:
         self.journal = self.state / JOURNAL
         self.saved = self.state / "saved"
         self.notices = []
+        self.timings = {}
 
     def record_stage(self, action, step, status, error=None):
         """Отдельно от файла отката. Пишем лишь в защищённый каталог установки."""
@@ -255,20 +257,34 @@ class Change:
             rows = json.loads(read(path)) if path.exists() else []
             row = dict(time=int(time.time()), action=action, step=step, status=status,
                        version=self.data["version"], edition=self.data["edition"])
+            if self.timings and status != "running":
+                row["timings_ms"] = self.timings
             if error is not None:
                 row.update(error=type(error).__name__, code=getattr(error, "winerror", None)
                            or getattr(error, "errno", None))
+                cleanup = getattr(error, "cleanup_error", None)
+                if cleanup:
+                    row.update(cleanup_error=type(cleanup).__name__, cleanup_code=getattr(cleanup, "winerror", None)
+                               or getattr(cleanup, "errno", None))
             write(path, rows[-127:] + [row])
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             # Сбой диагностики не должен прервать установку или помешать откату.
             return
 
     def maintain(self, action, operation, progress, *, keep_log=True):
-        last = None
+        last = "Проверка"
+        started = time.perf_counter_ns()
+
+        def elapsed():
+            nonlocal started
+            now = time.perf_counter_ns()
+            self.timings[last] = self.timings.get(last, 0) + (now - started) // 1_000_000
+            started = now
 
         def report(step, title):
             nonlocal last
             if last != title:
+                elapsed()
                 self.record_stage(action, title, "running")
                 last = title
             progress(step, title)
@@ -277,8 +293,10 @@ class Change:
             self.record_stage(action, "Проверка", "started")
             operation(report)
         except Exception as error:
-            self.record_stage(action, last or "Проверка", "failed", error)
+            elapsed()
+            self.record_stage(action, last, "failed", error)
             raise
+        elapsed()
         if keep_log:
             self.record_stage(action, last, "warning" if self.notices else "ok")
         else:
@@ -354,14 +372,17 @@ class Change:
 
     def install(self, options, sid, progress, confirm=None, *, automatic=False):
         root, data = self.root, self.data
-        check_conflicts(data)
+        inventory = windows.tasks()
+        check_conflicts(data, inventory)
         trustseal.ensure_root()
         archive_setup._closed_dir(self.state)
         if self.journal.exists():
             progress(4, "Восстановление прерванной установки")
             self.restore()
+            inventory = windows.tasks()  # восстановление могло изменить планировщик
+            check_conflicts(data, inventory)
         old = previous(root, data)
-        has_task = windows.owned_task(root, windows.tasks())
+        has_task = windows.owned_task(root, inventory)
         token = uuid.uuid4().hex
         backup = root.with_name(root.name + ".backup-" + token)
         new = root.with_name(root.name + ".new-" + token)
@@ -397,7 +418,7 @@ class Change:
             write(root / "archive-options.json", {"sid": sid, "flags": options, "id": token,
                                                   "revision": consent.revision(), "automatic": automatic})
             programfiles.publish_acl(root / "archive-options.json")
-            archive_setup.finalize(root, confirm)
+            archive_setup.finalize(root, confirm, progress)
             progress(91, "Регистрация удаления в Windows")
             windows.register(root, data)
             record["committed"] = True

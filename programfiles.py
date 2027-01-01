@@ -3,11 +3,23 @@ import ctypes
 import hashlib
 import os
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from ctypes import wintypes
 
 import privatefiles
+
+
+def retry_busy(operation, *args):
+    """Только временная блокировка Windows. Не обходить отказ в доступе."""
+    for attempt in range(5):
+        try:
+            return operation(*args)
+        except OSError as error:
+            if attempt == 4 or getattr(error, "winerror", None) not in (32, 33):
+                raise
+            time.sleep(0.1 * (attempt + 1))
 
 
 @contextmanager
@@ -127,7 +139,10 @@ def publish_acl(root: Path) -> None:
     adv = ctypes.WinDLL("advapi32", use_last_error=True)
     adv.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
     with _security(True) as (_sa, descriptor):
-        for path in [root, *root.rglob("*")]:
+        def publish(path):
             privatefiles._check_path(path)
             if not adv.SetFileSecurityW(str(path), 0x80000005, descriptor):
                 raise ctypes.WinError(ctypes.get_last_error())
+
+        for path in [root, *root.rglob("*")]:
+            retry_busy(publish, path)

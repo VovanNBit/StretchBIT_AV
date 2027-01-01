@@ -6,6 +6,9 @@ $source=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__SOURCE_BA
 $expected='__MANIFEST_SHA256__'
 $source=[IO.Path]::GetFullPath($source).TrimEnd([char]92)
 $stage=$null
+function Clock {[int64]([Diagnostics.Stopwatch]::GetTimestamp()*1000.0/[Diagnostics.Stopwatch]::Frequency)}
+$began=Clock
+$retries=8
 function Cleanup {
   if (!$stage) {return}
   for ($i=0;$i -lt 12;$i++) {
@@ -45,23 +48,28 @@ try {
   }
   function OpenSource([string]$relative) {
     $relative=SafeName $relative
-    $h=$native::CreateFileW([IO.Path]::Combine($source,$relative),[uint32]2147483648,1,
+    for ($retry=0;;$retry++) {
+      $h=$native::CreateFileW([IO.Path]::Combine($source,$relative),[uint32]2147483648,1,
       [IntPtr]::Zero,3,[uint32]2097280,[IntPtr]::Zero)
-    if ($h -eq [IntPtr](-1)) {throw 'Package file cannot be opened'}
+      if ($h -ne [IntPtr](-1)) {break}
+      if ($retry -ge 4 -or !$script:retries) {throw "Package file cannot be opened: $relative"}
+      $script:retries--
+      Start-Sleep -Milliseconds (100*($retry+1))
+    }
     try {
-      $info=New-Object byte[] 52
+      $info=[byte[]]::new(52)
       if (!$native::GetFileInformationByHandle($h,$info) -or
           ([BitConverter]::ToUInt32($info,0) -band 1040) -ne 0 -or
           [BitConverter]::ToUInt32($info,40) -ne 1) {throw 'Package links are forbidden'}
-      $b=New-Object Text.StringBuilder 32768
+      $b=[Text.StringBuilder]::new(32768)
       $n=$native::GetFinalPathNameByHandleW($h,$b,32768,0)
       if (!$n -or $n -ge 32768) {throw 'Package path is unavailable'}
       $p=$b.ToString()
       if ($p.StartsWith('\\?\UNC\')) {$p='\\'+$p.Substring(8)}
       elseif ($p.StartsWith('\\?\')) {$p=$p.Substring(4)}
       if (!$p.StartsWith($source+'\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Package path escapes source'}
-      $safe=New-Object Microsoft.Win32.SafeHandles.SafeFileHandle($h,$true)
-      $stream=New-Object IO.FileStream($safe,[IO.FileAccess]::Read)
+      $safe=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($h,$true)
+      $stream=[IO.FileStream]::new($safe,[IO.FileAccess]::Read)
       $h=[IntPtr]::Zero
       return $stream
     } finally {if ($h -ne [IntPtr]::Zero) {[void]$native::CloseHandle($h)}}
@@ -70,6 +78,15 @@ try {
     $sha=[Security.Cryptography.SHA256]::Create()
     try {return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant()}
     finally {$sha.Dispose()}
+  }
+  # CryptoStream записывает те же байты, которые получает SHA-256.
+  function CopyVerified($s,$out,$expected) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+      $pipe=[Security.Cryptography.CryptoStream]::new($out,$sha,[Security.Cryptography.CryptoStreamMode]::Write,$true)
+      try {$s.CopyTo($pipe,262144);$pipe.FlushFinalBlock()} finally {$pipe.Dispose()}
+      if ([BitConverter]::ToString($sha.Hash).Replace('-','') -ne $expected) {throw 'Package bytes changed'}
+    } finally {$sha.Dispose()}
   }
   $input=OpenSource 'app/archive-files.json'
   try {
@@ -95,11 +112,11 @@ try {
   function PublishAccess([string]$path,[bool]$directory) {
     $access=[Security.AccessControl.AccessControlSections]::Access
     if ($directory) {
-      $acl=New-Object Security.AccessControl.DirectorySecurity
+      $acl=[Security.AccessControl.DirectorySecurity]::new()
       $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)',$access)
       [IO.Directory]::SetAccessControl($path,$acl)
     } else {
-      $acl=New-Object Security.AccessControl.FileSecurity
+      $acl=[Security.AccessControl.FileSecurity]::new()
       $acl.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)',$access)
       [IO.File]::SetAccessControl($path,$acl)
     }
@@ -127,31 +144,46 @@ try {
   if ([IO.Directory]::Exists($target)) {throw 'Maintenance directory exists'}
   [void][IO.Directory]::CreateDirectory($target,$ds)
   $stage=$target
+  $dirs=@{}
   $total=[int64]0
   foreach($item in $names) {
     if ($item.Value -notmatch '^[0-9a-f]{64}$') {throw 'Invalid package digest'}
-    $relative=SafeName $item.Name
     $s=OpenSource $item.Name
     try {
       $total+=$s.Length
-      if ($total -gt 21474836480 -or (Digest $s) -ne $item.Value) {throw 'Package bytes changed'}
-      $s.Position=0
-      $path=[IO.Path]::Combine($stage,$relative)
-      [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path),$ds)
-      $out=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,
+      if ($total -gt 21474836480) {throw 'Package too large'}
+      $path=[IO.Path]::Combine($stage,$item.Name.Replace('/',[IO.Path]::DirectorySeparatorChar))
+      $dir=[IO.Path]::GetDirectoryName($path)
+      if (!$dirs[$dir]) {
+        [void][IO.Directory]::CreateDirectory($dir,$ds)
+        $dirs[$dir]=$true
+      }
+      $out=[IO.FileStream]::new($path,[IO.FileMode]::CreateNew,
         [Security.AccessControl.FileSystemRights]::FullControl,[IO.FileShare]::None,
         65536,[IO.FileOptions]::None,$fs)
-      try {$s.CopyTo($out);$out.Flush($true)} finally {$out.Dispose()}
+      try {
+        CopyVerified $s $out $item.Value
+        # Эти компоненты могут перейти в установку без второй записи.
+        if ($item.Name -match '^app/(tools|vpn)/') {$out.Flush($true)}
+      } finally {$out.Dispose()}
     } finally {$s.Dispose()}
   }
   $out=New-Object IO.FileStream([IO.Path]::Combine($stage,'app\archive-files.json'),
     [IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::FullControl,
     [IO.FileShare]::None,65536,[IO.FileOptions]::None,$fs)
   try {$out.Write($raw,0,$raw.Length);$out.Flush($true)} finally {$out.Dispose()}
+  $copied=Clock
   $mode=[IO.File]::ReadAllText([IO.Path]::Combine($stage,'app\install-mode.json')) | ConvertFrom-Json
   if ($mode.installed_with_service -ne $false) {throw 'Installer build is not an archive'}
   foreach($f in [IO.Directory]::EnumerateFiles($stage,'*',[IO.SearchOption]::AllDirectories)) {
-    PublishAccess $f $false
+    for ($retry=0;;$retry++) {
+      try {PublishAccess $f $false;break}
+      catch {
+        if (($_.Exception.GetBaseException().HResult -band 65535) -notin @(32,33) -or $retry -ge 4 -or !$retries) {throw}
+        $retries--
+        Start-Sleep -Milliseconds (100*($retry+1))
+      }
+    }
   }
   foreach($d in [IO.Directory]::EnumerateDirectories($stage,'*',[IO.SearchOption]::AllDirectories)) {
     PublishAccess $d $true
@@ -170,6 +202,7 @@ try {
   $start.EnvironmentVariables['SystemRoot']=$windows
   $start.EnvironmentVariables['windir']=$windows
   $start.EnvironmentVariables['PATH']=[Environment]::SystemDirectory+';'+$windows
+  $start.EnvironmentVariables['STRETCHBIT_ZIP_TIMES']="__CLOCKS__,$began,$copied,$(Clock)"
   $process=[Diagnostics.Process]::Start($start)
   $process.WaitForExit()
   $code=$process.ExitCode

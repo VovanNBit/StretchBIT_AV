@@ -2,6 +2,8 @@
 from contextlib import nullcontext
 import hashlib
 import json
+import mmap
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -171,6 +173,17 @@ def complete_profile(request, nonce):
     return 0
 
 
+def _preparation(phase):
+    # Только индикатор загрузчика. Не передаём канал повышенному процессу.
+    name = os.environ.get("STRETCHBIT_ZIP_STATUS", "")
+    if re.fullmatch(r"Local\\StretchBIT-Zip-[0-9a-f]{32}", name):
+        try:
+            with mmap.mmap(-1, 4, tagname=name) as status:
+                status[:] = phase.to_bytes(4, "little")
+        except (OSError, ValueError):
+            pass  # закрытие индикатора не отменяет проверку
+
+
 def begin(source, data, argv, removing=False):
     from archive_install import roots
     from service import elevate
@@ -206,12 +219,27 @@ def begin(source, data, argv, removing=False):
     probe = nullcontext() if removing else windows.probe_event(nonce)
     with windows.exclusive(r"Local\StretchBIT-ZIP-Wizard"), probe as event:
         mode = "remove" if removing else "install"
-        handle = archive_setup._start_provisioner(source, data, nonce, mode, 3 if removing else defaults(data))
+        options = 3 if removing else defaults(data)
+        if not removing:
+            _preparation(1)
+        handle = archive_setup._start_provisioner(source, data, nonce, mode, options)
         if handle is None:
             return 1
         probed = False
+        preparing = not removing
+        if preparing:
+            _preparation(2)
         try:
             while winapi.k32().WaitForSingleObject(handle, 200) == 258:
+                if preparing:
+                    try:
+                        if (stage / "wizard-ready").is_file():
+                            _preparation(4)
+                            preparing = False
+                        elif (stage / deployment.MANIFEST).is_file():
+                            _preparation(3)
+                    except OSError:
+                        pass  # каталог ещё закрыт до публикации проверенной копии
                 request = profile_request(stage, candidates, source if removing else None)
                 if request:
                     return complete_profile(request, nonce)

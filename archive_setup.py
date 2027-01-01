@@ -4,8 +4,10 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -47,8 +49,72 @@ def provision(source: Path) -> Path:
     return finalize(target)
 
 
+def _can_transfer(source, target):
+    # Перенос допустим только из одноразовой защищённой копии работающего мастера.
+    # Распакованный ZIP, действующая установка и каталог отката остаются на месте.
+    if not (sys.platform == "win32" and getattr(sys, "frozen", False)
+            and source == Path(sys.executable).parent
+            and source.parent == target.parent == deployment.program_files()
+            and re.fullmatch(r"StretchBIT-maint-[0-9a-f]{32}", source.name)):
+        return False
+    import winacl
+    privatefiles._check_path(source)
+    return not winacl._problem(source, winacl.FOLDER_MASK, "мастера")
+
+
+def _transfer_file(source, relative, dest, digest, transfer):
+    path = source / relative
+    if transfer and relative.parts[:2] in (("app", "tools"), ("app", "vpn")):
+        # Вспомогательные пакеты не нужны запущенному мастеру. Проверяем файл до
+        # переноса и повторно в finalize перед созданием задания. Hardlink запрещён.
+        with programfiles.locked_input(path, source) as (stream, _):
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError(f"Файл архива изменён: {relative.name}")
+        privatefiles._check_path(dest)
+        try:
+            path.rename(dest)  # в Windows без замены, в пределах Program Files
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 17, 32, 33) or dest.exists():
+                raise
+            # При блокировке переименования остаётся обычное проверенное копирование.
+    programfiles.copy_verified(path, dest, source, digest)
+
+
+def _clean_partial(files, folders):
+    # Повторяем только занятые файлы одним пакетом, с общим лимитом ожидания.
+    remaining = list(reversed(files))
+    failed = None
+    for delay in (0, 0.1, 0.2, 0.4, 0.8):
+        if not remaining:
+            break
+        if delay:
+            time.sleep(delay)
+        pending = []
+        for path in remaining:
+            try:
+                privatefiles._check_path(path)
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                if getattr(error, "winerror", None) in (32, 33) and delay < 0.8:
+                    pending.append(path)
+                elif failed is None:
+                    failed = error
+        remaining = pending
+    for directory in reversed(folders):
+        try:
+            privatefiles._check_path(directory)
+            directory.rmdir()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            failed = failed or error
+    return failed
+
+
 def copy_package(source, target, data, progress=lambda *_: None):
     privatefiles._check_path(target.parent)
+    transfer = _can_transfer(source, target)
     stage = target.with_name(target.name + ".setup-" + uuid.uuid4().hex)
     programfiles.mkdir(stage)
     files, folders = [], [stage]
@@ -67,28 +133,34 @@ def copy_package(source, target, data, progress=lambda *_: None):
                 programfiles.mkdir(directory)
                 folders.append(directory)
             files.append(path)
-            programfiles.copy_verified(source / relative, path, source, digest)
+            programfiles.retry_busy(_transfer_file, source, relative, path, digest, transfer)
         manifest = stage / deployment.MANIFEST
         files.append(manifest)
         programfiles.write_new(manifest, json.dumps(
             data, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        progress(48, "Проверка прав доступа")
         programfiles.publish_acl(stage)
         rename_folder(stage, target)  # без замены существующей папки
-    except BaseException:
-        # Удаляются лишь созданные этим вызовом файлы, не всё дерево пользователя.
-        for path in reversed(files):
-            if path.exists():
-                privatefiles._check_path(path)
-                path.unlink()
-        for directory in reversed(folders):
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
+    except BaseException as original:
+        # Ошибка уборки не должна подменять первоначальную причину остановки.
+        cleanup_error = _clean_partial(files, folders)
+        if cleanup_error:
+            original.cleanup_error = cleanup_error
+            original.add_note(f"Не удалось полностью очистить {stage}. {cleanup_error}")
         raise
 
 
-def finalize(target: Path, confirm=None) -> Path:
+def _verify_file(target, name, expected):
+    import winacl
+    path = target / deployment.relative_file(name)
+    if not winacl.admin_only(path)[0]:
+        raise PermissionError("Файлы архивной копии не защищены")
+    with programfiles.locked_input(path, target) as (stream, _):
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+            raise ValueError(f"Файлы архивной копии изменены: {path.name}")
+
+
+def finalize(target: Path, confirm=None, progress=lambda *_: None) -> Path:
     """Настройка только уже защищённой копии, без повторного переноса."""
     import archive_runtime
     import trustseal
@@ -103,13 +175,10 @@ def finalize(target: Path, confirm=None) -> Path:
     if not winacl.admin_only(target / deployment.MANIFEST)[0]:
         raise PermissionError("Список файлов архивной копии не защищён")
     data = deployment.read_manifest(target)
-    for name, expected in data["files"].items():
-        path = target / deployment.relative_file(name)
-        if not winacl.admin_only(path)[0]:
-            raise PermissionError("Файлы архивной копии не защищены")
-        with programfiles.locked_input(path, target) as (stream, _):
-            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-                raise ValueError("Файлы архивной копии изменены")
+    for index, (name, expected) in enumerate(data["files"].items()):
+        if index % 16 == 0:
+            progress(66 + index * 12 // len(data["files"]), "Проверка установленной копии")
+        programfiles.retry_busy(_verify_file, target, name, expected)
     for name in ("cache", "logs", "reports", "quarantine_data"):
         directory = target / "app" / name
         if not directory.exists():
@@ -140,9 +209,11 @@ def finalize(target: Path, confirm=None) -> Path:
         # Ready не даёт прав; пользователь может прочитать адрес своей настроенной копии.
         # Сам код и запись по-прежнему принадлежат BA, не текущему user.
     try:
+        progress(79, "Регистрация задачи защиты")
         archive_runtime.register_task(target, state)
         if data.get("setup"):
             from archive_windows import probe
+            progress(82, "Проверка подключения ядра")
             probe(target)
             if confirm:
                 confirm()
@@ -156,6 +227,19 @@ def finalize(target: Path, confirm=None) -> Path:
 
 def _message(text: str, flags: int = 0x30) -> int:
     return ctypes.windll.user32.MessageBoxW(None, text, "StretchBIT: архивная копия", flags)
+
+
+def _preparation_clock():
+    # Только ограниченные числа для замеров. Текст из среды не попадает в PowerShell.
+    now = time.perf_counter_ns() // 1_000_000
+
+    def number(key):
+        value = os.environ.get(key, "")
+        return int(value) if 0 < len(value) <= 15 and value.isascii() and value.isdecimal() else 0
+
+    elapsed = number("STRETCHBIT_ZIP_CHECK_MS")
+    launch = number("STRETCHBIT_ZIP_LAUNCH_MS")
+    return f"{min(elapsed, 3600000)},{now - launch if 0 < launch <= now <= launch + 3600000 else 0},{now}"
 
 
 def _start_provisioner(source: Path, data: dict, nonce=None, mode="install", options=6):
@@ -190,6 +274,7 @@ def _start_provisioner(source: Path, data: dict, nonce=None, mode="install", opt
         "__SOURCE_BASE64__", base64.b64encode(str(source).encode("utf-8")).decode("ascii")).replace(
         "__MANIFEST_SHA256__", hashlib.sha256(raw).hexdigest()).replace("__NONCE__", nonce).replace(
         "__MODE__", mode).replace("__OPTIONS__", str(int(options))).replace("__PARENT__", str(os.getpid()))
+    text = text.replace("__CLOCKS__", _preparation_clock())
     # Передаём тот же проверенный сценарий без пустых строк, отступов и комментариев.
     text = "\n".join(line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
     encoded = base64.b64encode(text.encode("utf-16-le")).decode("ascii")
