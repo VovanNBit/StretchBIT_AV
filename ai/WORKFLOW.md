@@ -11,7 +11,7 @@
 | Что изменилось | Что выполнить |
 |---|---|
 | Код StretchBIT, его тесты или сборочные скрипты | В конце всех правок один раз запустить `python dev_tools/check.py` из `myav`. Скрипт проверяет процессы StretchBIT, запускает полный pytest, Ruff и `git diff --check`. |
-| PHP-сервер или панель разработчика | В WSL Debian из `~/myav-server` выполнить `bash dev/run test`. Он включает PHP lint, проверки MariaDB и HTTP на [локальном стенде](operations/DIAGNOSTICS_SERVER.md#что-проверено). |
+| PHP-сервер или панель разработчика | В WSL Debian из `~/myav-server` выполнить `bash dev/run test`. Он включает PHP lint, проверки MariaDB и HTTP на [локальном стенде](operations/DIAGNOSTICS_SERVER.md#что-проверено). Для интерфейса панели выполнять этот же тест с `STRETCHBIT_UI_FIXTURES=1`, затем [проверять клики и просматривать скриншоты](operations/DIAGNOSTICS_SERVER.md#обновление-интерфейса-панели). |
 | Документация, включая README, регламент и память агента | Проверить ссылки и согласованность. Синхронизировать память при её изменении. Коммитить и отправлять только свои документы в [ветке docs](operations/DOCUMENTATION_BRANCH.md). |
 
 Если менялись только веб-сервер, документация или оба вместе, не запускать `dev_tools/check.py`, pytest, Ruff и `git diff --check`. Для одних документов серверные тесты также не нужны.
