@@ -457,27 +457,137 @@ def test_testing_filter_does_not_mark_a_hidden_feature(app, monkeypatch):
     page.deleteLater()
 
 
-def test_dismiss_from_button_and_menu(app, monkeypatch, tmp_path):
-    from PySide6.QtWidgets import QMenu
+@pytest.fixture
+def journal_selection(app, monkeypatch, tmp_path):
     monkeypatch.setattr(threatlog, "THREATS_FILE", tmp_path / "threats.json")
     monkeypatch.setattr("quarantine.list_quarantine", lambda **kw: [])
-    for n in range(2):
-        threatlog.add(str(tmp_path / str(n)), "suspicious", "Проверка")
+    monkeypatch.setattr(QMessageBox, "warning", Mock())
+    monkeypatch.setattr(QMessageBox, "question", Mock(return_value=QMessageBox.StandardButton.Yes))
     page = ProtectJournalPage()
-    page.tree.topLevelItem(0).setSelected(True)
-    page.file_actions["dismiss"].click()
-    assert page.tree.topLevelItemCount() == 1
-    page.tree.topLevelItem(0).setSelected(True)
+
+    def select(*paths):
+        ids = [threatlog.add(str(path), "suspicious", "Проверка") for path in paths]
+        page.refresh()
+        page.tree.selectAll()
+        return page, ids
+
+    yield select
+    page.deleteLater()
+
+
+@pytest.mark.parametrize("key", ["whitelist", "quarantine", "delete"])
+def test_missing_and_event_from_journal_actions(journal_selection, tmp_path, key, monkeypatch):
+    from analyzer import fileops
+    for target in ("quarantine.quarantine_file", "quarantine.delete_file"):
+        monkeypatch.setattr(target, Mock(side_effect=AssertionError))
+    monkeypatch.setattr(fileops, "whitelist_file", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(fileops, "quarantine", Mock(side_effect=AssertionError))
+    page, ids = journal_selection(tmp_path / "gone", "PowerShell (PID 53)")
+    assert "dismiss" not in page.file_actions
+    page.file_actions[key].click()
+    QMessageBox.question.assert_not_called()
+    QMessageBox.warning.assert_called_once()
+    text = QMessageBox.warning.call_args.args[2]
+    assert "Файла уже нет" in text and "событий без пути" in text
+    assert not page.tree.topLevelItemCount()
+    page.history_cb.click()
+    assert page.tree.topLevelItemCount() == 2
+    assert all(threatlog.get(key)["status"] == threatlog.DISMISSED for key in ids)
+
+
+def test_missing_from_menu_and_details(journal_selection, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMenu
+    page, _ = journal_selection(tmp_path / "one")
 
     class TestMenu(QMenu):
         def exec(self, *args, **kwargs):
-            next(a for a in self.actions() if a.text() == "Убрать из списка").trigger()
+            items = {a.text(): a for a in self.actions()}
+            assert "Убрать из списка" not in items
+            assert all(items[name].isEnabled() for name in ("Разрешить", "В карантин", "Удалить"))
+            items["В карантин"].trigger()
 
     monkeypatch.setattr("ui.protect_journal.QMenu", TestMenu)
     page._menu(QPoint())
-    assert page.tree.topLevelItemCount() == 0
-    page.history_cb.click()
-    assert page.tree.topLevelItemCount() == 2
+    assert not page.tree.topLevelItemCount()
+    page, _ = journal_selection(tmp_path / "two")
+    details = Mock()
+    monkeypatch.setattr("ui.details.show_details", details)
+    page.describe(page.tree.topLevelItem(0))
+    actions = dict(details.call_args.args[3])
+    assert "В карантин" in actions and "Удалить" in actions
+    actions["Разрешить"](Mock())
+    assert not page.tree.topLevelItemCount()
+
+
+@pytest.mark.parametrize("key", ["whitelist", "quarantine", "delete"])
+def test_real_and_missing_in_selection(journal_selection, tmp_path, key, monkeypatch):
+    live = tmp_path / "live"
+    live.write_bytes(b"fixture")
+    page, (found, gone) = journal_selection(live, tmp_path / "gone")
+    move, delete, allow = Mock(return_value="qid"), Mock(), Mock()
+    monkeypatch.setattr("quarantine.quarantine_file", move)
+    monkeypatch.setattr("analyzer.fileops.quarantine", move)
+    monkeypatch.setattr("quarantine.delete_file", delete)
+    monkeypatch.setattr("analyzer.fileops.whitelist_file", allow)
+    page.file_actions[key].click()
+    if key == "whitelist":
+        allow.assert_called_once_with(str(live), record_id=found)
+        move.assert_not_called()
+    else:
+        move.assert_called_once()
+        assert str(move.call_args.args[0]) == str(live)
+        assert threatlog.get(found)["status"] == (threatlog.DELETED if key == "delete" else threatlog.QUARANTINED)
+    if key == "delete":
+        delete.assert_called_once_with("qid")
+    if key != "quarantine":
+        assert "(1)" in QMessageBox.question.call_args.args[2]
+    assert threatlog.get(gone)["status"] == threatlog.DISMISSED
+    assert "Обработано файлов: 1" in QMessageBox.warning.call_args.args[2]
+
+
+def test_missing_never_replaces_quarantine_or_access_errors(journal_selection, tmp_path, monkeypatch):
+    import ui.protect_journal as page_module
+    page, (stored, denied, gone) = journal_selection(tmp_path / "stored", tmp_path / "denied", tmp_path / "gone")
+    threatlog.set_status(stored, threatlog.QUARANTINED, "qid")
+    check = page_module._absence
+
+    def probe(path):
+        if path.endswith("denied"):
+            raise PermissionError("нет доступа")
+        return check(path)
+
+    monkeypatch.setattr(page_module, "_absence", probe)
+    delete = Mock()
+    monkeypatch.setattr("quarantine.delete_file", delete)
+    QMessageBox.question.return_value = QMessageBox.StandardButton.No
+    page.delete_selected()
+    delete.assert_not_called()
+    assert threatlog.get(gone)["status"] == threatlog.FOUND
+    QMessageBox.question.return_value = QMessageBox.StandardButton.Yes
+    page.delete_selected()
+    delete.assert_called_once_with("qid")
+    assert threatlog.get(denied)["status"] == threatlog.FOUND
+    assert threatlog.get(gone)["status"] == threatlog.DISMISSED
+    text = QMessageBox.warning.call_args.args[2]
+    assert "нет доступа" in text and "Файла уже нет" in text
+
+
+def test_file_changes_while_confirming(journal_selection, tmp_path, monkeypatch):
+    present, missing = tmp_path / "present", tmp_path / "missing"
+    present.touch()
+    page, (first, second) = journal_selection(present, missing)
+
+    def confirm(*_):
+        present.unlink()
+        missing.touch()
+        return QMessageBox.StandardButton.Yes
+
+    QMessageBox.question.side_effect = confirm
+    monkeypatch.setattr("analyzer.fileops.whitelist_file", Mock(side_effect=AssertionError))
+    page.whitelist_selected()
+    assert threatlog.get(first)["status"] == threatlog.DISMISSED
+    assert threatlog.get(second)["status"] == threatlog.FOUND
+    assert "Файл появился" in QMessageBox.warning.call_args.args[2]
 
 
 def test_snapshot_table_only_for_differences(app):

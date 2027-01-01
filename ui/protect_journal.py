@@ -3,12 +3,13 @@
 Уровень «угроза» (хэш в базе или сильное правило YARA) автокарантинится сразу (процесс
 завершается); «подозрительное» (эвристика, слабые YARA, PUA/HackTool, уязвимые драйверы,
 расширения) остаётся на месте со статусом «Найдено», и решение за пользователем: в карантин,
-удалить, разобрать или убрать из списка. Файлы в карантине (в том числе положенные туда из
+удалить, разрешить или разобрать. Файлы в карантине (в том числе положенные туда из
 автозапуска и сканера) — здесь же: восстановить
 (хэш уходит в белый список; отмена в «Действиях» убирает его оттуда) или удалить навсегда.
 Файл на месте можно добавить в белый список напрямую, без помещения в карантин.
 """
 import os
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
@@ -34,6 +35,28 @@ def finding_kind(record: dict) -> str:
 
 SHOWN_TEXT = 300   # символов «Что найдено» в строке таблицы
 TIP_TEXT = 1500    # в подсказке
+
+
+def _absence(path: str) -> str:
+    """Метка события не является путём относительно рабочей папки приложения."""
+    if not path or not Path(path).is_absolute():
+        return "event"
+    try:
+        # Не приравниваем отказ в доступе или оборванную ссылку к отсутствию файла.
+        os.lstat(path)
+    except FileNotFoundError as error:
+        if getattr(error, "winerror", None) not in (None, 2, 3):
+            raise
+        os.stat(Path(path).anchor)  # отключённый диск или сетевой ресурс
+        return "missing"
+    return ""
+
+
+def _can_open(path: str) -> bool:
+    try:
+        return bool(path) and Path(path).is_absolute() and threatlog.exists(path)
+    except (OSError, ValueError):
+        return False
 
 
 class ProtectJournalPage(QWidget):
@@ -70,6 +93,8 @@ class ProtectJournalPage(QWidget):
         self.search.textChanged.connect(self.scan_summary.hide)
         self.tree = make_tree(["Время", "Файл", "Что найдено", "Источник", "Состояние", "Оценка"],
                               [132, 140, 240, 110, 108, 94])
+        self.tree.setColumnWidth(4, max(108, self.tree.fontMetrics().horizontalAdvance(
+            threatlog.STATUS_TEXT[threatlog.DISMISSED]) + 24))
         self.tree.setAlternatingRowColors(True)
         self.tree.setMinimumHeight(190)
         self.tree.setStyleSheet("QTreeWidget::item { padding: 2px 4px; }"
@@ -112,14 +137,12 @@ class ProtectJournalPage(QWidget):
         for key, text, slot in (("quarantine", "В карантин", self.quarantine_selected),
                                 ("whitelist", "Разрешить", self.whitelist_selected),
                                 ("delete", "Удалить", self.delete_selected),
-                                ("restore", "Восстановить из карантина", self.restore_selected),
-                                ("dismiss", "Убрать из списка", self.dismiss_selected)):
-            if key == "dismiss":
-                actions.addStretch()
+                                ("restore", "Восстановить из карантина", self.restore_selected)):
             button = cards.button(text, primary=key == "quarantine")
             button.clicked.connect(slot)
             actions.addWidget(button)
             self.file_actions[key] = button
+        actions.addStretch()
         box.addLayout(actions)
         layout.addWidget(self.selection_card)
         self.tree.itemSelectionChanged.connect(self._selection_changed)
@@ -170,6 +193,7 @@ class ProtectJournalPage(QWidget):
             item.setData(0, ID_ROLE, r["id"])
             item.setToolTip(1, path)
             item.setToolTip(2, r["text"][:TIP_TEXT])
+            item.setToolTip(4, item.text(4))
             if r["status"] in threatlog.OPEN:
                 color = COLORS["threat" if finding_kind(r) == "threat" else "suspicious"]
                 item.setForeground(2, QBrush(QColor(color)))
@@ -220,7 +244,7 @@ class ProtectJournalPage(QWidget):
         self.verdict.setText(KIND_TEXT.get(kind, "Проверить"))
         cards.tone(self.verdict, "bad" if kind == "threat" else "warn")
         self.open_file.setVisible(single)
-        self.open_file.setEnabled(bool(path) and selected[0]["status"] == threatlog.FOUND)
+        self.open_file.setEnabled(Path(path).is_absolute() and selected[0]["status"] == threatlog.FOUND)
         states = {r["status"] for r in selected}
         found = threatlog.FOUND in states
         quarantined = threatlog.QUARANTINED in states
@@ -228,15 +252,17 @@ class ProtectJournalPage(QWidget):
         self.file_actions["whitelist"].setVisible(found)
         self.file_actions["restore"].setVisible(quarantined)
         self.file_actions["delete"].setVisible(found or quarantined)
-        self.file_actions["dismiss"].setVisible(found)
         self.hint.setVisible(found or quarantined)
-        self.hint.setText("Разрешённые и восстановленные файлы попадут в белый список. Отменить можно в «Действиях».")
+        hint = "Разрешённые и восстановленные файлы попадут в белый список."
+        if found:
+            hint += " Записи без файла будут убраны из активного списка."
+        self.hint.setText(hint)
 
     def _analyze_selected(self):
         records = self._selected()
         if len(records) == 1 and records[0]["status"] == threatlog.FOUND:
             path = records[0].get("path")
-            if path and threatlog.exists(path):
+            if _can_open(path):
                 self.analyze.emit(path)
             else:
                 QMessageBox.information(self, "Анализатор", "Файл больше не доступен по этому пути.")
@@ -252,7 +278,7 @@ class ProtectJournalPage(QWidget):
             return
         first = records[0]
         path = first.get("path") or ""
-        found = [r for r in records if r["status"] == threatlog.FOUND and threatlog.exists(r["path"])]
+        found = [r for r in records if r["status"] == threatlog.FOUND]
         quarantined = [r for r in records if r["status"] == threatlog.QUARANTINED]
         menu = QMenu(self)
         menu.addAction("Описание", lambda: self.describe(self.tree.currentItem()))
@@ -265,10 +291,8 @@ class ProtectJournalPage(QWidget):
                        self.delete_selected).setEnabled(bool(found or quarantined))
         menu.addAction("Восстановить из карантина" + n(quarantined),
                        self.restore_selected).setEnabled(bool(quarantined))
-        menu.addAction("Убрать из списка", self.dismiss_selected).setEnabled(
-            any(r["status"] == threatlog.FOUND for r in records))
         menu.addSeparator()
-        on_disk = threatlog.exists(path)
+        on_disk = _can_open(path)
         menu.addAction("Открыть в сканере", lambda: self.analyze.emit(path)).setEnabled(on_disk)
         from analyzer import fileops
         menu.addAction("Показать в проводнике",
@@ -287,6 +311,12 @@ class ProtectJournalPage(QWidget):
             return
         from ui.details import show_details
         path = r.get("path") or ""
+        try:
+            absence = _absence(path)
+        except (OSError, ValueError):
+            absence = "unknown"
+        presence = {"event": "событие без пути к файлу", "missing": "нет",
+                    "unknown": "не удалось проверить", "": "да"}[absence]
         rows = [("Файл", path), ("Что найдено", r["text"]),
                  ("Оценка", KIND_TEXT.get(finding_kind(r), "Проверить")),
                 ("Источник", r.get("source", "")),
@@ -294,7 +324,7 @@ class ProtectJournalPage(QWidget):
                 ("Найдено впервые", (r.get("first") or r["time"]).replace("T", " ")),
                 ("Последний раз", r["time"].replace("T", " ")),
                 ("Сколько раз", str(r.get("count", 1))),
-                ("Файл на месте", "да" if threatlog.exists(path) else "нет"),
+                ("Файл на месте", presence),
                 ("SHA-256", r.get("sha256", "")), ("Подпись", r.get("signature", "")),
                 ("ID в карантине", r.get("qid", ""))]
         actions = []
@@ -305,14 +335,14 @@ class ProtectJournalPage(QWidget):
                 d.accept()
             return run
 
-        if r["status"] == threatlog.FOUND and threatlog.exists(path):
+        if r["status"] == threatlog.FOUND:
             actions.append(("В карантин", then_close(self._quarantine)))
             actions.append(("Разрешить", then_close(self._whitelist)))
         if r["status"] == threatlog.QUARANTINED:
             actions.append(("Восстановить", then_close(self._restore)))
         if r["status"] in threatlog.OPEN:
             actions.append(("Удалить", then_close(self._delete)))
-        if threatlog.exists(path):
+        if not absence and _can_open(path):
             actions.append(("Открыть в сканере", lambda d: self.analyze.emit(path)))
         if r.get("story"):
             from processmanager import story
@@ -321,59 +351,96 @@ class ProtectJournalPage(QWidget):
         show_details(self, "Журнал защиты: описание", rows, actions)
 
     # ---------- действия ----------
-    def _done(self, title: str, ok: int, failed: list[str]) -> None:
+    def _done(self, title: str, ok: int, failed: list[str], missing=0, events=0) -> None:
         self.refresh()
         self.changed.emit()
+        notes = []
+        if missing:
+            notes.append("Файла уже нет. Запись убрана из активного списка." if missing == 1 else
+                         f"Некоторых файлов уже нет. Убрано записей из активного списка: {missing}.")
+        if events:
+            notes.append(f"Убрано событий без пути к файлу: {events}.")
+        if missing or events:
+            notes.append("Чтобы увидеть эти записи, включите «Показывать завершённые».")
         if failed:
-            QMessageBox.warning(self, title, f"Готово: {ok}. Не удалось: {len(failed)}\n\n"
-                                + "\n".join(failed[:10]))
+            notes.append(f"Не удалось: {len(failed)}\n" + "\n".join(failed[:10]))
+        if notes:
+            if ok:
+                notes.insert(0, f"Обработано файлов: {ok}.")
+            QMessageBox.warning(self, title, "\n\n".join(notes))
+
+    def _apply(self, title, records, operation, question=""):
+        # Сначала определяем, сколько файлов действительно требует подтверждения.
+        # При отмене не меняем и журнал. Карантин учитываем по qid, не по исходному пути.
+        pending, failed = [], []
+        for record in records:
+            path = record.get("path") or ""
+            try:
+                reason = _absence(path) if record["status"] == threatlog.FOUND else ""
+                pending.append((record, reason))
+            except (OSError, ValueError) as error:
+                failed.append(f"{os.path.basename(path)}: {error}")
+        count = sum(not reason for _, reason in pending)
+        if question and count:
+            prompt = question.format(count=count)
+            if count < len(pending):
+                prompt += "\n\nЗаписи без файла будут убраны из активного списка."
+            answer = QMessageBox.question(
+                self, title, prompt,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        ok = missing = events = 0
+        for record, reason in pending:
+            path = record.get("path") or ""
+            try:
+                if record["status"] == threatlog.FOUND:
+                    current = _absence(path) if question and count else reason
+                    if current:
+                        threatlog.dismiss(record["id"])
+                        if current == "event":
+                            events += 1
+                        else:
+                            missing += 1
+                        continue
+                    if reason:
+                        raise ValueError("Файл появился после выбора. Проверьте его заново.")
+                operation(record)
+                ok += 1
+            except (OSError, ValueError) as error:
+                failed.append(f"{os.path.basename(path)}: {error}")
+        self._done(title, ok, failed, missing, events)
 
     def quarantine_selected(self) -> None:
-        records = [r for r in self._selected()
-                   if r["status"] == threatlog.FOUND and threatlog.exists(r["path"])]
+        records = [r for r in self._selected() if r["status"] == threatlog.FOUND]
         if records:
             self._quarantine(records)
 
     def whitelist_selected(self) -> None:
-        records = [r for r in self._selected()
-                   if r["status"] == threatlog.FOUND and threatlog.exists(r["path"])]
-        if not records:
-            QMessageBox.information(self, "Белый список", "Выберите найденные файлы на месте")
-            return
-        self._whitelist(records)
+        records = [r for r in self._selected() if r["status"] == threatlog.FOUND]
+        if records:
+            self._whitelist(records)
 
     def _whitelist(self, records: list[dict]) -> None:
-        answer = QMessageBox.question(
-            self, "Белый список",
-            f"Доверять текущему содержимому выбранных файлов ({len(records)}) без карантина?\n\n"
+        from analyzer import fileops
+
+        self._apply(
+            "Белый список", records, lambda r: fileops.whitelist_file(r["path"], record_id=r["id"]),
+            "Доверять текущему содержимому выбранных файлов ({count}) без карантина?\n\n"
             "Их SHA-256 будет добавлен в белый список: файловый сканер перестанет считать "
             "это содержимое угрозой. Если файл вредоносный, это ослабит защиту. "
-            "Изменённое содержимое не исключается. Отмена — во вкладке «Действия».",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        from analyzer import fileops
-        ok, failed = 0, []
-        for r in records:
-            try:
-                fileops.whitelist_file(r["path"], record_id=r["id"])
-                ok += 1
-            except (OSError, ValueError) as e:
-                failed.append(f"{os.path.basename(r['path'])}: {e}")
-        self._done("Белый список", ok, failed)
+            "Изменённое содержимое не исключается. Отмена — во вкладке «Действия».")
 
     def _quarantine(self, records: list[dict]) -> None:
         from analyzer import fileops
-        ok, failed = 0, []
-        for r in records:
-            try:
-                qid = fileops.quarantine(r["path"], f"Журнал защиты: {r['text']}")
-                threatlog.set_status(r["id"], threatlog.QUARANTINED, qid)
-                ok += 1
-            except OSError as e:
-                failed.append(f"{os.path.basename(r['path'])}: {e}")
-        self._done("Карантин", ok, failed)
+
+        def quarantine_one(r):
+            qid = fileops.quarantine(r["path"], f"Журнал защиты: {r['text']}")
+            threatlog.set_status(r["id"], threatlog.QUARANTINED, qid)
+
+        self._apply("Карантин", records, quarantine_one)
 
     def restore_selected(self) -> None:
         records = [r for r in self._selected() if r["status"] == threatlog.QUARANTINED]
@@ -415,43 +482,20 @@ class ProtectJournalPage(QWidget):
             self._delete(records)
 
     def _delete(self, records: list[dict]) -> None:
-        answer = QMessageBox.question(
-            self, "Удаление",
-            f"Удалить файлы безвозвратно ({len(records)})?\n\nИх SHA-256 будет добавлен в "
-            "свою базу сигнатур (signatures/hashes.txt): такой файл будет найден снова.")
-        if answer != QMessageBox.StandardButton.Yes:
-            return
         from quarantine import delete_file, quarantine_file
-        from pathlib import Path
-        ok, failed = 0, []
-        for r in records:
-            try:
-                qid = r.get("qid") if r["status"] == threatlog.QUARANTINED else ""
-                if not qid:  # файл на месте: через карантин (хэш в базу и запись удаления)
-                    if not threatlog.exists(r["path"]):
-                        raise OSError("файла уже нет")
-                    qid = quarantine_file(Path(r["path"]), f"Удалён из журнала защиты: {r['text']}")
-                delete_file(qid)
-                if not r["id"].startswith("q:"):
-                    threatlog.set_status(r["id"], threatlog.DELETED, qid)
-                ok += 1
-            except (ValueError, OSError) as e:
-                failed.append(f"{os.path.basename(r.get('path') or '')}: {e}")
-        self._done("Удаление", ok, failed)
 
-    def dismiss_selected(self) -> None:
-        failed = []
-        for record_id in self._selected_ids():
-            if self._records[record_id]["status"] != threatlog.FOUND:
-                continue
-            try:
-                threatlog.dismiss(record_id)
-            except (OSError, ValueError) as error:
-                failed.append(str(error))
-        self.refresh()
-        if failed:
-            QMessageBox.warning(self, "Журнал защиты",
-                                f"Не удалось убрать записей: {len(failed)}. {failed[0]}")
-        elif self.history_cb.isChecked():
-            self.scan_summary.setText("Убранные записи видны, пока включено «Показывать завершённые».")
-            self.scan_summary.show()
+        def delete_one(r):
+            if r["status"] == threatlog.QUARANTINED:
+                qid = r.get("qid")
+                if not qid:
+                    raise ValueError("Не указан ID объекта карантина.")
+            else:
+                qid = quarantine_file(Path(r["path"]), f"Удалён из журнала защиты: {r['text']}")
+            delete_file(qid)
+            if not r["id"].startswith("q:"):
+                threatlog.set_status(r["id"], threatlog.DELETED, qid)
+
+        self._apply(
+            "Удаление", records, delete_one,
+            "Удалить файлы безвозвратно ({count})?\n\nИх SHA-256 будет добавлен в "
+            "свою базу сигнатур (signatures/hashes.txt): такой файл будет найден снова.")
