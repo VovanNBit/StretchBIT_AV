@@ -12,7 +12,8 @@
 | Собрать приложение через `python dev_tools/build_release.py` | [Сборка редакций](architecture/PROJECT.md#сборка-редакций) · [Настройка форка и --telemetry](architecture/PROJECT.md#профиль-издателя) · [Зеркало и ключи баз](operations/FEEDS_SIGNING.md) · [SHA256SUMS](architecture/PROJECT.md#выбор-хэшей) |
 | Проверить безопасность выпуска и настройки издателя | [Подпись ZIP](architecture/SERVICE.md#подпись-zip) · [Проверка секретов](architecture/PROJECT.md#проверка-секретов) · [Декомпиляция собственного EXE](architecture/PROJECT.md#декомпиляция-собственного-exe) |
 | Проверить, какие правила попадут в обе редакции | [Общие и личные исключения](architecture/PROJECT.md#общие-и-личные-исключения) · [Сетевые маячки](architecture/PROJECT.md#сетевые-маячки) |
-| Разобрать сетевое событие System с PID 4 | [Привязка DNS и TLS, DGA и фильтр событий](architecture/SECURITY.md#эвристика-dga-в-dns-и-tls) |
+| Разобрать файловое совпадение | [Вердикт, диагностика и независимые признаки YARA](architecture/YARA_POLICY.md#решение-по-файлу) |
+| Разобрать сетевое событие | [JA3, подпись и запуск установщика из временной папки](architecture/SECURITY.md#ja3-и-userdir) · [Привязка DNS и TLS, DGA и фильтр событий](architecture/SECURITY.md#эвристика-dga-в-dns-и-tls) |
 | Проверить версию драйвера и исправление уязвимости | [LOLDrivers, версии драйверов, сборки Windows и CVE](architecture/PROJECT.md#уязвимые-драйверы) · [Замена прежней базы](architecture/PROJECT.md#переход-на-новый-формат-loldrivers) |
 | Найти настройки, смену темы, просмотр кода, свойства процесса и «Поддержать автора» | [Интерфейс вкладок](architecture/PROJECT.md#интерфейс-вкладок) |
 | Проверить действия с пропавшими файлами, оценки расширений и запуск мастера Windows | [Журнал и инструменты защиты](architecture/PROJECT.md#журнал-и-инструменты-защиты) |
