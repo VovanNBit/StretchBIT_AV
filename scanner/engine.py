@@ -4,13 +4,13 @@ from pathlib import Path
 from scanner import media, overrides, risk, verdict_cache
 from scanner.hashing import data_hashes, file_hashes
 from scanner.heuristics import analyze_pe, get_threshold
-from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner, weak_match
+from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner
 from scanner.yara_engine import match_details, rules_version
-from scanner.yara_policy import TOOL, matches_kind
+from scanner.yara_policy import file_review, informational
 from scanner.signature import (INVALID, REVOKED, REV_OK, REV_UNKNOWN, UNSIGNED, VALID,
                                check_revocation, trusted_fast, inspect_signature)
 
-ENGINE_VERSION = "13"  # обязательная проверка отзыва
+ENGINE_VERSION = "14"  # совместная оценка файловых признаков YARA
 # файлы до этого размера читаются один раз: хэши, YARA и эвристика берут байты из памяти
 ONE_READ_LIMIT = 32 * 1024 * 1024  # меняется вместе с логикой проверки: старые вердикты в кэше не годятся
 
@@ -141,12 +141,11 @@ LAUNCHER_SCHEMES = ("steam", "com.epicgames.launcher", "uplay", "origin", "origi
 _URL_RE = re.compile(rb"^\s*URL\s*=\s*([a-z0-9.+\-]+):", re.I | re.M)
 
 
-# причина-«подозрительно» от слабых правил YARA (инструменты, нежелательное): начинается с
-# «YARA» — исключения программ из слоя yara (overrides.filter_reason) действуют и на неё
+# Прежние префиксы нужны при чтении журнала и для других инструментов.
 WEAK_PREFIX = "YARA (слабое): "
 
 
-# только вторая очередь, подписи нет или недействительна — «проверить» (не угроза)
+# Несколько признаков требуют проверки, но не разрешают автокарантин.
 CHECK_PREFIX = "YARA (проверить): "
 TOOL_PREFIX = "YARA (инструмент): "
 
@@ -270,40 +269,34 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
             evidence.signed(sig)
         if sig.status == VALID and sig.revocation == REV_OK and sig.driver_policy is not False:
             return None
-    # Вторая очередь даёт «проверить». Только сильное правило или хэш разрешает
-    # автоматическое действие: сочетание слабых/эвристических признаков этого не меняет.
-    confirm: list[str] = []
-    confirm_kind = "check"
+    # Сильное правило сохраняет приоритет. Слабое совпадение не завершает
+    # проверку раньше эвристики и не создаёт активной находки само по себе.
+    signals = []
+    review = ""
     if rules is not None and not compiled_rules(p, data):
         matches = match_details(rules, p, data=data)
         if matches and launcher_shortcut(p, data):
-            # ярлык игры (steam://rungameid/...): правила «Methodology» ловят любую схему,
-            # кроме http — это способ запуска, а не признак вредоноса
             matches = [m for m in matches if not m.rule.startswith("Methodology_")]
         tiers = {id(m): rule_tier(m) for m in matches}
         if evidence is not None:
             evidence.rules(matches, tiers)
-        confirm = [m.rule for m in matches if tiers[id(m)] == CONFIRM]
-        confirm_kind = matches_kind([m for m in matches if tiers[id(m)] == CONFIRM])
-        first = [m for m in matches if tiers[id(m)] != CONFIRM]
-        if first:
+        if any(tier == STRONG for tier in tiers.values()):
             sig = sig or _trusted_signature(p, evidence)
-            names = ", ".join(m.rule for m in first)
+            if sig.status == VALID:
+                return None
+            first = [m.rule for m in matches if tiers[id(m)] != CONFIRM]
+            confirm = [m.rule for m in matches if tiers[id(m)] == CONFIRM]
             also = f" (подтверждают: {', '.join(confirm)})" if confirm else ""
-            strong = any(tiers[id(m)] == STRONG for m in first)
-            prefix = "YARA: " if strong else (
-                TOOL_PREFIX if matches_kind(first) == TOOL else WEAK_PREFIX)
-            if sig.status == REVOKED:
-                return prefix + names + also + \
-                    " [сертификат отозван]"
-            # действительная подпись доверенного издателя (Microsoft, JetBrains...):
-            # совпадение правила считается ложным, как и у эвристики ниже
-            if sig.status != VALID:
-                if all(weak_match(m) or tiers[id(m)] == WEAK for m in first):
-                    partner = _partner(p)
-                if not partner:
-                    # Инструменты/нежелательное остаются подозрительными и при confirm.
-                    return prefix + names + also
+            note = " [сертификат отозван]" if sig.status == REVOKED else ""
+            return "YARA: " + ", ".join(first) + also + note
+        signals = [m for m in matches if not informational(m)]
+        review = file_review(matches)
+    if signals:
+        sig = sig or _trusted_signature(p, evidence)
+        if sig.status == VALID:
+            return None
+        if sig.status == REVOKED:
+            review = "сертификат отозван"
     if heuristics:
         report = analyze_pe(p, data)
         if evidence is not None:
@@ -311,37 +304,22 @@ def analyze(p: Path, rules, heuristics: bool = True, threshold: int | None = Non
         if report.score >= threshold:
             sig = sig or _trusted_signature(p, evidence)
             if sig.status == VALID:
-                return None  # подписан доверенным издателем: эвристику не применяем
-            if partner is False:
-                partner = _partner(p)
-            if partner:  # библиотека подписанной программы из той же папки
-                return _check_reason(confirm, partner, confirm_kind) if confirm else None
-            note = {UNSIGNED: " [нет подписи]", INVALID: " [подпись недействительна]",
-                    REVOKED: " [сертификат отозван]"}
-            if confirm:  # коррелирующие слабые признаки — проверка, не автокарантин
-                return (f"{CHECK_PREFIX}{', '.join(confirm)} (совпало с эвристикой: "
-                        f"{report.summary()}){note.get(sig.status, '')}")
-            return "Heuristic: " + report.summary() + note.get(sig.status, "")
-    if confirm:
-        # первая очередь ничего не нашла: совпадение второй — «проверить», не угроза; при
-        # действительной подписи самого файла — не учитывается. Библиотека подписанной
-        # программы — тоже «проверить»: подпись соседа снимает подозрение, но подмену
-        # библиотеки не исключает (пожелание 15.11.2026: проверку довести до конца)
-        sig = sig or _trusted_signature(p, evidence)
-        if sig.status != VALID:
-            if partner is False:
-                partner = _partner(p)
-            return _check_reason(confirm, partner, confirm_kind)
+                return None
+            partner = _partner(p)
+            if not partner:
+                note = {UNSIGNED: " [нет подписи]", INVALID: " [подпись недействительна]",
+                        REVOKED: " [сертификат отозван]"}
+                if signals:
+                    return (f"{CHECK_PREFIX}{', '.join(m.rule for m in signals)} (совпало с эвристикой: "
+                            f"{report.summary()}){note.get(sig.status, '')}")
+                return "Heuristic: " + report.summary() + note.get(sig.status, "")
+    if review:
+        if partner is False:
+            partner = _partner(p)
+        if partner and sig.status != REVOKED and all(tiers[id(m)] == WEAK for m in signals):
+            return None
+        return CHECK_PREFIX + ", ".join(m.rule for m in signals) + f" ({review})"
     return None
-
-
-def _check_reason(confirm: list[str], partner, kind: str = "check") -> str:
-    """«Проверить» по правилам второй очереди; partner — подписанная программа рядом."""
-    name = partner[0] if isinstance(partner, tuple) and partner else ""  # (файл, как связаны)
-    note = f" [библиотека подписанной программы {name}]" if name else (
-        " [библиотека подписанной программы]" if partner else "")
-    prefix = TOOL_PREFIX if kind == TOOL else CHECK_PREFIX
-    return prefix + ", ".join(confirm) + note
 
 
 def scan_tree(root: Path, signatures: set[str], rules=None,

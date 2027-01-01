@@ -378,19 +378,21 @@ class FileView(QWidget):
         else:
             count = len(r.yara) + len(r.yara_confirm)
             strong = set(r.yara) - set(r.yara_weak)
-            item = add("Правила YARA", f"Сработало: {count}" if count else "Нет совпадений",
-                       "", BAD if strong else WARN if count else OK)
-            for rule in r.yara:
-                label = "Инструмент" if rule in r.yara_tools else (
-                    "Проверить" if rule in r.yara_weak else "Угроза")
-                child = QTreeWidgetItem([rule, label, r.yara_context.get(rule, "")])
-                _paint(child, WARN if rule in r.yara_weak else BAD, 3)
-                item.addChild(child)
-            for rule in r.yara_confirm:
-                child = QTreeWidgetItem([
-                    rule, "Инструмент" if rule in r.yara_tools else "Проверить",
-                    r.yara_context.get(rule, "Вторая очередь: не угроза сама по себе")])
-                _paint(child, WARN, 3)
+            diagnostic = r.yara_diagnostic
+            active = (set(r.yara) | set(r.yara_confirm)) - diagnostic
+            color = BAD if strong else WARN if active else LEVEL_COLORS["info"] if count else OK
+            item = add("Правила YARA", f"Совпадений: {count}" if count else "Нет совпадений",
+                       "Только диагностика" if count and not active else "", color)
+            for rule in r.yara + r.yara_confirm:
+                if rule in strong:
+                    label, color = "Угроза", BAD
+                elif rule in diagnostic:
+                    label, color = "Диагностика", LEVEL_COLORS["info"]
+                else:
+                    label, color = "Проверить", WARN
+                detail = "Инструмент" if rule in r.yara_tools else ""
+                child = QTreeWidgetItem([rule, label, r.yara_context.get(rule, detail)])
+                _paint(child, color, 3)
                 item.addChild(child)
             item.setExpanded(True)
 

@@ -37,9 +37,9 @@ def test_benign_png_cannot_trigger_automatic_action(tmp_path, monkeypatch, rule_
                        'rule Webshell_in_image { strings: $a = "<?php" condition: $a }')
     rules = yara.compile(filepath=str(rule))
     reason = engine.check_file(path, set(), rules, heuristics=False, use_cache=False)
-    assert reason.startswith(engine.CHECK_PREFIX)
-    assert reason.sha256 == hashlib.sha256(png).hexdigest()
-    assert not engine.automatic_action(reason)
+    from scanner import risk
+    assert reason is None
+    assert risk.file_result(hashlib.sha256(png).hexdigest()).groups == {"confirm"}
 
 
 def test_real_tools_document_is_not_a_threat(tmp_path, monkeypatch, rule_sample):
@@ -58,7 +58,7 @@ def test_real_tools_document_is_not_a_threat(tmp_path, monkeypatch, rule_sample)
     document.write_bytes(data)
     reason = engine.check_file(document, set(), rules, heuristics=False, use_cache=False)
     assert "ASPack_ASPACK" in reason
-    assert reason.startswith(engine.WEAK_PREFIX)
+    assert reason.startswith(engine.CHECK_PREFIX)
     assert not engine.automatic_action(reason)
     assert not engine.automatic_action("неизвестная причина")
 

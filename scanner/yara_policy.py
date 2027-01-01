@@ -5,6 +5,7 @@
 отсутствие PE-контекста понижает известные файловые правила, но не скрывает их.
 """
 import ast
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 STRONG, WEAK, CONFIRM = "strong", "weak", "confirm"
 THREAT, CHECK, TOOL = "threat", "check", "tool"
 WEAK_SCORE = 70
-POLICY_VERSION = "1"
+POLICY_VERSION = "2"
 WEAK_RE = re.compile(r"pua|hktl|hacktool|susp|riskware|generic|grayware|potentially", re.I)
 TOOL_RE = re.compile(r"pua|hktl|hacktool|riskware|grayware|attacksimulation|"
                      r"(^|[\s_.-])tool($|[\s_.-])", re.I)
@@ -41,6 +42,7 @@ class RuleMatch:
     namespace: str = ""
     meta: dict = field(default_factory=dict)
     context_note: str = ""
+    shortcut_signal: str = ""
 
 
 def _number(value):
@@ -82,10 +84,7 @@ def weak_match(match) -> bool:
 
 def rule_tier(match) -> str:
     from scanner import overrides
-    meta = getattr(match, "meta", None) or {}
-    if (getattr(match, "context_note", "") or overrides.rule_confirm(match.rule)
-            or HUNTING_RE.search(f"{match.rule} {meta.get('category', '')}")
-            or str(meta.get("category", "")).upper() == "INFO"):
+    if informational(match) or overrides.rule_confirm(match.rule):
         return CONFIRM
     return WEAK if weak_match(match) else STRONG
 
@@ -103,6 +102,56 @@ def matches_kind(matches) -> str:
     if THREAT in kinds:
         return THREAT
     return TOOL if kinds == {TOOL} else CHECK
+
+
+def informational(match) -> bool:
+    category = str((getattr(match, "meta", None) or {}).get("category", ""))
+    return bool(getattr(match, "context_note", "") or category.upper() == "INFO"
+                or HUNTING_RE.search(f"{match.rule} {category}"))
+
+
+def _positions(match):
+    # Не сохраняем содержимое совпадений. Две копии одного признака в разных
+    # наборах правил часто имеют разные имена, но совпадают в тех же местах.
+    positions = set()
+    for string in getattr(match, "strings", ()):
+        for instance in getattr(string, "instances", ()):
+            positions.add(instance.offset)
+            if len(positions) >= 32:
+                return positions
+    return positions
+
+
+def file_review(matches) -> str:
+    """Независимые признаки одного файла. Сильные правила проверяет вызывающий код."""
+    if not matches:
+        return ""
+    names, ids = set(), set()
+    previous = []
+    for match in matches:
+        if informational(match):
+            continue
+        if getattr(match, "shortcut_signal", ""):
+            return match.shortcut_signal
+        name = match.rule.casefold()
+        identity = str((getattr(match, "meta", None) or {}).get("id") or "").casefold()
+        if name in names or (identity and identity in ids):
+            continue
+        names.add(name)
+        if identity:
+            ids.add(identity)
+        positions = _positions(match)
+        # Общий заголовок допустим, если у обоих правил есть и отдельные признаки.
+        if any(not old or not positions or (old - positions and positions - old) for old in previous):
+            return "совпали разные признаки YARA"
+        if positions not in previous:
+            previous.append(positions)
+    # Не записываем путь, содержимое и совпавшие строки файла.
+    logger = logging.getLogger("sbit.yara")
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("Совпадения без самостоятельного вердикта (%d): %s",
+                     len(matches), ", ".join(m.rule[:128] for m in matches[:5]))
+    return ""
 
 
 def _pe(data: bytes) -> bool:
@@ -150,10 +199,35 @@ def format_matches(expected: str, data: bytes) -> bool:
     return False
 
 
+_SHORTCUT_COMMAND = "Methodology_Suspicious_Shortcut_LOLcommand"
+_SHORTCUT_FIELDS = re.compile(rb"(?im)^[ \t]*(URL|BaseURL|IconFile)[ \t]*=[ \t]*([^\r\n]*)")
+_WEB_TARGET = re.compile(rb"https?://[a-z0-9.-]+(?::[0-9]+)?(?:/[^\s\\]*)?", re.I)
+_COMMAND_TARGET = re.compile(
+    rb'(?i)^(?:file:/*)?["\x27]?(?:[a-z]:[\\/](?:[^\\/\r\n]+[\\/])*)?'
+    rb'(?:powershell|cmd|certutil|mshta|wscript|cscript|rundll32|wmic|regsvr32|msbuild)'
+    rb'(?:\.exe)?(?:["\x27]|\s|:|$)')
+
+
+def _shortcut_context(match, head):
+    # Только конкретное правило и текст InternetShortcut. Ничего не открываем по URL.
+    if not head.lstrip().lower().startswith(b"[internetshortcut]"):
+        return match
+    fields = [(k.lower(), v.strip()) for k, v in _SHORTCUT_FIELDS.findall(head)]
+    note = signal = ""
+    if any(_COMMAND_TARGET.match(value) for _, value in fields):
+        signal = "в поле ярлыка указана команда"
+    elif len(fields) == 1 and fields[0][0] == b"url" and _WEB_TARGET.fullmatch(fields[0][1]):
+        note = "Совпадение внутри веб-адреса ярлыка. Отдельная команда не обнаружена."
+    if not note and not signal:
+        return match
+    return RuleMatch(match.rule, getattr(match, "namespace", ""),
+                     dict(getattr(match, "meta", None) or {}), note, signal)
+
+
 def file_context(matches, path: Path, data: bytes | None = None) -> list:
     """Добавить контекст только просмотренным файловым правилам. Память сюда не идёт."""
     matches = list(matches)
-    if not any(m.rule in FILE_FORMATS for m in matches):
+    if not any(m.rule in FILE_FORMATS or m.rule == _SHORTCUT_COMMAND for m in matches):
         return matches
     try:
         if data is None:
@@ -164,6 +238,9 @@ def file_context(matches, path: Path, data: bytes | None = None) -> list:
     head = data[:HEAD_LIMIT]
     result = []
     for match in matches:
+        if match.rule == _SHORTCUT_COMMAND:
+            result.append(_shortcut_context(match, head))
+            continue
         expected = FILE_FORMATS.get(match.rule)
         if expected and not format_matches(expected, head):
             result.append(RuleMatch(match.rule, getattr(match, "namespace", ""),

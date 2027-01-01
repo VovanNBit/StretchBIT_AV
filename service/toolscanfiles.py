@@ -45,6 +45,7 @@ def analyze(data, path):
     from scanner.hashing import load_all_signatures
     from processmanager.memscan import get_rules
     from scanner.yara_engine import match_details
+    from scanner.yara_policy import STRONG, file_review, rule_tier
     from scanner.heuristics import analyze_pe, get_threshold
     global _signatures
     if _signatures is None:
@@ -57,7 +58,7 @@ def analyze(data, path):
             raise OSError("Нет правил YARA для привилегированной проверки файла")
         matches = match_details(rules, path, data=data)
         evidence.rules(matches)
-        if matches:
+        if any(rule_tier(m) == STRONG for m in matches) or file_review(matches):
             # Без проверки подписи своим токеном не обещаем подтверждённую угрозу.
             reason = engine.CHECK_PREFIX + ", ".join(sorted({match.rule for match in matches})[:64])
         else:

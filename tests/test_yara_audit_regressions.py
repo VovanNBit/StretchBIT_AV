@@ -69,9 +69,11 @@ def test_benign_examples_cannot_trigger_automatic_action(
     assert name in release_policy["confirm"] and name not in release_policy["rules"]
     assert policy.rule_tier(match) == policy.CONFIRM
     reason = engine.check_file(path, set(), rules, use_cache=False)
-    assert reason and name in reason
-    assert engine.reason_level(reason) == "suspicious"
-    assert not engine.automatic_action(reason)
+    from scanner import risk
+    import hashlib
+    assert reason is None
+    observed = risk.file_result(hashlib.sha256(data).hexdigest())
+    assert observed and observed.groups and observed.first == 0
     with path.open("rb") as stream:
         assert not engine.confirm_automatic(path, stream, set(), rules)
 
@@ -89,7 +91,7 @@ def test_benign_examples_cannot_trigger_automatic_action(
     mon._signatures, mon._rules = set(), rules
     monkeypatch.setattr(mon, "_watch_ransom", lambda path: None)
     mon._handle(path, 0)
-    assert events and name in events[-1][1]
+    assert events == [("scanned", f"OK: {path}")]
     assert path.read_bytes() == data
 
 
@@ -99,9 +101,11 @@ def test_yara_sources_are_not_automatically_isolated(file, release_policy, audit
     matches = yara_engine.match_details(audit_rules["file"], path)
     assert matches
     reason = engine.check_file(path, set(), audit_rules["file"], use_cache=False)
-    assert reason
-    assert not engine.automatic_action(reason), reason
-    assert engine.reason_level(reason) == "suspicious"
+    if file == "Mythic.yar":
+        assert reason.startswith(engine.CHECK_PREFIX)
+        assert not engine.automatic_action(reason)
+    else:
+        assert reason is None
 
 
 @pytest.mark.parametrize("full", [False, True], ids=["portions", "full"])
@@ -349,7 +353,7 @@ def test_review_inside_archive_does_not_hide_later_hash_or_strong_rule(tmp_path,
         zf.writestr("first.ps1", b"ARCHIVE_REVIEW")
         zf.writestr("second.ps1", later)
     review, hashes = archive.inspect(path, None, rules)
-    assert review.startswith(engine.CHECK_PREFIX) and len(hashes) == 2
+    assert review is None and len(hashes) == 2
     analyzed = archive.pack(None, path, None, rules)
     reason = archive.resolve(analyzed, {hashlib.sha256(later).hexdigest()}, engine.hash_verdict)
     assert reason.startswith("hash match") and engine.automatic_action(reason)

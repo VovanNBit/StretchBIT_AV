@@ -16,9 +16,7 @@ LEVELS = ((80, "Критический"), (60, "Высокий"), (40, "Подо
 def _group(match, tier):
     if tier == policy.STRONG:
         return "strong"
-    category = str((getattr(match, "meta", None) or {}).get("category", ""))
-    if (getattr(match, "context_note", "") or category.upper() == "INFO"
-            or policy.HUNTING_RE.search(f"{match.rule} {category}")):
+    if policy.informational(match):
         return "info"
     if policy.is_tool(match):
         return "tool"

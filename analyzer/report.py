@@ -12,8 +12,8 @@ from scanner.features import entropy
 from scanner.heuristics import API_GROUPS, PEReport, analyze_pe, get_threshold
 from scanner.signature import SignatureInfo, check_revocation, inspect_signature
 from scanner import overrides, risk
-from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner, weak_match
-from scanner.yara_policy import TOOL, match_kind, matches_kind
+from scanner.relations import CONFIRM, STRONG, WEAK, rule_tier, signed_partner
+from scanner.yara_policy import TOOL, file_review, informational, match_kind
 from scanner.yara_engine import MAX_FILE_SIZE, match_details
 
 from analyzer.code import CodeView, build_code_view
@@ -304,6 +304,7 @@ class FileReport:
     level: str  # threat | suspicious | clean | info
     code: CodeView | None = None
     shadow: risk.Assessment | None = None
+    yara_diagnostic: set[str] = field(default_factory=set)
 
 
 # этапы анализа: (начало шкалы в процентах, название) — для progress(процент, этап)
@@ -348,10 +349,17 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
     partner = None  # подписанный файл из той же папки, частью которого выглядит этот
     first = [m for m in matches if tiers[id(m)] != CONFIRM]
     strong_names = {m.rule for m in first if tiers[id(m)] == STRONG}
-    if signature.status != "valid" and (
-            (first and all(weak_match(m) or tiers[id(m)] == WEAK for m in first))
-            or (not first and (heuristics.score >= threshold or confirm))):
+    signals = [m for m in matches if not informational(m)]
+    review = "" if strong_names else file_review(matches)
+    if signature.status != "valid" and not strong_names and (review or heuristics.score >= threshold):
         partner = signed_partner(path)
+    if partner and signals and all(tiers[id(m)] == WEAK for m in signals):
+        review = ""
+    if signals and signature.status == "revoked":
+        review = "сертификат отозван"
+    corroborated = review or (not partner and heuristics.score >= threshold)
+    diagnostic = {m.rule for m in matches if tiers[id(m)] != STRONG and
+                  (informational(m) or not corroborated or signature.status == "valid")}
     stage("structure")
     pe = read_pe(path, stat.st_size) if key == "pe" else None
 
@@ -359,45 +367,17 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
         verdict, level = "В белом списке: файл восстановлен пользователем, проверки пропускаются", "info"
     elif hash_match:
         verdict, level = "Угроза: хэш файла найден в базе сигнатур", "threat"
-    elif yara_names and signature.status == "valid":
-        verdict = ("Сработали правила YARA (" + ", ".join(yara_names) + "), но подпись "
-                   "действительна: срабатывание считается ложным")
-        level = "info"
-    elif yara_names and partner:
-        verdict = ("Сработали правила YARA (" + ", ".join(yara_names) + ") класса «потенциально "
-                   f"нежелательное», но файл — часть подписанной программы ({partner[1]}): "
-                   "угрозой не считается")
+    elif strong_names and signature.status == "valid":
+        verdict = "Сработали правила YARA, но подпись действительна: срабатывание считается ложным"
         level = "info"
     elif strong_names:
         also = f" (подтверждают: {', '.join(confirm)})" if confirm else ""
-        verdict, level = "Угроза: сработали правила YARA: " + ", ".join(yara_names) + also, \
-            "threat"
-    elif yara_names:  # только слабые: не разрешают автодействие даже вместе с confirm
-        prefix = "Инструмент" if matches_kind(first) == TOOL else "Проверить"
-        verdict = (prefix + ": правила YARA: " + ", ".join(yara_names)
-                   + ". Совпадение само по себе не доказывает вредоносное использование.")
+        verdict = "Угроза: сработали правила YARA: " + ", ".join(yara_names) + also
+        level = "threat"
+    elif signals and corroborated and signature.status != "valid":
+        detail = review or f"эвристика PE ({heuristics.score} баллов)"
+        verdict = f"Проверить: {detail}. YARA: " + ", ".join(m.rule for m in signals)
         level = "suspicious"
-    elif confirm and heuristics.score >= threshold and signature.status != "valid" \
-            and not partner:
-        verdict = (f"Проверить: эвристика PE ({heuristics.score} баллов) совпала с правилами "
-                   "YARA второй очереди: " + ", ".join(confirm))
-        level = "suspicious"
-    elif confirm and signature.status != "valid":
-        # первая очередь ничего не нашла (или её сняла подпись соседней программы): вторая —
-        # «проверить»; библиотека подписанной программы — тоже: подмену подпись соседа не
-        # исключает
-        whose = (f" Файл — библиотека подписанной программы ({partner[1]}): подозрение ниже, "
-                 "но замену библиотеки это не исключает." if partner else "")
-        prefix = "Инструмент" if matches_kind(matches) == TOOL else "Проверить"
-        verdict = (prefix + ": совпали только правила YARA второй очереди (" + ", ".join(confirm)
-                   + "), а у самого файла подписи нет или она недействительна. Это не угроза: "
-                   "такие правила дают ложные срабатывания и сами по себе находку не делают."
-                   + whose)
-        level = "suspicious"
-    elif confirm and heuristics.score < threshold:
-        verdict = ("Угроз не найдено. Правила YARA второй очереди (" + ", ".join(confirm)
-                   + ") не учитываются: подпись файла действительна")
-        level = "clean"
     elif heuristics.score >= threshold:
         if signature.status == "valid":
             verdict = (f"Эвристика сработала ({heuristics.score} баллов), но подпись действительна: "
@@ -418,6 +398,10 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
                           "(ключ мог быть украден)"), "suspicious"
     if level == "clean" and masquerade:
         verdict, level = "Подозрительно: " + notes[0], "suspicious"
+
+    if level == "clean" and matches:
+        verdict = "Угроз не выявлено. Совпадения YARA оставлены для диагностики."
+        level = "info"
 
     code = build_code_view(path, key, ext, pe)
     evidence = risk.Evidence(checked=("хэш",))
@@ -441,6 +425,8 @@ def build_report(path: Path, signatures: set[str], rules, whitelist: set[str],
         yara=yara_names, yara_weak=[m.rule for m in first
                                    if tiers[id(m)] == WEAK and m.rule not in strong_names],
         yara_confirm=confirm, yara_tools=[m.rule for m in matches if match_kind(m) == TOOL],
-        yara_context={m.rule: m.context_note for m in matches if getattr(m, "context_note", "")},
+        yara_context={m.rule: note for m in matches if
+                      (note := getattr(m, "context_note", "") or getattr(m, "shortcut_signal", ""))},
+        yara_diagnostic=diagnostic,
         heuristics=heuristics, threshold=threshold, pe=pe,
         strings=extract_strings(head[:STRINGS_LIMIT]), verdict=verdict, level=level, code=code)

@@ -1,5 +1,5 @@
 """Две очереди правил YARA (15.11.2026): правила с ложными срабатываниями не отключаются, а
-только подтверждают находки других слоёв; инструменты и нежелательное — «подозрительно»."""
+для активной находки на диске требуется независимое подтверждение."""
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -44,22 +44,11 @@ def _analyze(monkeypatch, tmp_path, matches, heuristic_score=0, signature="unsig
     return engine.analyze(p, rules=object(), threshold=60)
 
 
-def test_confirm_alone_is_check_not_threat(confirm_list, monkeypatch, tmp_path):
-    # первая очередь ничего не нашла, подписи нет — «проверить»
-    reason = _analyze(monkeypatch, tmp_path, [Match("Impacket")])
-    assert reason == engine.CHECK_PREFIX + "Impacket"
-    assert engine.reason_level(reason) == "suspicious"
-    from analyzer.folderview import classify
-    assert classify(reason)[1] == "Проверить: YARA (вторая очередь): Impacket"
-    # подпись действительна — вторая очередь не учитывается
-    assert _analyze(monkeypatch, tmp_path, [Match("Impacket")], signature="valid") is None
-    # библиотека подписанной программы — тоже «проверить»: подпись соседа замену не исключает
-    reason = _analyze_partner(monkeypatch, tmp_path, [Match("Impacket")])
-    assert reason == engine.CHECK_PREFIX + "Impacket [библиотека подписанной программы app.exe]"
-    # эвристику сняла подпись соседа, но вторая очередь совпала — тоже «проверить»
-    reason = _analyze_partner(monkeypatch, tmp_path, [Match("Impacket")], heuristic_score=90)
-    assert reason.startswith(engine.CHECK_PREFIX) and engine.reason_level(reason) == "suspicious"
-    # без второй очереди библиотека подписанной программы по-прежнему чистая
+def test_confirm_alone_is_diagnostic(confirm_list, monkeypatch, tmp_path):
+    for status in ("unsigned", "valid", "invalid"):
+        assert _analyze(monkeypatch, tmp_path, [Match("Impacket")], signature=status) is None
+    for score in (0, 90):
+        assert _analyze_partner(monkeypatch, tmp_path, [Match("Impacket")], heuristic_score=score) is None
     assert _analyze_partner(monkeypatch, tmp_path, [], heuristic_score=90) is None
 
 
@@ -77,17 +66,17 @@ def test_confirm_with_heuristic_remains_check(confirm_list, monkeypatch, tmp_pat
     assert not engine.automatic_action(reason)
 
 
-def test_weak_alone_is_suspicious(confirm_list, monkeypatch, tmp_path):
-    reason = _analyze(monkeypatch, tmp_path, [Match("LaZagne", meta={"category": "TOOL"})])
-    assert reason.startswith(engine.TOOL_PREFIX) and engine.reason_level(reason) == "suspicious"
+def test_tool_alone_is_diagnostic(confirm_list, monkeypatch, tmp_path):
+    tool = Match("LaZagne", meta={"category": "TOOL"})
+    assert _analyze(monkeypatch, tmp_path, [tool]) is None
     from analyzer.folderview import classify
-    assert classify(reason) == ("suspicious", "Инструмент: YARA: LaZagne")
+    assert classify(engine.TOOL_PREFIX + tool.rule) == ("suspicious", "Инструмент: YARA: LaZagne")
 
 
-def test_weak_confirmed_and_strong_are_threats(confirm_list, monkeypatch, tmp_path):
+def test_independent_rules_need_review_and_strong_is_threat(confirm_list, monkeypatch, tmp_path):
     reason = _analyze(monkeypatch, tmp_path, [Match("LaZagne", meta={"category": "TOOL"}),
                                               Match("Impacket")])
-    assert reason == engine.TOOL_PREFIX + "LaZagne (подтверждают: Impacket)"
+    assert reason.startswith(engine.CHECK_PREFIX) and "LaZagne" in reason and "Impacket" in reason
     assert not engine.automatic_action(reason)
     reason = _analyze(monkeypatch, tmp_path, [Match("AgentTesla")])
     assert reason == "YARA: AgentTesla" and engine.reason_level(reason) == "threat"
@@ -222,3 +211,82 @@ def test_confirm_with_heuristic_report_is_not_threat(confirm_list, tmp_path, mon
     result = report.build_report(path, set(), object(), set())
     assert result.level == "suspicious"
     assert result.verdict.startswith("Проверить:")
+
+
+def test_corroboration_ignores_duplicates_and_information(confirm_list, monkeypatch, tmp_path):
+    weak = Match("Suspicious_A", meta={"id": "same"})
+    for duplicate in (Match("Suspicious_A", namespace="copy"),
+                      Match("Suspicious_B", meta={"id": "same"}),
+                      Match("Hunting_Example"), Match("Note", meta={"category": "INFO"})):
+        assert _analyze(monkeypatch, tmp_path, [weak, duplicate]) is None
+    pair = [weak, Match("Suspicious_B")]
+    assert _analyze(monkeypatch, tmp_path, pair).startswith(engine.CHECK_PREFIX)
+    assert _analyze(monkeypatch, tmp_path, pair, signature="valid") is None
+    assert _analyze(monkeypatch, tmp_path, [weak], heuristic_score=60).startswith(engine.CHECK_PREFIX)
+    assert _analyze(monkeypatch, tmp_path, [weak], heuristic_score=59) is None
+    assert _analyze(monkeypatch, tmp_path, [weak], signature="revoked").startswith(engine.CHECK_PREFIX)
+    assert _analyze(monkeypatch, tmp_path, [weak, Match("Strong")]).startswith("YARA: ")
+
+
+def test_same_bytes_and_separate_archive_members_do_not_combine(confirm_list, tmp_path):
+    import yara
+    import zipfile
+    from scanner import archive, risk
+    rules = yara.compile(source="""
+        rule Susp_A { strings: $a = "TEST_ALPHA" condition: $a }
+        rule Susp_Copy { strings: $a = "TEST_ALPHA" condition: $a }
+        rule Susp_B { strings: $b = "TEST_BETA" condition: $b }
+    """)
+    path = tmp_path / "example.bin"
+    path.write_bytes(b"TEST_ALPHA")
+    assert engine.check_file(path, set(), rules) is None
+    path.write_bytes(b"TEST_ALPHA TEST_BETA")
+    reason = engine.check_file(path, set(), rules)
+    assert reason.startswith(engine.CHECK_PREFIX) and not engine.automatic_action(reason)
+    archive_path = tmp_path / "separate.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.ps1", b"TEST_ALPHA")
+        z.writestr("b.ps1", b"TEST_BETA")
+    evidence = risk.Evidence()
+    assert archive.inspect(archive_path, None, rules, evidence=evidence)[0] is None
+    assert evidence.groups == {"generic"}
+    with zipfile.ZipFile(archive_path, "a") as z:
+        z.writestr("c.ps1", b"TEST_ALPHA TEST_BETA")
+    assert "c.ps1" in archive.inspect(archive_path, None, rules)[0]
+
+
+def test_shortcut_web_address_is_diagnostic(rule_sample, tmp_path, monkeypatch):
+    import hashlib
+    import yara
+    from analyzer import report
+    from scanner import fpcheck, risk, yara_engine
+    from service import toolscanfiles
+    from processmanager import memscan
+
+    name = "Methodology_Suspicious_Shortcut_LOLcommand"
+    path = rule_sample("signature-base/gen_url_persitence.yar",
+                       'rule ' + name + ' { meta: score = 50 strings: $a = "cmd" nocase condition: $a }')
+    rules = yara.compile(filepath=str(path))
+    shortcut = tmp_path / "site.url"
+    data = b"[InternetShortcut]\r\nURL=https://doublecmd.sourceforge.io\r\n"
+    shortcut.write_bytes(data)
+    assert name in [m.rule for m in yara_engine.match_details(rules, shortcut, raw=True)]
+    assert engine.check_file(shortcut, set(), rules, use_cache=False) is None
+    digest = hashlib.sha256(data).hexdigest()
+    assessment = risk.file_result(digest)
+    assert assessment.groups == {"info"} and assessment.score == 0
+    assert engine.check_file(shortcut, {digest}, rules, use_cache=False) == "hash match"
+    monkeypatch.setattr(report, "build_code_view", lambda *a: None)
+    result = report.build_report(shortcut, set(), rules, set())
+    assert result.level == "info" and name in result.yara_diagnostic
+    assert "веб-адреса" in result.yara_context[name]
+    hit = next(h for h in fpcheck.explain_file(shortcut, set(), rules) if h.value == name)
+    assert not hit.active and not hit.review and hit.diagnostic
+    monkeypatch.setattr(toolscanfiles, "_signatures", set())
+    monkeypatch.setattr(memscan, "get_rules", lambda purpose: rules)
+    assert toolscanfiles.analyze(data, shortcut)["reason"] is None
+    # Проверяем только байты, не создавая рабочий ярлык и не выполняя команду.
+    command = b"[InternetShortcut]\r\nURL=cmd.exe /?\r\n"
+    reason = engine.analyze(shortcut, rules, data=command)
+    assert reason.startswith(engine.CHECK_PREFIX) and not engine.automatic_action(reason)
+    assert toolscanfiles.analyze(command, shortcut)["reason"].startswith(engine.CHECK_PREFIX)

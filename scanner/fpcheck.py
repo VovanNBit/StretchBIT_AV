@@ -12,7 +12,7 @@ from scanner.relations import CONFIRM, WEAK, rule_tier, signed_partner, weak_mat
 from scanner.heuristics import analyze_pe, get_threshold
 from scanner.signature import VALID, check_revocation, describe, inspect_signature
 from scanner.yara_engine import match_details, rule_source
-from scanner.yara_policy import TOOL, match_kind
+from scanner.yara_policy import TOOL, file_review, informational, match_kind
 
 SYSTEM_DIRS = tuple(os.path.normcase(os.environ.get(name, default)) + os.sep for name, default in (
     ("SystemRoot", r"C:\Windows"), ("ProgramFiles", r"C:\Program Files"),
@@ -37,6 +37,7 @@ class Hit:
     sha256: str = ""      # SHA-256 файла (исключение программы)
     tier: str = ""        # strong | weak | confirm; для не-YARA пусто
     kind: str = ""
+    diagnostic: bool = False
 
     @property
     def active(self) -> bool:
@@ -51,7 +52,7 @@ class Hit:
 
     @property
     def review(self) -> bool:
-        return (not self.excluded and not self.sig_valid and
+        return (not self.diagnostic and not self.excluded and not self.sig_valid and
                 (self.tier == CONFIRM or
                  (self.weak and not self.partner)))
 
@@ -59,6 +60,8 @@ class Hit:
 def _assess(hit: Hit) -> str:
     if hit.excluded:
         return "Исключено вручную"
+    if hit.diagnostic:
+        return "Только диагностика: нет независимого подтверждения"
     if hit.review and hit.kind == TOOL:
         return "Инструмент: совпадение не доказывает вредоносное использование"
     if hit.tier == CONFIRM and not hit.sig_valid:
@@ -83,6 +86,7 @@ def explain_file(path: Path, signatures, rules) -> list[Hit]:
     sha256, md5 = file_hashes(path)
     raw: list[tuple] = []  # слой, значение, источник, детали, исключено, слабое, очередь
     kinds = {}
+    signals = []
     if size > 0:
         for digest in (sha256, md5):
             if digest in signatures:
@@ -96,6 +100,9 @@ def explain_file(path: Path, signatures, rules) -> list[Hit]:
             if getattr(m, "context_note", ""):
                 description += "\n" + m.context_note
             kinds[m.rule] = match_kind(m)
+            if (not informational(m) and rule_tier(m) in (WEAK, CONFIRM)
+                    and not overrides.rule_disabled(m.rule) and not overrides.file_excluded(sha256, "yara")):
+                signals.append(m)
             raw.append(("yara", m.rule, rule_source(m), description,
                          overrides.rule_disabled(m.rule)
                           or overrides.file_excluded(sha256, "yara"),
@@ -112,10 +119,13 @@ def explain_file(path: Path, signatures, rules) -> list[Hit]:
     if sig.status != VALID:
         found = signed_partner(path)
         partner = found[1] if found else ""
+    confirmed = file_review(signals) or sig.status == "revoked" or (report.score >= get_threshold() and not partner)
+    names = {m.rule for m in signals}
     hits = []
     for layer, value, source, detail, excluded, weak, tier in raw:
         hit = Hit(str(path), layer, value, source, detail, describe(sig), sig.status == VALID,
                   excluded, "", weak, partner, sha256, tier, kinds.get(value, ""))
+        hit.diagnostic = tier in (WEAK, CONFIRM) and (value not in names or not confirmed)
         hit.verdict = _assess(hit)
         hits.append(hit)
     return hits

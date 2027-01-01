@@ -101,6 +101,91 @@ def _observe_host(mon, pid=4, name="System", exe=""):
     mon._flush()
 
 
+@pytest.mark.parametrize("file_reason", ["", "YARA (проверить): sample"])
+def test_ja3_alone_warns_even_when_signed(host_monitor, monkeypatch, file_reason):
+    mon, events, observed = host_monitor
+    monkeypatch.setattr(mon, "_signature", lambda exe: ("NVIDIA Corporation", True))
+    monkeypatch.setattr(mon, "_verdict", lambda exe: file_reason)
+    mon._ja3["abc"] = "test-family"
+    ev = TlsEvent(151., 17, "Helper.exe", "helper.exe", "192.0.2.1:443",
+                  ClientHello("accounts.example.org", "abc", ""))
+    mon._on_tls(ev)
+    mon._flush()
+    alert, record = events[0][1], events[1][1][0]
+    assert alert.rule == "JA3" and alert.level == record.level == "warning"
+    assert "NVIDIA Corporation" in alert.detail and "test-family" in record.verdict
+    observed.assert_called_once_with(17, 100., network=15)
+
+
+@pytest.mark.parametrize("proof", ["file", "ip", "domain", "broad"])
+def test_ja3_reassessed_on_confirmation(host_monitor, monkeypatch, proof):
+    mon, events, observed = host_monitor
+    mon._ja3["abc"] = "test-family"
+    ev = TlsEvent(151., 17, "app.exe", "app.exe", "192.0.2.1:443",
+                  ClientHello("sub.example.org", "abc", ""))
+    mon._on_tls(ev)
+    if proof == "ip":
+        mon._blocklist.add("192.0.2.1")
+    elif proof == "file":
+        monkeypatch.setattr(mon, "_verdict", lambda exe: "YARA: test")
+    else:
+        mon._domains["example.org" if proof == "broad" else ev.hello.sni] = "test-feed"
+    mon._on_tls(ev)
+    mon._flush()
+    levels = [alert.level for kind, alert in events if kind == "alert"]
+    if proof == "broad":
+        assert levels == ["warning"] and events[-1][1][-1].level == "warning"
+    else:
+        assert levels == ["warning", "critical"] and events[-1][1][-1].level == "critical"
+        observed.assert_called_with(17, 100., network=35)
+
+
+@pytest.mark.parametrize("case", ["verified", "inbound", "unknown", "signed_app", "renamed", "uninstaller",
+                                  "no_rules", "unreadable", "changed", "hash", "ioc", "domain"])
+def test_userdir_requires_verified_outbound_installer(host_monitor, monkeypatch, tmp_path, case, caplog):
+    mon, events, observed = host_monitor
+    path = tmp_path / "Downloads" / "Example Installer.exe"
+    path.parent.mkdir()
+    path.write_bytes(b"fixture")
+    c = conn(name=path.name, exe=str(path), inbound=case == "inbound")
+    mon._signatures = {"test"}
+    mon._rules = None if case == "no_rules" else object()
+    monkeypatch.setattr(mon, "_signature", lambda exe: ("Microsoft Corporation", case != "unknown"))
+    monkeypatch.setattr("networkmonitor.netmon.trusted_hashes", set)
+
+    def check(*args):
+        if case == "unreadable":
+            raise PermissionError
+        return "hash match (SHA-256)" if case == "hash" else None
+
+    def metadata(exe, keys):
+        if case == "changed":
+            path.write_bytes(b"other content")
+        if case == "uninstaller":
+            return {"OriginalFilename": "Uninstaller.exe"}
+        if case == "signed_app":
+            return {"ProductName": "Example"}
+        return {"OriginalFilename": "cmd.exe" if case == "renamed" else "StoreInstaller.exe",
+                "FileDescription": "Application installer"}
+
+    monkeypatch.setattr("networkmonitor.netmon.check_file", check)
+    monkeypatch.setattr("vpn.apps.version_info", metadata)
+    if case == "domain":
+        mon._domains["store.example.org"] = "test-feed"
+        monkeypatch.setattr(mon, "domain_of", lambda ip: "store.example.org")
+        assert mon._host_verdict("store.example.org", c.pid, c.name, c.exe)[2] == "critical"
+    with caplog.at_level("DEBUG", logger="sbit.network"):
+        mon._connection_alerts([c], {c.rip} if case == "ioc" else set())
+    alerts = {event.rule: event.level for kind, event in events if kind == "alert"}
+    if case == "verified":
+        assert not alerts and "USERDIR" in caplog.text and str(path) not in caplog.text
+        observed.assert_not_called()
+    else:
+        assert alerts["USERDIR"] == ("critical" if case == "hash" else "warning")
+        if case == "ioc":
+            assert alerts["IOC"] == "critical"
+
+
 def test_system_dga_is_only_a_host_observation(host_monitor):
     mon, events, observed = host_monitor
     _observe_host(mon)

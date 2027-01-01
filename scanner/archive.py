@@ -5,8 +5,8 @@
 Теперь при любой проверке (защита файлов, папки, диски) для ZIP-архивов и всего, что
 устроено как ZIP (.jar, .docx/.xlsm, .apk...), смотрятся вложенные файлы:
   * хэши вложенных программ и скриптов сверяются с базами (в главном процессе — базы там);
-  * по ним же идут правила YARA; сильные дают угрозу, инструменты и слабые признаки —
-    только проверку. Подпись вложенного файла здесь не подтверждается.
+  * по ним же идут правила YARA. Для проверки нужны независимые признаки одного
+    вложения. Сильные правила дают угрозу. Подпись вложения здесь не подтверждается.
 
 Смотрятся не все вложенные файлы, а те, что могут выполниться: программы (по началу «MZ»),
 скрипты и ярлыки (по расширению), макросы Office (vbaProject.bin). Картинки, XML и классы
@@ -25,6 +25,7 @@ from pathlib import Path
 from scanner.media import EXECUTABLE_EXTS
 from scanner.relations import STRONG, rule_tier
 from scanner.yara_engine import match_details
+from scanner.yara_policy import file_review, informational
 
 ARCHIVE_LIMIT = 64 * 1024 * 1024
 MEMBER_LIMIT = 16 * 1024 * 1024
@@ -106,11 +107,10 @@ def inspect(path: Path, data: bytes | None, rules, *, evidence=None) -> tuple[st
             if strong:
                 return ("YARA: " + ", ".join(m.rule for m in strong) +
                         f" (в архиве: {name})"), hashes
-            if matches and review is None:
-                from scanner.engine import CHECK_PREFIX, TOOL_PREFIX
-                from scanner.yara_policy import TOOL, matches_kind
-                prefix = TOOL_PREFIX if matches_kind(matches) == TOOL else CHECK_PREFIX
-                review = prefix + ", ".join(m.rule for m in matches) + f" (в архиве: {name})"
+            if matches and review is None and file_review(matches):
+                from scanner.engine import CHECK_PREFIX
+                rules_text = ", ".join(m.rule for m in matches if not informational(m))
+                review = CHECK_PREFIX + rules_text + f" (в архиве: {name})"
     return review, hashes
 
 

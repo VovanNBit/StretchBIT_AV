@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 import threading
@@ -12,24 +13,42 @@ import psutil
 import updatecheck
 
 from networkmonitor.beacon import Beacon, BeaconDetector
-from networkmonitor.connections import LOLBINS, Alert, analyze, snapshot
+from networkmonitor.connections import LOLBINS, Alert, Conn, analyze, snapshot
 from networkmonitor.dns_etw import DnsQuery, DnsWatcher
 from networkmonitor.domains import load_domains, load_ja3, looks_generated, lookup_level
 from networkmonitor.ioc import load_ip_blocklist
 from networkmonitor.tls import TlsEvent, TlsWatcher
 from scanner import exclusions
-from scanner.engine import check_file
+from scanner.engine import automatic_action, check_file
 from scanner.hashing import load_all_signatures
 from scanner.whitelist import trusted_hashes
 from processmanager.memscan import shared_rules
 from scanner.signature import REV_OK, VALID, check_revocation, describe, inspect_signature
 from processmanager.story import STORY
 
-# правила, срабатывание которых у своей или подписанной программы — не повод пугать
-# пользователя: адрес или домен из списка (общие CDN и сервисы туда тоже попадают), DGA
-QUIET_RULES = {"IOC", "DOMAIN", "SNI", "DGA"}
+# Подпись может снизить шум эвристики, но не отменяет точный индикатор.
+QUIET_RULES = {"DOMAIN", "SNI", "DGA"}
 MAX_NAMES = 50000  # пары (адрес, домен), включая разные имена одного CDN
 DNS_RETENTION = 30 * 60  # срок локальной истории, не TTL ответа сервера
+
+
+def _file_key(path: Path) -> tuple:
+    st = path.stat()
+    return str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _installer_metadata(exe: str) -> bool:
+    from vpn.apps import version_info
+    fields = ("OriginalFilename", "InternalName", "FileDescription", "ProductName")
+    info = version_info(exe, fields)
+    if os.path.basename(info.get("OriginalFilename", "")).casefold() in LOLBINS:
+        return False
+    labels = " ".join(info.values()).casefold()
+    if "uninstall" in labels or "деинстал" in labels:
+        return False
+    return any(marker in labels for marker in ("installer", "setup", "установщик", "установка"))
+
+
 def _domain_verdict(what: str, found: tuple[str, str, str]) -> tuple[str, str]:
     """Текст и уровень для совпадения со списком доменов (domains.lookup_level)."""
     domain, source, level = found
@@ -106,6 +125,7 @@ class NetworkMonitor:
         self._digests: dict[tuple, str] = {}
         self._excl: tuple[float, dict] = (0.0, {})
 
+        self._blocklist: set[str] = set()
         self._domains: dict[str, str] = {}
         self._ja3: dict[str, str] = {}
         self._names: dict[str, str] = {}          # адрес -> домен (из ответов DNS)
@@ -178,18 +198,21 @@ class NetworkMonitor:
 
     # ---------- файлы программ ----------
     def _verdict(self, exe: str) -> str:
-        """Результат проверки exe (пустая строка: чисто или проверить нельзя)."""
+        return self._scan_result(exe) or ""
+
+    def _scan_result(self, exe: str) -> str | None:
+        """Пустая строка — находок нет, None — файл не проверен."""
         if not exe or self._signatures is None:
-            return ""
+            return None
         path = Path(exe)
         try:
-            key = (exe, path.stat().st_mtime)
+            key = _file_key(path)
             if key in self._verdicts:
                 return self._verdicts[key]
             reason = check_file(path, self._signatures, self._rules,
                                 trusted_hashes()) or ""
         except OSError:
-            return ""
+            return None
         self._verdicts[key] = reason
         return reason
 
@@ -199,7 +222,7 @@ class NetworkMonitor:
             return "", False
         path = Path(exe)
         try:
-            key = (exe, path.stat().st_mtime)
+            key = _file_key(path)
         except OSError:
             return "", False
         if key not in self._sigs or time.monotonic() >= self._sigs[key][3]:
@@ -222,7 +245,7 @@ class NetworkMonitor:
             return ""
         self._signature(exe)
         try:
-            key = (exe, Path(exe).stat().st_mtime)
+            key = _file_key(Path(exe))
         except OSError:
             return ""
         publisher = self._sigs.get(key, ("", False, None))[2]
@@ -306,16 +329,17 @@ class NetworkMonitor:
             pname, pexe = "", ""
         name, exe = name or pname, exe or pexe
         from scanner import risk
+        verdict = self._verdict(exe)
+        if verdict:
+            if rule not in {"JA3", "USERDIR"} or automatic_action(verdict):
+                level = "critical"
+            detail += f"; результат проверки файла: {verdict}"
         if pid not in self._own:
             risk.process(pid, created, network=35 if level == "critical" else 15)
-        if rule in QUIET_RULES and self.quiet_reason(pid, name, exe):
+        if level != "critical" and rule in QUIET_RULES and self.quiet_reason(pid, name, exe):
             return
-        verdict = self._verdict(exe)
         if not verdict and self.excluded(exe):
             return  # исключена пользователем (кроме случая, когда файл распознан угрозой)
-        if verdict:
-            level = "critical"
-            detail += f"; файл программы распознан: {verdict}"
         sig_text = self._signature_text(exe)
         if sig_text:
             detail += f"; подпись: {sig_text}"
@@ -354,7 +378,7 @@ class NetworkMonitor:
         if not pid and not tls:
             # Общий кэш DNS не доказывает новый запрос или заражение процесса.
             return rule, verdict, "warning"
-        quiet = self.quiet_reason(pid, name, exe)
+        quiet = self.quiet_reason(pid, name, exe) if level != "critical" else ""
         if quiet:
             return rule, f"{verdict}; оповещения нет: {quiet}", "info"
         return rule, verdict, level
@@ -410,14 +434,27 @@ class NetworkMonitor:
             self._dns_batch.append(record)
 
     # ---------- TLS ----------
+    def _ja3_verdict(self, ev: TlsEvent, family: str) -> tuple[str, str]:
+        text = f"отпечаток JA3 совпал с записью {family}"
+        ip = ev.remote.rsplit(":", 1)[0].strip("[]")
+        if ip in self._blocklist:
+            return f"{text}. Адрес есть в списке C2", "critical"
+        found = lookup_level(self._domains, ev.hello.sni) if ev.hello.sni else None
+        if found and found[2] == "critical":
+            return f"{text}. {_domain_verdict('Сайт', found)[0]}", "critical"
+        if automatic_action(self._verdict(ev.exe)):
+            return f"{text}. Проверка файла выявила угрозу", "critical"
+        return f"{text}. По одному отпечатку нельзя подтвердить угрозу", "warning"
+
     def _on_tls(self, ev: TlsEvent) -> None:
         h = ev.hello
         family = self._ja3.get(h.ja3)
         if family:
-            rule, verdict, level = "JA3", f"отпечаток JA3 вредоносного клиента: {family}", "critical"
+            rule = "JA3"
+            verdict, level = self._ja3_verdict(ev, family)
         else:
             rule, verdict, level = self._host_verdict(h.sni, ev.pid, ev.name, ev.exe, tls=True)
-        if level in ("warning", "critical") and self._once(ev.pid, "tls", rule, h.ja3, h.sni):
+        if level in ("warning", "critical") and self._once(ev.pid, "tls", rule, level, h.ja3, h.sni):
             self._alert(level, rule, ev.pid, h.sni or ev.remote,
                         f"TLS: {verdict}; JA3 {h.ja3}", ev.name, ev.exe)
         beacon = self.beacons.feed(ev.name, ev.exe, h.sni or ev.remote.rsplit(":", 1)[0],
@@ -469,7 +506,44 @@ class NetworkMonitor:
         self._rules = shared_rules(self.rules_dir)
         self._domains = load_domains(self.netfeeds_dir / "domains")
         self._ja3 = load_ja3(self.netfeeds_dir / "ja3")
+        self._blocklist = blocklist
         return blocklist
+
+    def _verified_installer(self, c: Conn, domain: str) -> bool:
+        if c.inbound or not c.exe or self._rules is None:
+            return False
+        if domain and (lookup_level(self._domains, domain) or looks_generated(domain)):
+            return False
+        path = Path(c.exe)
+        try:
+            key = _file_key(path)
+            if self._scan_result(c.exe) != "" or not self._signature(c.exe)[1]:
+                return False
+            return _installer_metadata(c.exe) and key == _file_key(path)
+        except OSError:
+            return False
+
+    def _connection_alerts(self, conns, blocklist):
+        current = set()
+        for c in conns:
+            findings = analyze(c, blocklist)
+            for level, rule, detail in findings:
+                key = (c.pid, c.create_time, c.rip, c.rport, c.inbound, rule)
+                current.add(key)
+                if key in self._reported:
+                    continue
+                self._reported.add(key)
+                domain = self.domain_of(c.rip)
+                if rule == "USERDIR" and len(findings) == 1 and self._verified_installer(c, domain):
+                    logging.getLogger("sbit.network").debug(
+                        "USERDIR: исходящее соединение проверенного установщика (PID %d)", c.pid)
+                    continue
+                if domain:
+                    detail += f" (домен {domain})"
+                self._alert(level, rule, c.pid, f"{c.rip}:{c.rport}", detail,
+                            c.name, c.exe, created=c.create_time)
+        # Повторное подключение после закрытия проверяем заново.
+        self._reported &= current
 
     def _run(self):
         self._emit("status", "Загружаю базы...")
@@ -494,6 +568,7 @@ class NetworkMonitor:
                     try:
                         blocklist = self._load()
                         self._verdicts.clear()
+                        self._reported.clear()  # переоценить в том числе тихие USERDIR
                     except Exception as e:
                         self._emit("error", f"Не удалось перечитать базы: {e}")
                 if time.monotonic() - last_forget > 600:
@@ -519,21 +594,7 @@ class NetworkMonitor:
                             self._on_beacon(beacon)
                 self._conns = current_conns
 
-                current = set()
-                for c in conns:
-                    for level, rule, detail in analyze(c, blocklist):
-                        key = (c.pid, c.create_time, c.rip, c.rport, rule)
-                        current.add(key)
-                        if key in self._reported:
-                            continue
-                        self._reported.add(key)
-                        domain = self.domain_of(c.rip)
-                        if domain:
-                            detail += f" (домен {domain})"
-                        self._alert(level, rule, c.pid, f"{c.rip}:{c.rport}", detail,
-                                    c.name, c.exe)
-                # забываем соединения, которые закрылись: новое появление сработает снова
-                self._reported &= current
+                self._connection_alerts(conns, blocklist)
         finally:
             self._flush()
             self._emit("stopped", "")
