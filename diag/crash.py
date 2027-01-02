@@ -12,6 +12,7 @@
 """
 import faulthandler
 import json
+import logging
 import os
 import sys
 import threading
@@ -27,12 +28,21 @@ log = get("crash")
 screen = "home"
 
 
-def freeze_fields(seconds, frame=None):
+def freeze_grade(ms):
+    if ms >= 15000:
+        return logging.ERROR, "critical"
+    if ms >= 5000:
+        return logging.WARNING, "serious"
+    if ms >= events.GUI_WARNING_MS:
+        return logging.WARNING, "warning"
+    return logging.INFO, "delay"
+
+
+def freeze_fields(ms, severity, frame=None):
     """Только счётчики GUI и известные категории. Qt из потока сторожа не вызываем."""
     import psutil
     from diag import features
-    level = "critical" if seconds >= 15 else "serious" if seconds >= 5 else "warning" if seconds >= 2 else "delay"
-    data = {"duration_ms": int(seconds * 1000), "severity": level, "screen": screen}
+    data = {"duration_ms": ms, "severity": severity, "screen": screen}
     if frame:
         data["line"] = frame.f_lineno
     try:
@@ -217,7 +227,7 @@ class FreezeWatch:
         self._beat = time.monotonic()
 
     def _watch(self):
-        reported = 0.0
+        started = reported = None
         last = time.monotonic()
         while True:
             time.sleep(0.1)
@@ -228,21 +238,32 @@ class FreezeWatch:
                 # сам сторож стоял: компьютер спал (или процесс был заморожен) — в журнале
                 # это выглядело «зависанием на 72380 с»
                 log.info("Пауза процесса %.0f с (сон компьютера) — не зависание", now - last)
-                self._beat, reported = now, 0.0
+                self._beat = now
+                started = reported = None
             last = now
-            lag = now - self._beat
-            if lag > FREEZE_SEC and reported == 0.0:
-                frame = sys._current_frames().get(self._main)
-                stack = "".join(traceback.format_stack(frame, limit=12)) if frame else ""
-                log.warning("Интерфейс не отвечает %.1f с, главный поток сейчас здесь:\n%s",
-                            lag, stack.rstrip(), extra=events.extra("GUI_FREEZE", **freeze_fields(lag, frame)))
-                reported = now - lag
-                del frame
-            elif lag <= FREEZE_SEC and reported:
-                total = now - reported
-                log.warning("Интерфейс снова отвечает (зависание ~%.1f с)", total,
-                            extra=events.extra("GUI_RECOVERED", **freeze_fields(total)))
-                reported = 0.0
+            beat = self._beat
+            if started is not None and beat != started:
+                # Измеряем до отметки Qt, без времени ожидания следующего опроса сторожа.
+                ms = int((beat - started) * 1000)
+                level, severity = freeze_grade(ms)
+                meta = events.extra("GUI_RECOVERED", result="ok", **freeze_fields(ms, severity))
+                log.log(level, "Интерфейс не отвечал %d мс, затем восстановился", ms,
+                        extra=dict(meta, local_only=level == logging.INFO))
+                started = reported = None
+            if now - beat < FREEZE_SEC:
+                continue
+            ms = int((now - beat) * 1000)
+            level, severity = freeze_grade(ms)
+            if reported == severity:
+                continue
+            # Пишем при переходе порога, даже если окно так и не восстановится.
+            started, reported = beat, severity
+            frame = sys._current_frames().get(self._main)
+            stack = "".join(traceback.format_stack(frame, limit=12)) if frame else ""
+            meta = events.extra("GUI_FREEZE", **freeze_fields(ms, severity, frame))
+            del frame
+            log.log(level, "Интерфейс не отвечает %d мс, главный поток сейчас здесь:\n%s",
+                    ms, stack.rstrip(), extra=dict(meta, local_only=level == logging.INFO))
 
 
 class MainThreadGC:

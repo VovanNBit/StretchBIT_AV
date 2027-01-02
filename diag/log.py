@@ -117,6 +117,8 @@ def setup(worker: bool = False) -> None:
             encoding="utf-8", delay=True)
         summary_handler.setFormatter(support.SummaryFormatter())
         def select(record, kind=kind):
+            if getattr(record, "local_only", False):
+                return False
             vpn = record.name == "sbit.vpn" or record.name.startswith("sbit.vpn.")
             return vpn == (kind == "vpn")
         summary_handler.addFilter(select)

@@ -4,6 +4,9 @@ import logging
 import re
 import sys
 
+GUI_WARNING_MS = 2000
+GUI_EVENTS = ("GUI_FREEZE", "GUI_RECOVERED")
+
 TITLES = {
     "CORE_CONNECTION_TIMEOUT": "Ожидание ядра истекло",
     "CORE_PROCESS_MISSING": "Процесс ядра отсутствует",
@@ -20,7 +23,7 @@ TITLES = {
     "DB_PARTIAL_UPDATE": "Базы обновлены частично",
     "DB_UPDATED": "Обновление завершено",
     "GUI_FREEZE": "Интерфейс не отвечает",
-    "GUI_RECOVERED": "Интерфейс снова отвечает",
+    "GUI_RECOVERED": "Интерфейс восстановился после задержки",
     "PROCESS_UNEXPECTED_EXIT": "Нештатное завершение",
     "PROCESS_PYTHON_ERROR": "Исключение Python",
     "PROCESS_NATIVE_ERROR": "Нативная ошибка",
@@ -153,21 +156,53 @@ def emit(component, event, level=logging.WARNING, **details):
     get(component).log(level, "%s %s", TITLES[event], meta["diagnostic"], extra=meta, stacklevel=2)
 
 
+def local_only(row):
+    """Записи из прежних журналов и очередей, которые теперь остаются в app.log."""
+    event = row.get("event")
+    if event in GUI_EVENTS:
+        return (row.get("level") in ("DEBUG", "INFO") or row.get("severity") == "delay"
+                or row.get("duration_ms", GUI_WARNING_MS) < GUI_WARNING_MS)
+    return (event == "APP_ACTIVITY" and row.get("level") == "DEBUG"
+            and row.get("component") == "app" and row.get("module") == "protection")
+
+
+def merge_freezes(rows):
+    """Одна запись на паузу в пределах выбранного интервала и сеанса."""
+    out = []
+    index = None
+    for row in rows:
+        event = row.get("event", "")
+        if event == "APP_START" or event.startswith("PROCESS_"):
+            index = None
+        if event not in GUI_EVENTS:
+            out.append(row)
+            continue
+        # Первая отметка может быть сделана уже через 2, 5 или 15 с.
+        # Сравниваем прирост длительности и разность целочисленных меток времени.
+        end = row.get("last", row["time"])
+        if index is not None:
+            freeze = out[index]
+            delta = end - freeze.get("last", freeze["time"])
+            elapsed = row.get("duration_ms", 0) - freeze.get("duration_ms", 0)
+            if delta >= 0 and elapsed >= 0 and abs(delta * 1000 - elapsed) <= 1100:
+                if freeze["level"] == row["level"]:
+                    freeze.update(row, time=freeze["time"], last=end)
+                    if event == "GUI_RECOVERED":
+                        freeze["result"] = "ok"
+                        index = None
+                    continue
+                # ERROR_CONTEXT должен видеть события между WARNING и первым ERROR.
+                del out[index]
+        out.append(dict(row))
+        index = len(out) - 1 if event == "GUI_FREEZE" else None
+    return out
+
+
 def aggregate(rows):
     """Соседние одинаковые предупреждения в пределах 5 минут, без склейки разных сеансов."""
     out = []
-    previous = freeze = None
-    for row in rows:
-        event = row.get("event", "")
-        if event.startswith("PROCESS_"):
-            freeze = None
-        if event == "GUI_RECOVERED":
-            old, freeze = freeze, None
-            if old and row["time"] >= old["time"] and abs(
-                    row["time"] - old["time"] - row.get("duration_ms", 0) / 1000) <= 2:
-                old.update(row, time=old["time"], last=row["time"], result="ok")
-                previous = None
-                continue
+    previous = None
+    for row in merge_freezes(rows):
         key = {k: v for k, v in row.items() if k not in ("time", "last", "count", "attempt", "duration_ms")}
         if (key == previous and row.get("event", "").startswith(("CORE_", "DB_"))
                 and row["level"] == "WARNING" and 0 <= row["time"] - out[-1].get("last", out[-1]["time"]) <= 300):
@@ -179,8 +214,6 @@ def aggregate(rows):
                     item[name] = max(item.get(name, 0), row[name])
         else:
             out.append(dict(row))
-            if event == "GUI_FREEZE":
-                freeze = out[-1]
         previous = key
     return out
 
@@ -190,7 +223,7 @@ def partition(rows, budget=900000):
     chosen, pending = [], []
     def rank(row):
         routine = row.get("event") in (None, "APP_ACTIVITY", "FEATURE_STEP", "UI_EVENT")
-        if row.get("event") in ("ERROR_CONTEXT", "RESOURCE_SAMPLE", "GUI_FREEZE"):
+        if row.get("event") in ("ERROR_CONTEXT", "RESOURCE_SAMPLE"):
             return 2
         return min(5 if routine else 3, priorities.get(row["level"], 5))
     for row in sorted(aggregate(rows), key=rank):

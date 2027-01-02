@@ -5,10 +5,12 @@ import logging
 import os
 import sys
 import zipfile
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from diag import bundle, events, log, specs, support, telemetry
+from diag import bundle, crash, events, log, specs, support, telemetry
 
 
 def unpack(kind, rows):
@@ -102,6 +104,119 @@ def test_merged_log_and_legacy_rotation(tmp_path, monkeypatch):
     (tmp_path / "events.jsonl").rename(tmp_path / "events.jsonl.1")
     (tmp_path / "important.jsonl").write_text('{"time":1,"component":"app","level":"ERROR"}\n')
     assert len(support.records(tmp_path, "essential")) == 2
+
+
+@pytest.fixture
+def test_log(tmp_path, monkeypatch):
+    root = logging.Logger("sbit")
+    monkeypatch.setattr(log, "log", root)
+    monkeypatch.setattr(log, "_ready", False)
+    monkeypatch.setattr(log, "LOG_FILE", tmp_path / "app.log")
+    monkeypatch.setattr(log, "LOG_DIR", tmp_path)
+    monkeypatch.setattr("diag.edition.is_test", lambda: True)
+    log.setup(worker=True)
+    try:
+        yield root
+    finally:
+        for handler in root.handlers:
+            handler.close()
+
+
+def test_protection_history_stays_in_app_log(test_log, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
+    from mainwindow import protection
+
+    app = QApplication.instance() or QApplication([])
+    logger = logging.Logger("sbit.app")
+    logger.parent = test_log
+    monkeypatch.setattr(protection, "_dlog", logger)
+    window = protection.ProtectionMixin()
+    window.protect_log = QListWidget()
+    window.on_monitor_event("scanned", "OK: example.txt")
+    for kind in ("scanned", "error", "threat"):
+        window._on_service_event({"kind": kind, "replay": True, "text": "old"})
+    window.add_protect_item(QListWidgetItem("new"), threat=True)
+    assert window.protect_log.count() == 5
+    assert (tmp_path / "app.log").read_text(encoding="utf-8").count("Журнал защиты") == 5
+    lines = (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["level"] for line in lines] == ["WARNING"]
+    window.protect_log.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize(("ms", "level", "grade"), [
+    (500, "INFO", "delay"), (686, "INFO", "delay"), (1999, "INFO", "delay"),
+    (2000, "WARNING", "warning"), (4999, "WARNING", "warning"),
+    (5000, "WARNING", "serious"), (14999, "WARNING", "serious"), (15000, "ERROR", "critical"),
+])
+def test_freeze_thresholds(test_log, tmp_path, monkeypatch, ms, level, grade):
+    logger = logging.Logger("sbit.crash")
+    logger.parent = test_log
+    monkeypatch.setattr(crash, "log", logger)
+    monkeypatch.setattr(crash, "_exit_started", None)
+    monkeypatch.setattr("psutil.Process", Mock(side_effect=OSError()))
+    watch = object.__new__(crash.FreezeWatch)
+    watch._main = 0
+    watch._beat = 0.0
+    ticks = iter([0, *range(500, ms + 1, 500), ms + 100])
+    clock = [0]
+
+    def now():
+        clock[0] = next(ticks)
+        if clock[0] > ms:
+            watch._beat = ms / 1000
+        return clock[0] / 1000
+
+    def sleep(_):
+        if clock[0] > ms:
+            crash._exit_started = 1
+
+    monkeypatch.setattr(crash, "time", SimpleNamespace(monotonic=now, sleep=sleep))
+    monkeypatch.setattr(logger, "makeRecord", _timed_record(logger.makeRecord, clock))
+    watch._watch()
+    last = (tmp_path / "app.log").read_text(encoding="utf-8").splitlines()[-1]
+    assert level in last and f"не отвечал {ms} мс" in last
+    rows = support.records(tmp_path, "extra")
+    if level == "INFO":
+        assert not (tmp_path / "events.jsonl").exists()
+        return
+    assert [r["duration_ms"] for r in rows[:-1]] == [t for t in (2000, 5000, 15000) if t <= ms]
+    active, = events.merge_freezes(rows[:-1])
+    assert active["event"] == "GUI_FREEZE" and active["level"] == level
+    done, = events.merge_freezes(rows)
+    assert done["event"] == "GUI_RECOVERED" and done["result"] == "ok"
+    assert (done["level"], done["duration_ms"], done["severity"]) == (level, ms, grade)
+    assert list(telemetry.extended(rows, 0, 20)) == ([] if level == "ERROR" else [done])
+
+
+def _timed_record(make_record, clock):
+    def create(*args, **kwargs):
+        record = make_record(*args, **kwargs)
+        record.created = clock[0] / 1000
+        return record
+    return create
+
+
+def test_gui_filter_is_scoped_and_respects_consent_boundaries():
+    debug = dict(level="DEBUG", time=1, component="app", event="APP_ACTIVITY", module="protection")
+    pause = dict(time=2, level="WARNING", component="crash", event="GUI_FREEZE", duration_ms=2000)
+    done = dict(pause, event="GUI_RECOVERED", time=6, duration_ms=6000)
+    assert not unpack("extra", [debug, dict(pause, duration_ms=560), dict(done, duration_ms=686)])
+    assert len(unpack("extra", [dict(debug, module="scanner"), dict(debug, level="WARNING"),
+                                dict(debug, event="ALERT_FILE", level="WARNING")])) == 3
+    assert list(telemetry.extended([pause, done], 3, 7)) == [done]
+    assert len(events.merge_freezes([pause, dict(pause, event="APP_START"), done])) == 3
+    assert len(events.merge_freezes([pause, dict(done, time=10)])) == 2
+
+
+def test_gui_escalation_keeps_context_at_first_error():
+    pause = dict(time=3, component="crash", level="WARNING", event="GUI_FREEZE", duration_ms=2000)
+    timeout = dict(time=8, component="updater", level="WARNING", event="DB_DOWNLOAD_TIMEOUT")
+    error = dict(pause, time=16, level="ERROR", duration_ms=15000)
+    done = dict(error, time=20, event="GUI_RECOVERED", duration_ms=19000)
+    sent, context = telemetry.extended([pause, timeout, error, done], 0, 30)
+    assert sent == timeout and context["event"] == "ERROR_CONTEXT"
+    assert context["time"] == 16 and context["before"] == ["DB_DOWNLOAD_TIMEOUT"]
 
 
 def test_archive_log_and_safe_bundle(tmp_path, monkeypatch):

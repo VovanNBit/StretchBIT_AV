@@ -121,9 +121,9 @@ def hardware():
 def extended(rows, since, until):
     """Отмечаем место ошибки в расширенной хронологии, без повтора самой ошибки."""
     prior = []
-    for row in rows:
-        if not since <= row["time"] < until:
-            continue
+    # Сначала границы согласия, затем объединение порогов одной задержки.
+    # При переходе в ERROR её прежнее WARNING не должно остаться в расширенной сводке.
+    for row in events.merge_freezes(r for r in rows if since <= r["time"] < until):
         code = row.get("event")
         if code == "APP_START":
             prior.clear()

@@ -106,6 +106,8 @@ def valid_record(raw, kind="extra") -> dict | None:
         if clean:
             result["sha256"] = clean
     result.update(diagnostics.fields(raw, kind))
+    if diagnostics.local_only(result):
+        return None
     event = result.get("event", "")
     if event.startswith("ALERT_") or event in ("RESOURCE_SAMPLE", "ERROR_CONTEXT"):
         if kind != "extra" or result["level"] in ("ERROR", "CRITICAL"):
@@ -193,6 +195,8 @@ def collect(target: Path, kind: str = "essential") -> dict:
     if kind == "extra":
         from diag import telemetry
         events = list(telemetry.extended(events, 0, 2**40))
+    elif kind in ("essential", "crash"):
+        events = diagnostics.merge_freezes(events)
     frames = crash_frames(folders) if kind == "crash" else []
     payload, manifest = archive(kind, events, frames)
     target = Path(target)

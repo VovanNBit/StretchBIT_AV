@@ -179,6 +179,76 @@ def test_unsent_tail_survives_daily_interval(env):
     assert not delivery._read("essential")["pending"]
 
 
+def test_gui_delay_is_local_and_debug_does_not_consume_batch(env):
+    consent.accept()
+    env.advance()
+    for _ in range(310):
+        env.add("extra", "DEBUG", event="APP_ACTIVITY", module="protection")
+    env.add("extra", "WARNING", "crash", event="GUI_FREEZE", duration_ms=525)
+    env.add("extra", "WARNING", "crash", event="GUI_RECOVERED", duration_ms=686)
+    env.advance()
+    assert not delivery.process() and not env.calls
+    env.add("extra", "INFO", event="RESOURCE_SAMPLE", system_cpu=54)
+    env.add("extra", "INFO", "updater", event="DB_UPDATED")
+    env.add("extra", "WARNING", event="ALERT_FILE")
+    env.advance()
+    assert delivery.process() == {"sent": 1}
+    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
+        rows = [json.loads(line) for line in z.read("events.jsonl").splitlines()]
+    # При одинаковой секунде порядок определяется приоритетом событий.
+    assert sorted(r["event"] for r in rows) == ["ALERT_FILE", "DB_UPDATED", "RESOURCE_SAMPLE"]
+    assert not delivery._read("extra")["pending"]
+
+
+def test_long_freeze_only_in_error_packet(env):
+    consent.accept()
+    previous = 0
+    for elapsed in (2, 5, 15, 17):
+        env.advance(elapsed - previous)
+        recovered = elapsed == 17
+        env.add("extra", "ERROR" if elapsed >= 15 else "WARNING", "crash",
+                event="GUI_RECOVERED" if recovered else "GUI_FREEZE", duration_ms=elapsed * 1000,
+                screen="tools", system_cpu=100)
+        previous = elapsed
+    env.advance()
+    assert delivery.process() == {"sent": 1}
+    assert env.calls[-1][0] == "essential"
+    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
+        row = json.loads(z.read("events.jsonl"))
+    assert row["event"] == "GUI_RECOVERED" and row["duration_ms"] == 17000
+    assert row["level"] == "ERROR" and row["result"] == "ok"
+    assert "screen" not in row and "system_cpu" not in row
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_filter_prepared_extra_and_pending_before_retry(env, monkeypatch, mixed):
+    consent.accept()
+    env.advance()
+    noise = dict(time=env.clock[0], component="app", level="DEBUG", event="APP_ACTIVITY", module="protection")
+    pause = dict(noise, level="WARNING", event="GUI_RECOVERED", duration_ms=686)
+    useful = dict(noise, event="RESOURCE_SAMPLE", level="INFO", system_cpu=12)
+    env.advance()
+    with monkeypatch.context() as legacy:
+        legacy.setattr(delivery.diagnostics, "local_only", lambda _: False)
+        rows = [noise, pause] + ([useful] if mixed else [])
+        packet = delivery._packet("extra", rows, delivery.grants()["extra"], env.clock[0])
+    packet.pop("filtered")
+    packet.update(pending=[noise, pause], next=env.clock[0] + 120)
+    delivery._save("extra", packet)
+    assert delivery.process(manual=True) == {"waiting": 1}
+    env.advance(120)
+    if not mixed:
+        assert not delivery.process() and not env.calls
+        env.add("extra", "INFO", event="RESOURCE_SAMPLE", system_cpu=12)
+        env.advance()
+    assert delivery.process() == {"sent": 1}
+    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
+        row = json.loads(z.read("events.jsonl"))
+        assert json.loads(z.read("manifest.json"))["events"] == 1
+    assert row["event"] == "RESOURCE_SAMPLE" and row["system_cpu"] == 12
+    assert not delivery._read("extra")["pending"]
+
+
 def test_no_empty_registration_limited_batch_and_expired_key(env):
     consent.accept()
     env.advance()

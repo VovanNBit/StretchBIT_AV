@@ -3,9 +3,11 @@ import base64
 from collections import Counter
 from functools import cache
 import hashlib
+import io
 import json
 import threading
 import time
+import zipfile
 from time import monotonic
 
 import appinfo
@@ -114,7 +116,28 @@ def _packet(kind, rows, grant, now, frames=()):
     if len(payload) > MAX_PACKET:
         raise ValueError("Сводка слишком велика")
     return {"version": appinfo.VERSION, "grant": list(grant), "created": now, "until": now, "attempt": 0, "next": now,
-            "zip": base64.b64encode(payload).decode("ascii")}
+            "zip": base64.b64encode(payload).decode("ascii"), "filtered": True}
+
+
+def _filter_extra_queue(packet):
+    """Однократно убрать локальные записи из старой очереди с тем же согласием."""
+    packet["pending"] = [row for row in packet.get("pending", ()) if not diagnostics.local_only(row)]
+    if "zip" in packet:
+        payload = base64.b64decode(packet["zip"], validate=True)
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive, archive.open("events.jsonl") as stream:
+            data = stream.read(MAX_PACKET + 1)
+        if len(data) > MAX_PACKET:
+            raise ValueError("Сводка слишком велика")
+        rows = [json.loads(line) for line in data.splitlines()]
+        kept = [row for row in rows if not diagnostics.local_only(row)]
+        if not kept:
+            # Не отправляли и не начинаем суточную паузу. Граница чтения остаётся.
+            del packet["zip"]
+            packet["next"] = 0
+        elif len(kept) != len(rows):
+            packet["zip"] = _packet("extra", kept, packet["grant"], packet["created"])["zip"]
+    packet["filtered"] = True
+    _save("extra", packet)
 
 
 def queue_crash(pid: int):
@@ -246,7 +269,8 @@ def _deliver(kind, packet, now, stopped, verified):
         _drop(kind)
     else:
         _save(kind, {"grant": packet["grant"], "until": packet["until"],
-                     "pending": packet.get("pending", []), "next": int(time.time()) + INTERVAL})
+                     "pending": packet.get("pending", []), "next": int(time.time()) + INTERVAL,
+                     "filtered": True})
     return outcome
 
 
@@ -289,16 +313,18 @@ def process(stopped=lambda: False, *, manual=False):
                                       or packet.get("version") != appinfo.VERSION):
                 _drop(kind)
                 packet = {}
-            if packet.get("zip"):
-                # Повторы и Retry-After действуют и для кнопки.
-                if now < packet.get("next", 0):
-                    results["waiting"] += 1
-                    continue
-            else:
+            # Повторы и Retry-After действуют и для кнопки.
+            if packet.get("zip") and now < packet.get("next", 0):
+                results["waiting"] += 1
+                continue
+            if kind == "extra" and packet and not packet.get("filtered"):
+                _filter_extra_queue(packet)
+            if not packet.get("zip"):
                 if kind not in active:
                     continue
                 # Учитываем также отметки прежней версии с получасовой паузой.
-                if packet and not manual and now < max(packet.get("next", 0), packet["until"] + INTERVAL):
+                if packet and packet.get("next") != 0 and not manual and now < max(
+                        packet.get("next", 0), packet["until"] + INTERVAL):
                     continue
                 grant = active[kind]
                 since = max(grant[1], packet.get("until", 0), now - MAX_AGE)
@@ -307,7 +333,7 @@ def process(stopped=lambda: False, *, manual=False):
                     continue
                 _save(kind, packet)
             results[_deliver(kind, packet, now, stopped, verified)] += 1
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
             # Не добавлять собственные ошибки доставки в отправляемый журнал.
             results["error"] += 1
     if not stopped() and not grants() and not _path("crash").exists():
