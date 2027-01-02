@@ -6,6 +6,8 @@ import sys
 
 GUI_WARNING_MS = 2000
 GUI_EVENTS = ("GUI_FREEZE", "GUI_RECOVERED")
+EVENT_LIMITS = {"essential": 900, "extra": 1200, "vpn": 600, "crash": 800}
+MAX_EVENT_BYTES = 4096
 
 TITLES = {
     "CORE_CONNECTION_TIMEOUT": "Ожидание ядра истекло",
@@ -218,7 +220,11 @@ def aggregate(rows):
     return out
 
 
-def partition(rows, budget=900000):
+def partition(rows, *, kind, budget=None):
+    """Лимит сетевой сводки после объединения повторов. Остаток — в порядке приоритета."""
+    limit = EVENT_LIMITS[kind]
+    if budget is None:
+        budget = limit * (MAX_EVENT_BYTES + 1)  # JSON и перевод строки
     priorities = {"CRITICAL": 0, "ERROR": 1, "WARNING": 2, "INFO": 4, "DEBUG": 5}
     chosen, pending = [], []
     def rank(row):
@@ -226,13 +232,15 @@ def partition(rows, budget=900000):
         if row.get("event") in ("ERROR_CONTEXT", "RESOURCE_SAMPLE"):
             return 2
         return min(5 if routine else 3, priorities.get(row["level"], 5))
+
     for row in sorted(aggregate(rows), key=rank):
-        size = len(json.dumps(row)) + 1
-        if len(chosen) < 300 and size <= budget:
-            chosen.append(row)
-            budget -= size
-        else:
-            pending.append(row)
+        if len(chosen) < limit:
+            size = len(json.dumps(row)) + 1
+            if size <= budget:
+                chosen.append(row)
+                budget -= size
+                continue
+        pending.append(row)
     return sorted(chosen, key=lambda e: e["time"]), pending
 
 

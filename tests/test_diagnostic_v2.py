@@ -33,18 +33,18 @@ def test_record_redacted_again_on_export():
 
 def test_priority_and_pairing():
     warning = dict(level="WARNING", time=100, event="CORE_CONNECTION_TIMEOUT")
-    raw = [dict(level="DEBUG", time=i) for i in range(310)]
+    raw = [dict(level="DEBUG", time=i) for i in range(1210)]
     raw += [warning, dict(warning, time=200, attempt=2), dict(warning, time=510),
             dict(warning, time=520, event="GUI_FREEZE", line=10),
             dict(level="CRITICAL", time=521),
             dict(warning, time=530, event="GUI_RECOVERED", duration_ms=10000)]
-    sent, pending = events.partition(raw)
-    assert len(sent) == 300 and len(pending) == 14
+    sent, pending = events.partition(raw, kind="extra")
+    assert len(sent) == 1200 and len(pending) == 14
     assert all(row["level"] == "DEBUG" for row in pending)
     merged = [row for row in sent if row["level"] == "WARNING"]
     assert merged[0]["count"] == 2 and merged[0]["last"] == 200 and merged[0]["attempt"] == 2
     assert merged[2]["line"] == 10 and merged[2]["last"] == 530 and merged[2]["time"] == 520
-    assert raw[310] == warning and "count" not in warning
+    assert raw[1210] == warning and "count" not in warning
 
 
 def test_exit_needs_matching_pid_and_fault(tmp_path):

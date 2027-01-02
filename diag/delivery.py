@@ -23,7 +23,8 @@ from diag import events as diagnostics
 INTERVAL = 24 * 60 * 60
 MANUAL_INTERVAL = 15 * 60
 MAX_AGE = 7 * 86400
-MAX_PACKET = 1024 * 1024
+MAX_PACKET = 5 * 2**20  # 1200 строк до 4096 байт плюс LF, манифест и обёртка ZIP
+MAX_PENDING = 4 * 2**20  # отложенные события одной категории, без самого пакета
 _sender = None
 
 
@@ -68,12 +69,19 @@ def _purpose(name):
     return f"StretchBIT diagnostics v1 {_profile()} {name}".encode("ascii")
 
 
+def _storage_limit(name):
+    if name not in support.FILES and name != "crash":
+        return 4 * 2**20  # прежняя граница для токена и отметки ручной отправки
+    # ZIP хранится в Base64 рядом с остатком, метаданными и обёрткой DPAPI.
+    return 4 * ((MAX_PACKET + 2) // 3) + (0 if name == "crash" else MAX_PENDING) + 8192
+
+
 def _read(name):
     path = _path(name)
     privatefiles._check_path(path)
     if not path.exists():
         return {}
-    if path.stat().st_size > 4 * MAX_PACKET:
+    if path.stat().st_size > _storage_limit(name):
         raise ValueError("Размер очереди")
     value = json.loads(crypt(path.read_bytes(), False, purpose_name=_purpose(name)))
     if not isinstance(value, dict):
@@ -83,7 +91,7 @@ def _read(name):
 
 def _save(name, data, *, create_only=False):
     raw = json.dumps(data, separators=(",", ":")).encode()
-    if len(raw) > 4 * MAX_PACKET - 4096:
+    if len(raw) > _storage_limit(name) - 4096:
         raise ValueError("Превышен лимит очереди")
     privatefiles.write_bytes(_path(name), crypt(raw, True, purpose_name=_purpose(name)), create_only=create_only)
 
@@ -112,6 +120,8 @@ def grants():
 
 
 def _packet(kind, rows, grant, now, frames=()):
+    if len(rows) > diagnostics.EVENT_LIMITS[kind]:
+        raise ValueError("Слишком много событий в сводке")
     payload, _ = support.archive(kind, rows, frames)
     if len(payload) > MAX_PACKET:
         raise ValueError("Сводка слишком велика")
@@ -150,7 +160,8 @@ def queue_crash(pid: int):
     exit_info = diagnostics.exit_event(datadirs.LOGS / "crash.log", pid, now)
     if exit_info:
         rows.insert(0, exit_info)
-    packet = _packet("crash", diagnostics.partition(rows)[0], (consent.revision(), now), now, frames)
+    selected, _ = diagnostics.partition(rows, kind="crash")
+    packet = _packet("crash", selected, (consent.revision(), now), now, frames)
     _save("crash", packet, create_only=True)
 
 
@@ -164,14 +175,14 @@ def _batch(kind, grant, since, now, pending=()):
     retained = [row for row in pending if max(grant[1], now - MAX_AGE) <= row["time"] < since]
     if not rows and not retained:
         return {}
-    selected, tail = diagnostics.partition(retained + rows)
+    selected, tail = diagnostics.partition(retained + rows, kind=kind)
     packet = _packet(kind, selected, grant, now)
     # Ограниченная зашифрованная очередь. Сначала сохраняем ошибки и предупреждения.
     if tail:
-        budget = 2 * MAX_PACKET
+        budget = MAX_PENDING
         packet["pending"] = []
         for row in tail:
-            budget -= len(json.dumps(row)) + 1
+            budget -= len(json.dumps(row, separators=(",", ":"))) + 1
             if budget < 0:
                 break
             packet["pending"].append(row)

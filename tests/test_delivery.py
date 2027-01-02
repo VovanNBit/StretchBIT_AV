@@ -165,24 +165,97 @@ def test_only_new_error_after_consent_and_no_replays(env):
     assert not delivery.grants()
 
 
-def test_unsent_tail_survives_daily_interval(env):
+def _read_events(payload, kind):
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        rows = [json.loads(line) for line in archive.read("events.jsonl").splitlines()]
+    assert manifest["kind"] == kind and manifest["events"] == len(rows)
+    return rows
+
+
+def test_default_daily_packets_and_tails(env):
     consent.accept()
     env.advance()
-    for code in range(303):
-        env.add(code=code)
+    limits = {"essential": 900, "extra": 1200}
+    for kind, limit in limits.items():
+        with (env.root / support.FILES[kind]).open("a", encoding="utf-8") as stream:
+            for code in range(limit + 3):
+                row = dict(time=env.clock[0], component="app", code=code,
+                           level="ERROR" if kind == "essential" else "INFO")
+                stream.write(json.dumps(row) + "\n")
     env.advance()
-    delivery.process()
+    assert delivery.process() == {"sent": 2}
+    assert [kind for kind, _ in env.calls[1:]] == list(limits)
+    for kind, payload in env.calls[1:]:
+        assert [r["code"] for r in _read_events(payload, kind)] == list(range(limits[kind]))
+    env.advance(delivery.INTERVAL - 1)
+    assert not delivery.process()
+    env.advance(1)
+    assert delivery.process() == {"sent": 2}
+    for kind, payload in env.calls[-2:]:
+        assert [r["code"] for r in _read_events(payload, kind)] == list(range(limits[kind], limits[kind] + 3))
+        assert not delivery._read(kind)["pending"]
+
+
+def test_vpn_separate_limit_with_opt_in_and_manual_delivery(env):
+    consent.accept()
+    cfg.set_diagnostics("vpn", True, consent.revision(), env.clock[0] + 1)
+    env.advance()
+    for code in range(601):
+        env.add("vpn", "INFO" if code < 600 else "WARNING", "vpn", code=code)
+    env.advance()
+    assert delivery.process(manual=True) == {"sent": 1}
+    rows = _read_events(env.calls[-1][1], "vpn")
+    assert len(rows) == 600 and rows[0]["code"] == 600
+    assert [r["code"] for r in delivery._read("vpn")["pending"]] == [599]
     env.advance(delivery.INTERVAL)
-    delivery.process()
-    with zipfile.ZipFile(io.BytesIO(env.calls[-1][1])) as z:
-        assert [json.loads(row)["code"] for row in z.read("events.jsonl").splitlines()] == [300, 301, 302]
-    assert not delivery._read("essential")["pending"]
+    assert delivery.process() == {"sent": 1}
+    assert [r["code"] for r in _read_events(env.calls[-1][1], "vpn")] == [599]
+
+
+def test_crash_limit_includes_exit_record_and_needs_user_action(env, monkeypatch):
+    consent.accept(automatic=False)
+    monkeypatch.setattr(support, "crash_frames", lambda *a, **kw: [])
+    for code in range(805):
+        env.add(code=code)
+    (env.root / "crash.log").write_text("--- сторож 2027-01-02 12:00:00: PID=7 exit=42\n")
+    assert not delivery.process() and not env.calls
+    delivery.queue_crash(7)
+    assert delivery.process() == {"sent": 1}
+    assert env.calls[1][0] == "crash" and env.calls[2:] == ["revoke"]
+    rows = _read_events(env.calls[1][1], "crash")
+    assert len(rows) == 800 and rows[0]["event"] == "PROCESS_UNEXPECTED_EXIT"
+    assert not delivery._path("crash").exists()
+    env.advance(delivery.INTERVAL)
+    assert not delivery.process() and len(env.calls) == 3
+
+
+def test_large_extra_packet_and_bounded_encrypted_tail(env, monkeypatch):
+    consent.accept()
+    env.advance()
+    hashes = [f"{i:064x}" for i in range(32)]
+    rows = [dict(time=env.clock[0], component="app", level="INFO", event="UI_EVENT", code=i, sha256=hashes)
+            for i in range(3300)]
+    monkeypatch.setattr(support, "records", lambda folder, kind: rows if kind == "extra" else [])
+    env.advance()
+    packet = delivery._batch("extra", delivery.grants()["extra"], rows[0]["time"], env.clock[0])
+    delivery._save("extra", packet)
+    assert delivery._read("extra") == packet
+    tail = packet["pending"]
+    size = sum(len(json.dumps(row, separators=(",", ":"))) + 1 for row in tail)
+    assert 2 * 2**20 < size <= delivery.MAX_PENDING == 4 * 2**20
+    assert size + len(json.dumps(tail[-1], separators=(",", ":"))) + 1 > delivery.MAX_PENDING
+    assert delivery.process() == {"sent": 1}
+    payload = env.calls[-1][1]
+    assert 2**20 < len(payload) <= delivery.MAX_PACKET
+    assert len(_read_events(payload, "extra")) == 1200
+    assert delivery._read("extra")["pending"] == tail and tail[0]["code"] == 1200
 
 
 def test_gui_delay_is_local_and_debug_does_not_consume_batch(env):
     consent.accept()
     env.advance()
-    for _ in range(310):
+    for _ in range(1210):
         env.add("extra", "DEBUG", event="APP_ACTIVITY", module="protection")
     env.add("extra", "WARNING", "crash", event="GUI_FREEZE", duration_ms=525)
     env.add("extra", "WARNING", "crash", event="GUI_RECOVERED", duration_ms=686)
@@ -254,21 +327,21 @@ def test_no_empty_registration_limited_batch_and_expired_key(env):
     env.advance()
     delivery.process()
     assert not env.calls
-    for code in range(305):
+    for code in range(905):
         env.add(code=code)
     env.advance()
     delivery.process()
     with zipfile.ZipFile(io.BytesIO(env.calls[1][1])) as z:
         rows = z.read("events.jsonl").splitlines()
-        assert [json.loads(row)["code"] for row in rows] == list(range(300))
-    assert [r["code"] for r in delivery._read("essential")["pending"]] == list(range(300, 305))
+        assert [json.loads(row)["code"] for row in rows] == list(range(900))
+    assert [r["code"] for r in delivery._read("essential")["pending"]] == list(range(900, 905))
     env.advance(transport.LIFETIME)
-    env.add(code=306)
+    env.add(code=906)
     env.advance()
     delivery.process()
     assert env.calls[2] == "register" and env.calls[3][0] == "essential"
     with zipfile.ZipFile(io.BytesIO(env.calls[3][1])) as z:
-        assert json.loads(z.read("events.jsonl"))["code"] == 306
+        assert json.loads(z.read("events.jsonl"))["code"] == 906
 
 
 def test_v3_shared_file_separate_grants_and_context(env, monkeypatch):

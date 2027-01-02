@@ -130,7 +130,7 @@ def _read(path, kind):
             stream.seek(max(0, stream.tell() - MAX_BYTES))
             # Обрезанная первая строка отбросится JSON-парсером.
             for line in stream.read(MAX_BYTES).decode("utf-8", "replace").splitlines():
-                if len(line) > 4096:
+                if len(line) > diagnostics.MAX_EVENT_BYTES:
                     continue
                 try:
                     value = valid_record(json.loads(line), kind)
@@ -224,7 +224,7 @@ def archive(kind, events, frames=()):
         events = [row for row in events if row["level"] not in ("ERROR", "CRITICAL")]
     if kind == "extra" and events:
         from diag import telemetry
-        # Один снимок на пакет, не вытесняет 300-е событие из очереди.
+        # Один снимок на пакет, не вытесняет последнее событие очереди.
         events[0].setdefault("event", "APP_ACTIVITY")
         events[0].update(telemetry.hardware())
     version = platform.version()
